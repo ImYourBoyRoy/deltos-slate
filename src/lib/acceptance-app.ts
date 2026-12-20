@@ -8,6 +8,7 @@ import {
   ACCEPTANCE_FIND_TOKEN,
   ACCEPTANCE_IME_PROBE,
   ACCEPTANCE_VISUAL_PROBE,
+  type AcceptanceReport,
 } from './acceptance-bridge';
 import {
   clickRenderedHtmlImage,
@@ -85,7 +86,7 @@ export async function runAcceptanceProbeIfEnabled(deps: AcceptanceAppDeps): Prom
 
   await new Promise((resolve) => window.setTimeout(resolve, 500));
 
-  let report;
+  let report: AcceptanceReport;
   try {
     report = await runPackagedAcceptance({
     getActiveTab: () => deps.getActiveTab(),
@@ -115,7 +116,7 @@ export async function runAcceptanceProbeIfEnabled(deps: AcceptanceAppDeps): Prom
         deps.applyVisualDraftEdit,
       );
     },
-    simulateImeEdit: async (probe, composedText) => {
+    simulateImeEdit: async (_probe, composedText) => {
       const tab = deps.getActiveTab();
       if (!tab) return false;
       const activeProbe = sourceContainsRenderedProbe(tab.source, ACCEPTANCE_VISUAL_PROBE)

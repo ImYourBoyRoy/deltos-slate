@@ -1,0 +1,61 @@
+{
+  // Lint-only configuration. The formatter is intentionally disabled: the code base has
+  // long lines and mixed quote styles, and a reformat would bury real changes in churn.
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "ignoreUnknown": true,
+    "includes": ["src/**/*.ts", "src/**/*.svelte", "scripts/**/*.mjs", "scripts/**/*.ts", "*.ts", "*.mjs"]
+  },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "nursery": {
+        "noFloatingPromises": "error"
+      },
+      "style": {
+        "useImportType": "error"
+      },
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "warn"
+      },
+      "suspicious": {
+        // Intentional: path/URL/filename validators deliberately match C0 control characters.
+        "noControlCharactersInRegex": "off",
+        // Flags expression-bodied `forEach((x) => x.remove())` callbacks even when the call
+        // returns void; that cleanup idiom is used throughout the code base.
+        "useIterableCallbackReturn": "off"
+      }
+    }
+  },
+  "overrides": [
+    {
+      // Biome cannot see Svelte template/rune usage of script bindings, so these report
+      // every prop and import used only in markup. svelte-check (`pnpm check`) owns them.
+      "includes": ["**/*.svelte"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnusedImports": "off",
+            "noUnusedVariables": "off",
+            "noUnusedFunctionParameters": "off"
+          },
+          "style": { "useConst": "off", "useImportType": "off" }
+        }
+      }
+    },
+    {
+      // Tests assert on fixtures whose shape they just constructed; `!` is idiomatic there.
+      "includes": ["**/*.test.ts", "scripts/**"],
+      "linter": {
+        "rules": {
+          "style": { "noNonNullAssertion": "off" }
+        }
+      }
+    }
+  ]
+}

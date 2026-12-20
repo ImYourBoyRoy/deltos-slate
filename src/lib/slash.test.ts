@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { filterSlashCommands, insertSlashCommand, slashCommandAvailable, slashCommandNeedsDialog, sourceTextIsInsideFence } from './slash';
+import { defined } from '../test-support';
 
 describe('slash commands', () => {
   it('filters by label, description, and keywords', () => {
@@ -61,5 +62,45 @@ describe('slash commands', () => {
     expect(sourceTextIsInsideFence('Before\n```ts\n```not-a-close\n/')).toBe(true);
     expect(sourceTextIsInsideFence('Before\n```ts\ncode\n```\n/')).toBe(false);
     expect(sourceTextIsInsideFence('Before\n~~~\ncode\n~~~\n/')).toBe(false);
+  });
+
+  it('matches the line-splitting reference for every prefix without copying the prefix', () => {
+    const reference = (prefix: string): boolean => {
+      let fenceCharacter: string | undefined;
+      let fenceLength = 0;
+      for (const line of prefix.split(/\r\n|\r|\n/)) {
+        const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+        if (!marker) continue;
+        const fence = defined(marker[1], 'fence marker');
+        const info = defined(marker[2], 'fence info');
+        const character = fence[0];
+        if (!fenceCharacter) {
+          fenceCharacter = character;
+          fenceLength = fence.length;
+        } else if (character === fenceCharacter && fence.length >= fenceLength && /^[ \t]*$/.test(info)) {
+          fenceCharacter = undefined;
+          fenceLength = 0;
+        }
+      }
+      return Boolean(fenceCharacter);
+    };
+    const pieces = ['```ts', '```', '~~~', '````', '  ```', 'text', '/', '', '~~~ x', '```  '];
+    const separators = ['\n', '\r\n', '\r'];
+    let seed = 11;
+    const next = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    for (let round = 0; round < 80; round += 1) {
+      let source = '';
+      const count = Math.floor(next() * 9);
+      for (let line = 0; line < count; line += 1) {
+        source += defined(pieces[Math.floor(next() * pieces.length)], 'fence piece')
+          + defined(separators[Math.floor(next() * separators.length)], 'line separator');
+      }
+      for (let end = 0; end <= source.length; end += 1) {
+        expect(sourceTextIsInsideFence(source, end), JSON.stringify(source.slice(0, end))).toBe(reference(source.slice(0, end)));
+      }
+    }
   });
 });

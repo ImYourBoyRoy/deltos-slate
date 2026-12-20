@@ -1,0 +1,133 @@
+/*
+ * Phone styling for file-history surfaces (the Recent bottom sheet).
+ * Applies only under <html data-layout="compact|short">; desktop is untouched.
+ * The sheet chrome itself (grabber, title row, scrolling body) comes from
+ * BottomSheet.svelte; these rules only style the list inside it.
+ */
+@layer utilities {
+  :root[data-layout='compact'] .recent-sheet-list,
+  :root[data-layout='short'] .recent-sheet-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  :root[data-layout='compact'] .recent-sheet-row,
+  :root[data-layout='short'] .recent-sheet-row {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+  }
+
+  :root[data-layout='compact'] .recent-sheet-open,
+  :root[data-layout='short'] .recent-sheet-open,
+  :root[data-layout='compact'] .recent-sheet-action,
+  :root[data-layout='short'] .recent-sheet-action {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    min-height: 56px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 12px;
+    color: var(--text);
+    background: transparent;
+    font: inherit;
+    font-size: 1rem;
+    line-height: 1.375;
+    letter-spacing: 0;
+    text-align: start;
+    text-transform: none;
+    cursor: pointer;
+  }
+
+  :root[data-layout='compact'] .recent-sheet-action,
+  :root[data-layout='short'] .recent-sheet-action {
+    width: 100%;
+    min-height: 52px;
+  }
+
+  :root[data-layout='compact'] .recent-sheet-open > .icon,
+  :root[data-layout='short'] .recent-sheet-open > .icon,
+  :root[data-layout='compact'] .recent-sheet-action > .icon,
+  :root[data-layout='short'] .recent-sheet-action > .icon {
+    flex: none;
+    color: var(--muted);
+  }
+
+  :root[data-layout='compact'] .recent-sheet-copy,
+  :root[data-layout='short'] .recent-sheet-copy {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+  }
+
+  :root[data-layout='compact'] .recent-sheet-name,
+  :root[data-layout='short'] .recent-sheet-name,
+  :root[data-layout='compact'] .recent-sheet-detail,
+  :root[data-layout='short'] .recent-sheet-detail {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :root[data-layout='compact'] .recent-sheet-detail,
+  :root[data-layout='short'] .recent-sheet-detail {
+    color: var(--muted);
+    font-size: .875rem;
+    line-height: 1.43;
+  }
+
+  :root[data-layout='compact'] .recent-sheet-remove,
+  :root[data-layout='short'] .recent-sheet-remove {
+    display: grid;
+    flex: none;
+    align-self: center;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    color: var(--muted);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  :root[data-layout='compact'] :is(.recent-sheet-open, .recent-sheet-action, .recent-sheet-remove):active,
+  :root[data-layout='short'] :is(.recent-sheet-open, .recent-sheet-action, .recent-sheet-remove):active {
+    background: var(--hover);
+  }
+
+  :root[data-layout='compact'] :is(.recent-sheet-open, .recent-sheet-action, .recent-sheet-remove):disabled,
+  :root[data-layout='short'] :is(.recent-sheet-open, .recent-sheet-action, .recent-sheet-remove):disabled {
+    cursor: wait;
+    opacity: .5;
+  }
+
+  :root[data-layout='compact'] .recent-sheet-actions,
+  :root[data-layout='short'] .recent-sheet-actions {
+    margin-block-start: 4px;
+    padding-block-start: 4px;
+    border-block-start: 1px solid var(--border);
+  }
+
+  :root[data-layout='compact'] .recent-sheet-empty,
+  :root[data-layout='short'] .recent-sheet-empty {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    padding: 24px 16px 20px;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  :root[data-layout='compact'] .recent-sheet-empty p,
+  :root[data-layout='short'] .recent-sheet-empty p {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.375;
+  }
+}

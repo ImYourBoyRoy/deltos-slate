@@ -55,7 +55,7 @@ export function visibleTextRangeInMarkdown(
 
   if (kind === 'heading') {
     const match = /^(?:\s*#{1,6}\s+)([\s\S]*)$/.exec(markdown);
-    return match ? direct(match[0].length - match[1].length, markdown.length) : direct(0, markdown.length);
+    return match ? direct(match[0].length - (match[1] ?? '').length, markdown.length) : direct(0, markdown.length);
   }
   if (kind === 'list_item' || kind === 'task_item') {
     const marker = /^\s*(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/.exec(markdown);
@@ -197,7 +197,7 @@ function decodeEntity(entity: string): string | null {
   if (namedValue) return named[namedValue.toLowerCase()] ?? null;
   const numeric = /^&#(x[\da-f]+|\d+);$/i.exec(entity)?.[1];
   if (!numeric) return null;
-  const value = numeric[0].toLowerCase() === 'x'
+  const value = numeric[0]?.toLowerCase() === 'x'
     ? Number.parseInt(numeric.slice(1), 16)
     : Number.parseInt(numeric, 10);
   return Number.isFinite(value) && value > 0 && value <= 0x10ffff
@@ -307,7 +307,7 @@ function inlineProjection(source: string, depth = 0): VisibleTextProjection | nu
 
     const htmlTag = /^<(ins|u|sub|sup|mark|strong|b|em|i|del|s|strike|code)\b[^>]*>/i.exec(source.slice(index));
     if (htmlTag) {
-      const tag = htmlTag[1].toLowerCase();
+      const tag = (htmlTag[1] ?? '').toLowerCase();
       const close = new RegExp(`</${tag}\\s*>`, 'i');
       const bodyStart = index + htmlTag[0].length;
       const closing = close.exec(source.slice(bodyStart));
@@ -597,8 +597,10 @@ export function sourceSelectionsForSpans(
   let utf16Offset = 0;
 
   const recordBoundary = () => {
-    while (boundaryIndex < boundaries.length && boundaries[boundaryIndex] === byteOffset) {
-      utf16ByByte.set(boundaries[boundaryIndex], utf16Offset);
+    while (boundaryIndex < boundaries.length) {
+      const boundary = boundaries[boundaryIndex];
+      if (boundary === undefined || boundary !== byteOffset) break;
+      utf16ByByte.set(boundary, utf16Offset);
       boundaryIndex += 1;
     }
   };
@@ -609,7 +611,9 @@ export function sourceSelectionsForSpans(
     utf16Offset += codePoint.length;
     // A mapped boundary in the middle of a UTF-8 sequence is invalid. Skip
     // it rather than rounding into a different source character.
-    while (boundaryIndex < boundaries.length && boundaries[boundaryIndex] < byteOffset) {
+    while (boundaryIndex < boundaries.length) {
+      const boundary = boundaries[boundaryIndex];
+      if (boundary === undefined || boundary >= byteOffset) break;
       boundaryIndex += 1;
     }
   }
@@ -648,7 +652,10 @@ export function sourcePositionToByteRange(
 ): [number, number] | null {
   const match = /^(\d+):(\d+)-(\d+):(\d+)$/.exec(value.trim());
   if (!match) return null;
-  const [, startLine, startColumn, endLine, endColumn] = match.map(Number);
+  const startLine = Number(match[1]);
+  const startColumn = Number(match[2]);
+  const endLine = Number(match[3]);
+  const endColumn = Number(match[4]);
   if (![startLine, startColumn, endLine, endColumn].every(Number.isInteger)
     || startLine < 1 || startColumn < 1 || endLine < startLine || endColumn < 1) {
     return null;
@@ -787,6 +794,7 @@ export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: 
       : (fallbackCandidates[fallbackPosition] ?? -1);
     if (fallbackIndex < 0) continue;
     const descriptor = mappedDescriptors[fallbackIndex];
+    if (!descriptor) continue;
     const visualElement = tag === 'source'
       ? element.closest<HTMLElement>('video') ?? element
       : element;

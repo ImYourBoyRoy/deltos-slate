@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, unlinkSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { captureSnapshot, restoreSnapshot } from './upgrade-snapshot.mjs';
-import { parseUpgradeArgs, upgradePlan, versionAtLeast, highestCaretMajor, assertMermaidCompatibility } from './upgrade-plan.mjs';
+import { parseUpgradeArgs, upgradePlan, versionAtLeast, highestCaretMajor, highestSatisfiableCaretMajor, assertMermaidCompatibility } from './upgrade-plan.mjs';
 import { commandSpec } from './upgrade-process.mjs';
 import { normalizeActionVersionComments } from './workflow-comments.mjs';
-import { parseHeadRevision, updateManifest, WCAGATE_PACKAGE } from './update-wcagate.mjs';
+import { updateManifest, WCAGATE_PACKAGE, WCAGATE_SPEC } from './update-wcagate.mjs';
+
+const fullUpgrade = fileURLToPath(new URL('./full_upgrade.mjs', import.meta.url));
 
 test('stable minimum version comparison rejects prereleases and stale versions', () => {
   assert.equal(versionAtLeast('12.3.4', '12.3.4'), true);
@@ -21,6 +24,13 @@ test('TypeScript compatibility follows the current Svelte peer contract', () => 
   assert.equal(highestCaretMajor('^6.0.0 || ^7.0.0'), 7);
   assert.throws(() => highestCaretMajor('*'));
   assert.throws(() => highestCaretMajor(undefined));
+});
+test('TypeScript alignment ignores peer branches no stable release can satisfy yet', () => {
+  const range = '^5.0.0 || ^6.0.0 || ^7.1.0';
+  assert.equal(highestSatisfiableCaretMajor(range, '7.0.2'), 6);
+  assert.equal(highestSatisfiableCaretMajor(range, '7.1.0'), 7);
+  assert.throws(() => highestSatisfiableCaretMajor('^8.0.0', '7.0.2'), /No stable release/);
+  assert.throws(() => highestSatisfiableCaretMajor('*', '7.0.2'), /review required/);
 });
 test('renderer upgrades stay within the verified Mermaid 12 desktop browser floor', () => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -48,13 +58,10 @@ test('updates manifest ranges before lockfile resolution and runs full gates', (
   assert.match(plan.at(-1), /packaged_acceptance.*--require-binary$/);
   assert.equal(plan.some((step) => /purge|--force|reset --hard/.test(step)), false);
 });
-test('WCAGate refresh accepts only an immutable upstream revision', () => {
-  const revision = '30be59d61db6f1cc3c5e80701fb28a0346588ca7';
-  assert.equal(parseHeadRevision(`${revision}\tHEAD\n`), revision);
-  assert.throws(() => parseHeadRevision('main\tHEAD\n'), /invalid main revision/);
+test('WCAGate stays on the unpinned GitHub latest specifier', () => {
   const manifest = { devDependencies: { [WCAGATE_PACKAGE]: 'github:imyourboyroy/WCAGate#old' } };
-  assert.equal(updateManifest(manifest, revision), 'github:imyourboyroy/WCAGate#old');
-  assert.equal(manifest.devDependencies[WCAGATE_PACKAGE], `github:imyourboyroy/WCAGate#${revision}`);
+  assert.equal(updateManifest(manifest), 'github:imyourboyroy/WCAGate#old');
+  assert.equal(manifest.devDependencies[WCAGATE_PACKAGE], WCAGATE_SPEC);
 });
 test('workflow action comments keep only the current version after an update', () => {
   const source = '- uses: actions/checkout@abc #v7.0.1  v6\n- uses: dtolnay/rust-toolchain@def # Rust stable\n';
@@ -73,28 +80,29 @@ test('help and dry-run do not mutate manifests or create snapshots', () => {
   const before = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
   const hadBackups = existsSync(new URL('../.upgrade-backups', import.meta.url));
   for (const flag of ['--help', '--dry-run']) {
-    const output = execFileSync(process.execPath, ['scripts/full_upgrade.mjs', flag], { encoding: 'utf8' });
+    const output = execFileSync(process.execPath, [fullUpgrade, flag], { encoding: 'utf8' });
     assert.match(output, /upgrade/i);
   }
   assert.equal(readFileSync(new URL('../package.json', import.meta.url), 'utf8'), before);
   assert.equal(existsSync(new URL('../.upgrade-backups', import.meta.url)), hadBackups);
-  const invalid = spawnSync(process.execPath, ['scripts/full_upgrade.mjs', '--bad-flag']);
+  const invalid = spawnSync(process.execPath, [fullUpgrade, '--bad-flag']);
   assert.equal(invalid.status, 1);
 });
 
 test('restore refuses to race an active upgrade lock', () => {
-  const backupRoot = new URL('../.upgrade-backups/', import.meta.url);
-  mkdirSync(backupRoot, { recursive: true });
-  const lock = new URL('../.upgrade-backups/upgrade.lock', import.meta.url);
-  const alreadyHeld = existsSync(lock);
-  if (!alreadyHeld) writeFileSync(lock, 'test lock');
+  // Use a scratch project root so the real .upgrade-backups is never touched.
+  const scratch = mkdtempSync(join(tmpdir(), 'upgrade-lock-'));
   try {
-    const result = spawnSync(process.execPath, ['scripts/full_upgrade.mjs', '--restore', 'run-does-not-exist'], { encoding: 'utf8' });
+    mkdirSync(join(scratch, '.upgrade-backups'), { recursive: true });
+    writeFileSync(join(scratch, '.upgrade-backups', 'upgrade.lock'), 'test lock');
+    const script = fileURLToPath(new URL('./full_upgrade.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [script, '--restore', 'run-does-not-exist'], {
+      encoding: 'utf8',
+      env: { ...process.env, MARKDOWN_DESKTOP_UPGRADE_ROOT: scratch },
+    });
     assert.equal(result.status, 1);
     assert.match(`${result.stdout}\n${result.stderr}`, /already running/);
-  } finally {
-    if (!alreadyHeld) unlinkSync(lock);
-  }
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
 
 test('snapshot restores dirty metadata, removes only newly created metadata, preserves other files', () => {

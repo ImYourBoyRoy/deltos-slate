@@ -31,8 +31,6 @@ describe('markdown view dom commit', () => {
         { mapId: 'p-beta-new', kind: 'paragraph', sourceByteStart: 25, sourceByteEnd: 40, attrs: {} },
       ],
     };
-    const next =
-      '<p data-sourcepos="1:1-1:23">Alpha paragraph edited.</p><p data-sourcepos="3:1-3:15">Beta paragraph.</p>';
     const committed = tryIncrementalBlockCommit(host, '<p>the full-document payload must not be parsed</p>', {
       mapId: mapId!,
       source: nextSource,

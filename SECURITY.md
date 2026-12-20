@@ -34,10 +34,13 @@ Mermaid/KaTeX overrides, and Mammoth's Argparse 2 override remain in the
 reviewed graph. The yanked `yoke-derive 0.8.3` entry is replaced by 0.8.4. The
 current Cargo lock resolves `rustls 0.23.46`, above the previously observed
 vulnerable 0.23.44 release.
-WCAGate is refreshed to the latest upstream `main` revision during every
-`full:upgrade`, then pinned to that immutable commit for reproducible installs.
-The current reviewed revision is
-`30be59d61db6f1cc3c5e80701fb28a0346588ca7` (WCAGate 2.3.1).
+WCAGate is declared in `package.json` with the unpinned `github:` specifier and
+follows upstream `main` when the lockfile is refreshed (`full:upgrade`). The
+specifier carries no commit; `pnpm-lock.yaml` records the resolved commit, so
+`pnpm install --frozen-lockfile` reproduces exactly that revision. Because the
+manifest does not pin it, review the lockfile diff whenever WCAGate moves. The
+lockfile currently resolves `30be59d61db6f1cc3c5e80701fb28a0346588ca7`
+(WCAGate 2.3.1).
 
 `cargo audit` reports zero vulnerabilities and two visible upstream
 maintenance/unsoundness warnings; they remain visible and are not hidden with

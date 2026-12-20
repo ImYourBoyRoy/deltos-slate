@@ -2,37 +2,14 @@
 
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { spawnTool } from './lib/process.mjs';
+import { resolveTarget } from './lib/target.mjs';
 
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const tauriRoot = join(projectRoot, 'src-tauri');
 const buildArgs = process.argv.slice(2);
-const targetFlagIndex = buildArgs.findIndex((argument) => argument === '--target');
-const targetTriple = targetFlagIndex >= 0 ? buildArgs[targetFlagIndex + 1] : buildArgs.find((argument) => argument.startsWith('--target='))?.slice('--target='.length);
-const targetPlatform = targetTriple
-  ? targetTriple.includes('windows')
-    ? 'win32'
-    : targetTriple.includes('apple-darwin')
-      ? 'darwin'
-      : targetTriple.includes('linux')
-        ? 'linux'
-        : undefined
-  : process.platform;
-const targetArchitecture = targetTriple
-  ? targetTriple.startsWith('aarch64-')
-    ? 'arm64'
-    : targetTriple.startsWith('x86_64-')
-      ? 'x64'
-      : targetTriple.startsWith('i686-')
-        ? 'ia32'
-        : process.arch
-  : process.arch;
-if (!targetPlatform || !['win32', 'darwin', 'linux'].includes(targetPlatform)) {
-  throw new Error(`Unsupported Tauri target platform: ${targetTriple ?? process.platform}`);
-}
-const binaryName = targetPlatform === 'win32' ? 'markdown-desktop.exe' : 'markdown-desktop';
-const platformDirectory = `${targetPlatform}-${targetArchitecture}`;
+const { targetTriple, targetPlatform, targetArchitecture, binaryName, platformDirectory } = resolveTarget(buildArgs, { label: 'Tauri' });
 const destination = join(projectRoot, 'Apps', platformDirectory);
 const releaseRoot = targetTriple
   ? join(tauriRoot, 'target', targetTriple, 'release')
@@ -54,15 +31,11 @@ const artifactPrefix = `Markdown-Desktop-${packageJson.version}-${artifactPlatfo
 // cannot publish stale product names or signatures alongside the new build.
 rmSync(bundle, { recursive: true, force: true });
 
-const pnpmArgs = ['tauri', 'build', ...buildArgs];
-const command = process.platform === 'win32' ? 'cmd.exe' : 'pnpm';
-const commandArgs = process.platform === 'win32'
-  ? ['/d', '/s', '/c', `pnpm ${pnpmArgs.join(' ')}`]
-  : pnpmArgs;
-const result = spawnSync(command, commandArgs, {
+// Forward every argument (including --target and --config) to `tauri build`.
+// Windows shim handling and token validation live in scripts/lib/process.mjs.
+const result = spawnTool('pnpm', ['tauri', 'build', ...buildArgs], {
   cwd: projectRoot,
   stdio: 'inherit',
-  windowsHide: true,
 });
 if (result.error) throw result.error;
 if (result.status !== 0) process.exit(result.status ?? 1);

@@ -1,8 +1,8 @@
-// @vitest-environment jsdom
 import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import ContextMenu from './ContextMenu.svelte';
 import type { MappedSpan } from '../lib/types';
+import { defined } from '../test-support';
 
 function callbacks() {
   return {
@@ -48,7 +48,7 @@ describe('block-aware context menu', () => {
     });
 
     const items = screen.getAllByRole('menuitem');
-    expect(items[0].textContent).toContain('Copy Markdown');
+    expect(defined(items[0], 'first menu item').textContent).toContain('Copy Markdown');
     expect(screen.getByRole('menuitem', { name: 'Change to heading 1' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Copy rendered text' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Open Markdown' })).toBeTruthy();

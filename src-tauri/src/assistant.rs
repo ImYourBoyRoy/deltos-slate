@@ -200,26 +200,42 @@ struct ChatMessageRequest {
     content: String,
 }
 
+// The Ollama client is blocking (and a generation may take up to two
+// minutes), so every command runs on a blocking worker instead of the main
+// thread. The webview stays responsive and other commands keep flowing.
+
 #[tauri::command]
-pub fn assistant_ollama_discover(
+pub async fn assistant_ollama_discover(
     request: OllamaEndpointRequest,
 ) -> Result<OllamaDiscovery, CommandError> {
-    discover_ollama(&request).map_err(CommandError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        discover_ollama(&request).map_err(CommandError::from)
+    })
+    .await?
 }
 
 #[tauri::command]
-pub fn assistant_ollama_test_model(
+pub async fn assistant_ollama_test_model(
     request: OllamaModelRequest,
 ) -> Result<OllamaModelTest, CommandError> {
-    test_ollama_model(&request).map_err(CommandError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        test_ollama_model(&request).map_err(CommandError::from)
+    })
+    .await?
 }
 
 #[tauri::command]
-pub fn assistant_ollama_feedback(
+pub async fn assistant_ollama_feedback(
     request: OllamaFeedbackRequest,
 ) -> Result<OllamaFeedback, CommandError> {
-    feedback_ollama(&request).map_err(CommandError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        feedback_ollama(&request).map_err(CommandError::from)
+    })
+    .await?
 }
+
+/// Number of `api/show` requests issued at the same time during discovery.
+const SHOW_CONCURRENCY: usize = 6;
 
 fn discover_ollama(request: &OllamaEndpointRequest) -> Result<OllamaDiscovery> {
     let backend = pin_backend(
@@ -239,7 +255,7 @@ fn discover_ollama(request: &OllamaEndpointRequest) -> Result<OllamaDiscovery> {
         MAX_DISCOVERY_RESPONSE_BYTES,
     )?;
 
-    let mut models = Vec::with_capacity(tags.models.len().min(MAX_DISCOVERY_MODELS));
+    let mut candidates = Vec::with_capacity(tags.models.len().min(MAX_DISCOVERY_MODELS));
     let mut seen = HashSet::new();
     for tag in tags.models.into_iter().take(MAX_DISCOVERY_MODELS) {
         let name = tag
@@ -253,14 +269,40 @@ fn discover_ollama(request: &OllamaEndpointRequest) -> Result<OllamaDiscovery> {
         }
         let details = tag.details.clone().unwrap_or_default();
         let fallback = model_from_tag(&name, &tag, &details);
-        let model = match show_model(&client, &backend, &name, fallback.clone()) {
-            Ok(model) => model,
-            Err(error) => OllamaModel {
-                show_error: Some(error.to_string()),
-                ..fallback
-            },
-        };
-        models.push(model);
+        candidates.push((name, fallback));
+    }
+
+    // Model details are fetched a few at a time instead of one after another;
+    // result order still follows the `api/tags` order.
+    let mut models = Vec::with_capacity(candidates.len());
+    for chunk in candidates.chunks(SHOW_CONCURRENCY) {
+        let results = std::thread::scope(|scope| {
+            let handles = chunk
+                .iter()
+                .map(|(name, fallback)| {
+                    let client = &client;
+                    let backend = &backend;
+                    scope.spawn(move || show_model(client, backend, name, fallback.clone()))
+                })
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|_| Err(anyhow!("model details worker panicked")))
+                })
+                .collect::<Vec<_>>()
+        });
+        for ((_, fallback), result) in chunk.iter().zip(results) {
+            models.push(match result {
+                Ok(model) => model,
+                Err(error) => OllamaModel {
+                    show_error: Some(error.to_string()),
+                    ..fallback.clone()
+                },
+            });
+        }
     }
 
     Ok(OllamaDiscovery {
@@ -898,6 +940,24 @@ mod tests {
         server.join().unwrap();
         assert_eq!(feedback.content, "Looks organized.");
         assert_eq!(feedback.eval_count, Some(4));
+    }
+
+    #[test]
+    fn commands_run_the_blocking_client_from_an_async_context() {
+        let (endpoint, server) = mock_server(vec![
+            ("GET", "/api/version", json!({ "version": "v" })),
+            ("GET", "/api/tags", json!({ "models": [] })),
+        ]);
+        let discovery =
+            tauri::async_runtime::block_on(assistant_ollama_discover(OllamaEndpointRequest {
+                endpoint,
+                allow_private_network: false,
+                expected_resolved_address: None,
+            }))
+            .unwrap();
+        server.join().unwrap();
+        assert!(discovery.models.is_empty());
+        assert_eq!(discovery.server_version.as_deref(), Some("v"));
     }
 
     fn mock_server(

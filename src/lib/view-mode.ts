@@ -59,3 +59,21 @@ export function effectiveViewModeForState(
     ? 'split'
     : mode;
 }
+
+/**
+ * Compact (portrait phone) shells show exactly one document surface. The
+ * persisted `mode` is left alone, so a remembered Split returns when the
+ * device is rotated back to a layout that can hold two panes.
+ *
+ * - Source mode, or editing in Render with the source drawer open: Source.
+ * - Render, and a remembered Split: Render.
+ */
+export function compactSurfaceForState(
+  mode: ViewMode,
+  editing: boolean,
+  sourceVisible: boolean,
+): 'rendered' | 'source' {
+  if (mode === 'source') return 'source';
+  if (mode === 'rendered' && editing && sourceVisible) return 'source';
+  return 'rendered';
+}

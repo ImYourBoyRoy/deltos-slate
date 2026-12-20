@@ -154,7 +154,7 @@ Uninstall through Windows Settings, macOS Applications/Finder, or your Linux pac
 
 ## Development
 
-Requires Node.js 26.x, pnpm 12.3.4 or newer, Rust stable meeting the manifest minimum, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/).
+Requires Node.js 26 or newer (`.node-version` selects 26 for version managers), pnpm 12.3.4 or newer, Rust stable meeting the manifest minimum, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
 pnpm install --frozen-lockfile
@@ -174,10 +174,11 @@ pnpm smoke:block-drag
 pnpm smoke:media-privacy
 pnpm smoke:lifecycle
 pnpm smoke:renderers
-pnpm smoke:packaged
+pnpm smoke:packaged -- --require-binary
 pnpm wcagate:verify
 pnpm architecture:check
-pnpm test:architecture
+pnpm lint:scripts
+pnpm test:scripts
 pnpm verify:dependencies
 pnpm tauri build
 ```
@@ -188,8 +189,8 @@ the dependency verification gate, `pnpm tauri build`, `pnpm build:app`, and
 packaged acceptance at 20/20 checks. WCAGate covered 4,143 surfaces with zero
 active findings; its one bounded shutdown-dialog `cantTell` suppression is
 fingerprinted, expiry-bound, and backed by the tracked manual contrast evidence
-in `wcag-audit/manual-evidence.json`. The dependency is current at upstream
-revision `30be59d61db6f1cc3c5e80701fb28a0346588ca7`.
+in `wcag-audit/manual-evidence.json`. The lockfile resolved WCAGate to upstream
+revision `30be59d61db6f1cc3c5e80701fb28a0346588ca7` at that checkpoint.
 
 The exact-commit GitHub release workflow passed its quality/security gate, six
 native smoke lanes, six platform builds, and publish verifier at source
@@ -200,17 +201,18 @@ platforms with signatures. The release workflow run is
 Apple Developer signing/notarization remains deferred, so the macOS packages
 may show an unidentified-developer warning.
 
-`pnpm full:upgrade` refreshes WCAGate to the latest upstream `main` commit,
-locks that exact revision, and reruns the accessibility gate before the rest of
-the release checks.
+`pnpm full:upgrade` refreshes dependencies, including WCAGate (declared with the
+unpinned `github:` specifier, so the lockfile records the resolved upstream
+commit and frozen installs reproduce it), and reruns the accessibility gate
+before the rest of the release checks.
 
-`pnpm smoke:block-drag` uses a real mouse gesture in headless Chromium. `pnpm smoke:media-privacy` checks actual browser request behavior; `pnpm smoke:lifecycle` exercises the real application UI with simulated IPC. `pnpm wcagate:verify` starts its own local server and runs WCAGate doctor and the accessibility gate over welcome, settings, documents, editing, recovery, and shutdown. `pnpm smoke:packaged` launches the built desktop binary for synthetic rendered/source editing, offline Mermaid SVG loading, undo/redo, Save/reload, Find, selection, composition, pointer dragging, split-mode latency, and native video decoding/seek. These checks do not replace physical keyboard, pointer, IME, screen-reader, compositor, or target-OS acceptance.
+`pnpm smoke:block-drag` uses a real mouse gesture in headless Chromium. `pnpm smoke:media-privacy` checks actual browser request behavior; `pnpm smoke:lifecycle` exercises the real application UI with simulated IPC. `pnpm wcagate:verify` starts its own local server and runs WCAGate doctor and the accessibility gate over welcome, settings, documents, editing, recovery, and shutdown. `pnpm smoke:packaged` (which fails when the staged binary is missing; `--allow-missing` skips) launches the built desktop binary for synthetic rendered/source editing, offline Mermaid SVG loading, undo/redo, Save/reload, Find, selection, composition, pointer dragging, split-mode latency, and native video decoding/seek. These checks do not replace physical keyboard, pointer, IME, screen-reader, compositor, or target-OS acceptance.
 
 The CI and release workflows also run the packaged interaction acceptance against
 the staged Windows x64 binary before native artifacts are accepted or uploaded.
 The other platform lanes retain native artifact and branding smoke coverage; they
 do not claim Windows WebView interaction coverage.
-Release builds and publication also depend on the reusable CI quality/security
+Before publication the release workflow verifies the draft's assets and `latest.json`; after publication it fetches the published `latest.json`, requires it to match the verified draft, downloads each updater artifact and verifies its minisign signature against the updater public key (`scripts/verify-release-manifest.mjs`), then attests build provenance. Release builds and publication also depend on the reusable CI quality/security
 and six-platform native checks at the release source commit. Publishing an
 existing draft requires selecting that draft's exact tag commit.
 
@@ -221,6 +223,10 @@ existing draft requires selecting that draft's exact tag commit.
 Documents stay on your machine in the current editor; opening a file makes no provider call. Markdown rendering is sanitized, and filesystem and remote-asset access are restricted in the Rust host. Remote video files and provider embeds only contact their declared origin when the user has remote assets enabled and the rendered object is requested. Future assistant features will require an explicit provider and bounded context before Markdown leaves the machine.
 
 **Help → Check for Updates** checks a signed update manifest from GitHub Releases. Updates are never downloaded or installed until you confirm. A failed download or install remains retryable, and the signing private key is not stored in this repository. Remaining upstream Linux dependency advisories are documented in [SECURITY.md](./SECURITY.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for the contributor workflow; it points back to the Development section above and to `AGENTS.md` for the required verification gates.
 
 ## About and support
 

@@ -3,8 +3,6 @@
  * Binds application shell state to the packaged acceptance probe suite.
  */
 import {
-  ACCEPTANCE_FIND_TOKEN,
-  ACCEPTANCE_IME_PROBE,
   ACCEPTANCE_VISUAL_PROBE,
   runAcceptanceSuite,
   type AcceptanceReport,
@@ -30,22 +28,22 @@ export interface AcceptanceRunnerDeps {
   readDiskSource(documentId: string): Promise<string>;
   openFind(query: string): Promise<void>;
   getFindSummary(): string | undefined;
-  closeFind?(): Promise<void>;
+  closeFind?: (() => Promise<void>) | undefined;
   applyVisualProbeEdit(probe: string, replacement: string): Promise<boolean>;
   simulateImeEdit(probe: string, composedText: string): Promise<boolean>;
   measureSplitTypingLatency(characters: number): Promise<number>;
-  waitForRenderedDiagram?(language: 'mermaid' | 'graphviz', timeoutMs?: number): Promise<boolean>;
-  selectRenderedHtmlBadge?(): Promise<boolean>;
-  selectSourceHtmlBadge?(): Promise<boolean>;
-  selectRenderedTextProbe?(): Promise<boolean>;
-  selectSourceTextProbe?(): Promise<boolean>;
-  selectRenderedCrossBlockTextProbe?(): Promise<boolean>;
-  dragRenderedBlock?(): Promise<boolean>;
-  deleteRenderedBlock?(): Promise<boolean>;
-  getEditorSelection?(): { from: number; to: number };
-  readSplitPaneScroll?(): { source: number; rendered: number };
-  isRenderedBadgeHighlighted?(): boolean;
-  splitTypingLatencyBudgetMs?: number;
+  waitForRenderedDiagram?: ((language: 'mermaid' | 'graphviz', timeoutMs?: number) => Promise<boolean>) | undefined;
+  selectRenderedHtmlBadge?: (() => Promise<boolean>) | undefined;
+  selectSourceHtmlBadge?: (() => Promise<boolean>) | undefined;
+  selectRenderedTextProbe?: (() => Promise<boolean>) | undefined;
+  selectSourceTextProbe?: (() => Promise<boolean>) | undefined;
+  selectRenderedCrossBlockTextProbe?: (() => Promise<boolean>) | undefined;
+  dragRenderedBlock?: (() => Promise<boolean>) | undefined;
+  deleteRenderedBlock?: (() => Promise<boolean>) | undefined;
+  getEditorSelection?: (() => { from: number; to: number }) | undefined;
+  readSplitPaneScroll?: (() => { source: number; rendered: number }) | undefined;
+  isRenderedBadgeHighlighted?: (() => boolean) | undefined;
+  splitTypingLatencyBudgetMs?: number | undefined;
 }
 
 function snapshot(tab: Tab): AcceptanceTabSnapshot {
@@ -129,7 +127,6 @@ export async function runPackagedAcceptance(deps: AcceptanceRunnerDeps): Promise
 }
 
 export function findMapIdForProbe(probe: string): string | null {
-  const element = document.querySelector<HTMLElement>(`[data-visual-editable="true"]`);
   const candidates = [...document.querySelectorAll<HTMLElement>('[data-visual-editable="true"]')];
   const match = candidates.find((candidate) => (candidate.textContent ?? '').includes(probe));
   return match?.dataset.mapId ?? null;

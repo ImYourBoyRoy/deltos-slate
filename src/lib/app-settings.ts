@@ -1,14 +1,16 @@
-import { isTauri } from './ipc';
+import { getAppSetting, getRecentDocuments, isTauri, setAppSetting, setRecentDocuments } from './ipc';
 import { assetFolderSetting } from './asset-path';
 import { readBrowserSetting, writeBrowserSetting } from './browser-settings';
 import type { CompatibilityTarget } from './types';
 
 /**
- * Non-secret application preferences live in the Tauri app-data store when
- * running as a desktop application. The browser fallback is intentionally
- * limited to development/preview usage; it is not the shipped desktop
- * settings boundary.
+ * Non-secret application preferences are owned by the native settings store
+ * (typed commands with a fixed key list, per-key validation, and size caps).
+ * The webview no longer has a generic file-writing plugin. The browser
+ * fallback is intentionally limited to development/preview usage; it is not
+ * the shipped desktop settings boundary.
  */
+/** File the previous store plugin wrote; native code migrates it on first run. */
 const STORE_PATH = 'markdown-desktop-settings.json';
 const ASSET_FOLDER_KEY = 'assetFolder';
 const LEGACY_ASSET_FOLDER_KEY = 'markdown-native-asset-folder';
@@ -17,21 +19,19 @@ const RECENT_DOCUMENTS_KEY = 'recentDocuments';
 const EDITING_ENABLED_KEY = 'editingEnabled';
 const BROWSER_SETTING_PREFIX = 'markdown-native-setting:';
 
-type NativeStore = {
-  get<T>(key: string): Promise<T | undefined>;
-  set(key: string, value: unknown): Promise<void>;
-};
-
-let nativeStorePromise: Promise<NativeStore> | undefined;
 let nativeWriteQueue: Promise<void> = Promise.resolve();
 
-function nativeStore(): Promise<NativeStore> | undefined {
-  if (!isTauri) return undefined;
-  if (!nativeStorePromise) {
-    nativeStorePromise = import('@tauri-apps/plugin-store')
-      .then(({ load }) => load(STORE_PATH, { autoSave: 120 }));
-  }
-  return nativeStorePromise;
+/** Run native writes strictly in order so the last setting wins. */
+function queueNativeWrite(write: () => Promise<unknown>): void {
+  nativeWriteQueue = nativeWriteQueue
+    .then(async () => {
+      try {
+        await write();
+      } catch {
+        // A settings failure must not prevent the editor from working.
+      }
+    })
+    .catch(() => undefined);
 }
 
 function legacyAssetFolder(): string | null {
@@ -48,12 +48,11 @@ function readBrowserJson<T>(key: string): T | undefined {
   }
 }
 
-/** Read a non-secret app setting through the desktop store boundary. */
+/** Read a non-secret app setting through the native settings boundary. */
 export async function readAppSetting<T>(key: string): Promise<T | undefined> {
-  const store = nativeStore();
-  if (!store) return readBrowserJson<T>(key);
+  if (!isTauri) return readBrowserJson<T>(key);
   try {
-    return await (await store).get<T>(key);
+    return (await getAppSetting<T>(key)) ?? undefined;
   } catch {
     return undefined;
   }
@@ -61,8 +60,7 @@ export async function readAppSetting<T>(key: string): Promise<T | undefined> {
 
 /** Persist a non-secret app setting without allowing writes to race. */
 export function persistAppSetting(key: string, value: unknown): void {
-  const store = nativeStore();
-  if (!store) {
+  if (!isTauri) {
     try {
       writeBrowserSetting(`${BROWSER_SETTING_PREFIX}${key}`, JSON.stringify(value));
     } catch {
@@ -70,15 +68,7 @@ export function persistAppSetting(key: string, value: unknown): void {
     }
     return;
   }
-  nativeWriteQueue = nativeWriteQueue
-    .then(async () => {
-      try {
-        await (await store).set(key, value);
-      } catch {
-        // A settings failure must not prevent the editor from working.
-      }
-    })
-    .catch(() => undefined);
+  queueNativeWrite(() => setAppSetting(key, value));
 }
 
 function normalizeCompatibilityTarget(value: unknown): CompatibilityTarget {
@@ -99,12 +89,27 @@ export function persistCompatibilityTarget(value: CompatibilityTarget): void {
 
 /** Read the bounded list of recently opened Markdown paths. */
 export async function readRecentDocumentPaths(): Promise<string[]> {
+  if (isTauri) {
+    try {
+      return await getRecentDocuments();
+    } catch {
+      return [];
+    }
+  }
   const saved = await readAppSetting<unknown>(RECENT_DOCUMENTS_KEY);
   return Array.isArray(saved) ? saved.filter((value): value is string => typeof value === 'string') : [];
 }
 
-/** Persist non-secret recent paths; the caller owns normalization and validation. */
+/**
+ * Persist recent paths. In the desktop app the native list is authoritative:
+ * this can reorder or remove entries but never add a path native code did not
+ * record when the user opened it.
+ */
 export function persistRecentDocumentPaths(paths: readonly string[]): void {
+  if (isTauri) {
+    queueNativeWrite(() => setRecentDocuments(paths));
+    return;
+  }
   persistAppSetting(RECENT_DOCUMENTS_KEY, [...paths]);
 }
 
@@ -126,15 +131,14 @@ export function persistEditingEnabledSetting(value: boolean): void {
  */
 export async function readAssetFolderSetting(): Promise<string> {
   const fallback = assetFolderSetting(legacyAssetFolder());
-  const store = nativeStore();
-  if (!store) return fallback;
+  if (!isTauri) return fallback;
 
   try {
-    const saved = await (await store).get<unknown>(ASSET_FOLDER_KEY);
+    const saved = await getAppSetting<unknown>(ASSET_FOLDER_KEY);
     if (typeof saved === 'string') return assetFolderSetting(saved);
 
     const migrated = assetFolderSetting(fallback);
-    await (await store).set(ASSET_FOLDER_KEY, migrated);
+    await setAppSetting(ASSET_FOLDER_KEY, migrated);
     return migrated;
   } catch {
     // A settings-store failure must not prevent the editor from opening. The
@@ -147,22 +151,11 @@ export async function readAssetFolderSetting(): Promise<string> {
  * reorder the user's last setting. */
 export function persistAssetFolderSetting(value: string): void {
   const safeValue = assetFolderSetting(value);
-  const store = nativeStore();
-  if (!store) {
+  if (!isTauri) {
     writeBrowserSetting(LEGACY_ASSET_FOLDER_KEY, safeValue);
     return;
   }
-
-  nativeWriteQueue = nativeWriteQueue
-    .then(async () => {
-      try {
-        await (await store).set(ASSET_FOLDER_KEY, safeValue);
-      } catch {
-        // Saving preferences is best effort. Asset operations perform their
-        // own native validation and never trust this preference blindly.
-      }
-    })
-    .catch(() => undefined);
+  queueNativeWrite(() => setAppSetting(ASSET_FOLDER_KEY, safeValue));
 }
 
 export const appSettingsStorePath = STORE_PATH;

@@ -17,5 +17,13 @@ export default defineConfig({
     hookTimeout: 20_000,
     testTimeout: 20_000,
     teardownTimeout: 20_000,
+    // Baseline reporting only: no thresholds until the numbers are reviewed.
+    coverage: {
+      provider: 'v8',
+      reporter: ['text-summary', 'lcov'],
+      reportsDirectory: 'coverage',
+      include: ['src/lib/**', 'src/components/**'],
+      exclude: ['**/*.test.ts', '**/*.d.ts', '**/acceptance-*'],
+    },
   },
 });

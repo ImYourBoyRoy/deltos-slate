@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete';
-  import { tags } from '@lezer/highlight';
-  import type { ViewUpdate } from '@codemirror/view';
+    import type { ViewUpdate } from '@codemirror/view';
   import type { Decoration as CodeMirrorDecoration } from '@codemirror/view';
   import { sourceCompletionContext } from '../lib/source-completions';
   import { spellcheckContentAttributes } from '../lib/spellcheck';
@@ -19,40 +18,73 @@
   import { applySourceDocumentChanges, sourceDocumentChange, type SourceDocumentChange } from '../lib/source-sync';
   import type { MarkdownProfile, SourceMap } from '../lib/types';
 
-  export let source = '';
-  export let lineEnding = 'LF';
-  export let profile: MarkdownProfile = 'github';
-  export let headingSlugs: string[] = [];
-  export let completionPaths: string[] = [];
-  export let spellcheckEnabled = true;
-  export let spellcheckLocale = 'en-US';
-  export let sourceMap: SourceMap = { version: 1, sourceHash: '', spans: [] };
-  export let onChange: (changes: SourceDocumentChange[]) => void = () => undefined;
-  export let onSelection: (from: number, to: number) => void = () => undefined;
-  export let onPaste: (event: ClipboardEvent) => void = () => undefined;
-  export let autofocus = true;
-  export let findMatches: { from: number; to: number }[] = [];
-  export let activeFindMatch: { from: number; to: number } | null = null;
-  export let hoveredSourceSelection: { from: number; to: number } | null = null;
-  export let externalSourceSelection: { from: number; to: number } | null = null;
-  export let onHover: (from: number | null, to: number | null) => void = () => undefined;
-  export let onContextMenu: (from: number, to: number, clientX: number, clientY: number) => void = () => undefined;
-  export let onOpenLink: (target: string) => void = () => undefined;
-  export let onSourceSlashCommand: (command: SlashCommand, selection: { from: number; to: number }) => void = () => undefined;
+  type TextRange = { from: number; to: number };
 
-  let host: HTMLDivElement;
-  let view: import('@codemirror/view').EditorView | undefined;
+  interface Props {
+    source?: string;
+    lineEnding?: string;
+    profile?: MarkdownProfile;
+    headingSlugs?: string[];
+    completionPaths?: string[];
+    spellcheckEnabled?: boolean;
+    spellcheckLocale?: string;
+    sourceMap?: SourceMap;
+    onChange?: (changes: SourceDocumentChange[]) => void;
+    onSelection?: (from: number, to: number) => void;
+    onPaste?: (event: ClipboardEvent) => void;
+    autofocus?: boolean;
+    findMatches?: TextRange[];
+    activeFindMatch?: TextRange | null;
+    hoveredSourceSelection?: TextRange | null;
+    externalSourceSelection?: TextRange | null;
+    onHover?: (from: number | null, to: number | null) => void;
+    onContextMenu?: (from: number, to: number, clientX: number, clientY: number) => void;
+    onOpenLink?: (target: string) => void;
+    onSourceSlashCommand?: (command: SlashCommand, selection: TextRange) => void;
+  }
+
+  let {
+    source = '',
+    lineEnding = 'LF',
+    profile = 'github',
+    headingSlugs = [],
+    completionPaths = [],
+    spellcheckEnabled = true,
+    spellcheckLocale = 'en-US',
+    sourceMap = { version: 1, sourceHash: '', spans: [] },
+    onChange = () => undefined,
+    onSelection = () => undefined,
+    onPaste = () => undefined,
+    autofocus = true,
+    findMatches = [],
+    activeFindMatch = null,
+    hoveredSourceSelection = null,
+    externalSourceSelection = null,
+    onHover = () => undefined,
+    onContextMenu = () => undefined,
+    onOpenLink = () => undefined,
+    onSourceSlashCommand = () => undefined,
+  }: Props = $props();
+
+  let host = $state<HTMLDivElement>();
+  // Raw state: the EditorView and the closures below are written once from the
+  // async mount and must wake the effects that wait on them, but must never be
+  // deep-proxied.
+  let view = $state.raw<import('@codemirror/view').EditorView | undefined>();
   let destroyed = false;
   let applyingExternalSource = false;
   let applyingExternalSelection = false;
-  let editorSource = source;
-  let applyFindHighlights: ((matches: { from: number; to: number }[], active: { from: number; to: number } | null, hover: { from: number; to: number } | null) => void) | undefined;
+  // Authored-source mirror of the CodeMirror document. Deliberately not
+  // reactive: it changes on every keystroke and the effects below only need
+  // to read its current value.
+  let editorSource = untrack(() => source);
+  let applyFindHighlights = $state.raw<((matches: TextRange[], active: TextRange | null, hover: TextRange | null) => void) | undefined>();
   let lastScrolledFindMatch = '';
   let lastFindHighlightsKey = '';
   let scrollSelectionIntoView: ((from: number, to: number) => void) | undefined;
   let pendingHoverPoint: { x: number; y: number } | null | undefined;
   let hoverSchedule: (() => void) | undefined;
-  let applyEditorSpellcheck: ((enabled: boolean, locale: string) => void) | undefined;
+  let applyEditorSpellcheck = $state.raw<((enabled: boolean, locale: string) => void) | undefined>();
   let editorSpellcheckKey = '';
   let editorHasFocus = false;
   let removeEditorFocusListeners: (() => void) | undefined;
@@ -91,13 +123,16 @@
   }
 
   onMount(async () => {
-    const [{ EditorState, Compartment, StateEffect, StateField, RangeSetBuilder }, { EditorView, Decoration, keymap, lineNumbers, highlightActiveLine, drawSelection }, { defaultKeymap, history, indentWithTab }, { markdown }, { syntaxHighlighting, HighlightStyle }, { autocompletion }] = await Promise.all([
+    const [{ EditorState, Compartment, StateEffect, StateField, RangeSetBuilder }, { EditorView, Decoration, keymap, lineNumbers, highlightActiveLine, drawSelection }, { defaultKeymap, history, indentWithTab }, { markdown }, { syntaxHighlighting, HighlightStyle }, { autocompletion }, { tags }] = await Promise.all([
       import('@codemirror/state'),
       import('@codemirror/view'),
       import('@codemirror/commands'),
       import('@codemirror/lang-markdown'),
       import('@codemirror/language'),
       import('@codemirror/autocomplete'),
+      // Only the highlight style needs the tag table; keep it out of the
+      // eagerly loaded application chunk with the rest of CodeMirror.
+      import('@lezer/highlight'),
     ]);
     if (destroyed) return;
 
@@ -226,7 +261,9 @@
         }),
       ],
     });
-    view = new EditorView({ state, parent: host });
+    if (!host) return;
+    const editorHost = host;
+    view = new EditorView({ state, parent: editorHost });
     applyEditorSpellcheck = (enabled, locale) => {
       view?.dispatch({
         effects: spellcheckCompartment.reconfigure(
@@ -245,11 +282,11 @@
       editorHasFocus = false;
       applyEditorSpellcheck?.(spellcheckEnabled, spellcheckLocale);
     };
-    host.addEventListener('focusin', handleEditorFocusIn);
-    host.addEventListener('focusout', handleEditorFocusOut);
+    editorHost.addEventListener('focusin', handleEditorFocusIn);
+    editorHost.addEventListener('focusout', handleEditorFocusOut);
     removeEditorFocusListeners = () => {
-      host.removeEventListener('focusin', handleEditorFocusIn);
-      host.removeEventListener('focusout', handleEditorFocusOut);
+      editorHost.removeEventListener('focusin', handleEditorFocusIn);
+      editorHost.removeEventListener('focusout', handleEditorFocusOut);
       removeEditorFocusListeners = undefined;
     };
     scrollSelectionIntoView = (from, to) => {
@@ -257,8 +294,8 @@
         effects: EditorView.scrollIntoView(from, { y: 'center', yMargin: 72 }),
       });
     };
-    host.addEventListener('click', handleModifiedLinkClick);
-    editorSource = source;
+    editorHost.addEventListener('click', handleModifiedLinkClick);
+    editorSource = untrack(() => source);
     applyFindHighlights = (matches, active, hover) => {
       const activeKey = active ? `${active.from}:${active.to}` : '';
       const hoverKey = hover ? `${hover.from}:${hover.to}` : '';
@@ -274,73 +311,94 @@
           : [])),
       });
     };
-    if (autofocus) view.focus();
+    if (untrack(() => autofocus)) view.focus();
   });
 
-  $: if (view && applyEditorSpellcheck) {
+  $effect(() => {
+    const apply = applyEditorSpellcheck;
+    if (!view || !apply) return;
     const nextKey = `${spellcheckEnabled}:${spellcheckLocale}`;
-    if (nextKey !== editorSpellcheckKey) {
-      editorSpellcheckKey = nextKey;
-      applyEditorSpellcheck(spellcheckEnabled, spellcheckLocale);
-    }
-  }
+    if (nextKey === editorSpellcheckKey) return;
+    editorSpellcheckKey = nextKey;
+    untrack(() => apply(spellcheckEnabled, spellcheckLocale));
+  });
 
-  $: if (view && source !== editorSource) {
-    const change = sourceDocumentChange(editorSource, source);
-    applyingExternalSource = true;
-    if (change) {
-      view.dispatch({
-        changes: {
-          from: sourceOffsetToEditorOffset(editorSource, change.from, lineEnding),
-          to: sourceOffsetToEditorOffset(editorSource, change.to, lineEnding),
-          insert: sourceInsertToEditor(change.insert, lineEnding),
-        },
-      });
-    }
-    editorSource = source;
-    applyingExternalSource = false;
-  }
-
-  $: if (view && applyFindHighlights) {
-    const toEditor = (range: { from: number; to: number }) =>
-      sourceSelectionToEditorSelection(editorSource, range, lineEnding);
-    const editorFindMatches = findMatches.map(toEditor);
-    const editorActiveFind = activeFindMatch ? toEditor(activeFindMatch) : null;
-    const editorHover = hoveredSourceSelection ? toEditor(hoveredSourceSelection) : null;
-    applyFindHighlights(editorFindMatches, editorActiveFind, editorHover);
-    const currentFindMatch = editorActiveFind;
-    const key = currentFindMatch ? `${currentFindMatch.from}:${currentFindMatch.to}` : '';
-    if (currentFindMatch && key !== lastScrolledFindMatch && currentFindMatch.to <= view.state.doc.length) {
-      lastScrolledFindMatch = key;
-      view.dispatch({
-        selection: { anchor: currentFindMatch.from, head: currentFindMatch.to },
-        scrollIntoView: true,
-      });
-    }
-  }
-
-  $: if (view && externalSourceSelection) {
-    const editorSelectionRange = sourceSelectionToEditorSelection(
-      editorSource,
-      externalSourceSelection,
-      lineEnding,
-    );
-    const selectionKey = `${editorSelectionRange.from}:${editorSelectionRange.to}`;
-    const current = view.state.selection.main;
-    if (`${current.from}:${current.to}` !== selectionKey
-      && editorSelectionRange.from >= 0
-      && editorSelectionRange.to <= view.state.doc.length) {
-      applyingExternalSelection = true;
+  $effect(() => {
+    const currentView = view;
+    const nextSource = source;
+    const separatorMode = lineEnding;
+    if (!currentView || nextSource === editorSource) return;
+    untrack(() => {
+      const change = sourceDocumentChange(editorSource, nextSource);
+      applyingExternalSource = true;
       try {
-        view.dispatch({
-          selection: { anchor: editorSelectionRange.from, head: editorSelectionRange.to },
-        });
-        scrollSelectionIntoView?.(editorSelectionRange.from, editorSelectionRange.to);
+        if (change) {
+          currentView.dispatch({
+            changes: {
+              from: sourceOffsetToEditorOffset(editorSource, change.from, separatorMode),
+              to: sourceOffsetToEditorOffset(editorSource, change.to, separatorMode),
+              insert: sourceInsertToEditor(change.insert, separatorMode),
+            },
+          });
+        }
       } finally {
-        applyingExternalSelection = false;
+        editorSource = nextSource;
+        applyingExternalSource = false;
       }
-    }
-  }
+    });
+  });
+
+  $effect(() => {
+    const currentView = view;
+    const applyHighlights = applyFindHighlights;
+    const matches = findMatches;
+    const activeMatch = activeFindMatch;
+    const hover = hoveredSourceSelection;
+    const separatorMode = lineEnding;
+    if (!currentView || !applyHighlights) return;
+    untrack(() => {
+      // Each conversion is a binary search against a per-source CR index, so a
+      // large find result list no longer costs O(matches x document length).
+      const toEditor = (range: TextRange) => sourceSelectionToEditorSelection(editorSource, range, separatorMode);
+      const editorFindMatches = matches.map(toEditor);
+      const editorActiveFind = activeMatch ? toEditor(activeMatch) : null;
+      const editorHover = hover ? toEditor(hover) : null;
+      applyHighlights(editorFindMatches, editorActiveFind, editorHover);
+      const key = editorActiveFind ? `${editorActiveFind.from}:${editorActiveFind.to}` : '';
+      if (editorActiveFind && key !== lastScrolledFindMatch && editorActiveFind.to <= currentView.state.doc.length) {
+        lastScrolledFindMatch = key;
+        currentView.dispatch({
+          selection: { anchor: editorActiveFind.from, head: editorActiveFind.to },
+          scrollIntoView: true,
+        });
+      }
+    });
+  });
+
+  $effect(() => {
+    const currentView = view;
+    const external = externalSourceSelection;
+    const separatorMode = lineEnding;
+    if (!currentView || !external) return;
+    untrack(() => {
+      const editorSelectionRange = sourceSelectionToEditorSelection(editorSource, external, separatorMode);
+      const selectionKey = `${editorSelectionRange.from}:${editorSelectionRange.to}`;
+      const current = currentView.state.selection.main;
+      if (`${current.from}:${current.to}` !== selectionKey
+        && editorSelectionRange.from >= 0
+        && editorSelectionRange.to <= currentView.state.doc.length) {
+        applyingExternalSelection = true;
+        try {
+          currentView.dispatch({
+            selection: { anchor: editorSelectionRange.from, head: editorSelectionRange.to },
+          });
+          scrollSelectionIntoView?.(editorSelectionRange.from, editorSelectionRange.to);
+        } finally {
+          applyingExternalSelection = false;
+        }
+      }
+    });
+  });
 
   onDestroy(() => {
     destroyed = true;

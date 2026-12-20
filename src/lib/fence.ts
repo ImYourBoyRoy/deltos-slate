@@ -12,7 +12,7 @@ export function fencedCodeLayout(source: string): FencedCodeLayout | null {
   const opening = /^[ \t]*(`{3,}|~{3,})[^\r\n]*(\r\n|\r|\n)/.exec(source);
   if (!opening) return null;
 
-  const openingRun = opening[1];
+  const openingRun = opening[1] ?? '';
   const bodyStart = opening[0].length;
   let cursor = bodyStart;
   while (cursor <= source.length) {
@@ -20,13 +20,14 @@ export function fencedCodeLayout(source: string): FencedCodeLayout | null {
     while (lineEnd < source.length && source[lineEnd] !== '\r' && source[lineEnd] !== '\n') lineEnd += 1;
     const line = source.slice(cursor, lineEnd);
     const closing = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+    const closingRun = closing?.[1] ?? '';
     if (closing
-      && closing[1][0] === openingRun[0]
-      && closing[1].length >= openingRun.length) {
+      && closingRun[0] === openingRun[0]
+      && closingRun.length >= openingRun.length) {
       const body = source.slice(bodyStart, cursor);
       return {
         openingRun,
-        lineEnding: opening[2],
+        lineEnding: opening[2] ?? '',
         bodyStart,
         bodyEnd: cursor,
         body,

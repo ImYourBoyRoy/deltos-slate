@@ -96,7 +96,7 @@ function cleanTitle(value: string): string {
  */
 export function markdownDestination(value: string): string {
   const target = value.trim();
-  if (/[\s()<>\"]/.test(target)) {
+  if (/[\s()<>"]/.test(target)) {
     return `<${target.replace(/[<>]/g, (character) => `\\${character}`)}>`;
   }
   return target.replace(/[\\]/g, (character) => `\\${character}`);
@@ -152,9 +152,10 @@ function inlineDestination(source: string, selection: TextSelection, image: bool
     : /^\[[\s\S]*?\]\((<[^>\r\n]+>|[^\s)\r\n]+)(?:\s+("[^"\r\n]*"|'[^'\r\n]*'))?\)$/;
   const match = expression.exec(raw);
   if (!match) return null;
-  const target = match[1].startsWith('<') && match[1].endsWith('>')
-    ? match[1].slice(1, -1)
-    : match[1];
+  const rawTarget = match[1] ?? '';
+  const target = rawTarget.startsWith('<') && rawTarget.endsWith('>')
+    ? rawTarget.slice(1, -1)
+    : rawTarget;
   return { target, title: match[2] ?? '' };
 }
 
@@ -198,9 +199,10 @@ export function setTaskChecked(source: string, selection: TextSelection, checked
   const raw = source.slice(selection.from, selection.to);
   const marker = /^(\s*(?:[-+*]|\d+[.)])\s+)\[[ xX]\]/.exec(raw);
   if (!marker) return { source, selection };
-  const replacement = `${marker[1]}[${checked ? 'x' : ' '}]`;
+  const markerPrefix = marker[1] ?? '';
+  const replacement = `${markerPrefix}[${checked ? 'x' : ' '}]`;
   return {
-    source: `${source.slice(0, selection.from)}${raw.slice(0, marker[1].length)}${replacement.slice(marker[1].length)}${raw.slice(marker[0].length)}${source.slice(selection.to)}`,
+    source: `${source.slice(0, selection.from)}${raw.slice(0, markerPrefix.length)}${replacement.slice(markerPrefix.length)}${raw.slice(marker[0].length)}${source.slice(selection.to)}`,
     selection,
   };
 }

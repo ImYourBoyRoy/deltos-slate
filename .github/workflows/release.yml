@@ -16,8 +16,15 @@ on:
         type: boolean
         default: false
 
+# Least privilege: jobs that publish or attest request more below.
 permissions:
-  contents: write
+  contents: read
+
+# Never run two releases for the same ref at once, and never cancel a release
+# that is already building or publishing.
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   NODE_VERSION: '26'
@@ -72,12 +79,17 @@ jobs:
             args: '--target aarch64-unknown-linux-gnu'
             asset_pattern: 'Markdown-Desktop-[version]-Linux-ARM64[ext]'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    permissions:
+      contents: write
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       MACOS_SIGNING_CONFIGURED: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_KEYCHAIN_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Linux Tauri dependencies
         if: runner.os == 'Linux'
@@ -315,11 +327,14 @@ jobs:
         if: runner.os == 'Windows'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          MATRIX_TARGET: ${{ matrix.target }}
         shell: pwsh
         run: |
           $version = (Get-Content -Raw -LiteralPath 'package.json' | ConvertFrom-Json).version
-          $releaseTag = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}' } else { "v$version" }
-          $target = '${{ matrix.target }}'
+          $releaseTag = if ($env:REF_TYPE -eq 'tag') { $env:REF_NAME } else { "v$version" }
+          $target = $env:MATRIX_TARGET
           $releaseRoot = if ([string]::IsNullOrWhiteSpace($target)) {
             Join-Path $env:GITHUB_WORKSPACE 'src-tauri/target/release'
           } else {
@@ -340,9 +355,15 @@ jobs:
     needs: [quality, release]
     if: ${{ always() && needs.quality.result == 'success' && (needs.release.result == 'success' || (github.event_name == 'workflow_dispatch' && (inputs.verify_only || inputs.publish_existing))) }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     permissions:
       contents: write
+      # Build-provenance attestation of the published updater artifacts.
+      id-token: write
+      attestations: write
     steps:
+      # Credentials stay persisted here only so the tag-pinning `git fetch`
+      # below also works if the repository is ever made private.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
@@ -379,113 +400,20 @@ jobs:
           mkdir -p release-assets
           gh release download "$RELEASE_TAG" --pattern latest.json --dir release-assets --clobber
 
+      # Structure plus a cryptographic minisign check of every updater artifact,
+      # downloaded from the draft through the authenticated asset API.
       - name: Verify release assets before publication
+        timeout-minutes: 30
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { readFileSync } from 'node:fs';
-
-          const release = JSON.parse(readFileSync('release.json', 'utf8'));
-          const assets = release.assets ?? [];
-          const names = assets.map((asset) => asset.name);
-          const assetsByName = new Map(assets.map((asset) => [asset.name, asset]));
-          const assetsByApiUrl = new Map(assets.map((asset) => [asset.apiUrl, asset]));
-          const latest = JSON.parse(readFileSync('release-assets/latest.json', 'utf8'));
-          const version = process.env.RELEASE_TAG.replace(/^v/, '');
-          const expectedDownloadBase = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/`;
-          const expectedApiAssetBase = `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/releases/assets/`;
-          const expected = {
-            windowsSetup: `Markdown-Desktop-${version}-Windows-x64-setup.exe`,
-            windowsMsi: `Markdown-Desktop-${version}-Windows-x64.msi`,
-            windowsPortable: `Markdown-Desktop-${version}-Windows-x64-Portable.exe`,
-            windowsArmSetup: `Markdown-Desktop-${version}-Windows-ARM64-setup.exe`,
-            windowsArmMsi: `Markdown-Desktop-${version}-Windows-ARM64.msi`,
-            windowsArmPortable: `Markdown-Desktop-${version}-Windows-ARM64-Portable.exe`,
-            macAppleDmg: `Markdown-Desktop-${version}-macOS-Apple-Silicon.dmg`,
-            macIntelDmg: `Markdown-Desktop-${version}-macOS-Intel.dmg`,
-            macAppleArchive: `Markdown-Desktop-${version}-macOS-Apple-Silicon.app.tar.gz`,
-            macIntelArchive: `Markdown-Desktop-${version}-macOS-Intel.app.tar.gz`,
-            linuxAppImage: `Markdown-Desktop-${version}-Linux-x64.AppImage`,
-            linuxDeb: `Markdown-Desktop-${version}-Linux-x64.deb`,
-            linuxRpm: `Markdown-Desktop-${version}-Linux-x64.rpm`,
-            linuxArmAppImage: `Markdown-Desktop-${version}-Linux-ARM64.AppImage`,
-            linuxArmDeb: `Markdown-Desktop-${version}-Linux-ARM64.deb`,
-            linuxArmRpm: `Markdown-Desktop-${version}-Linux-ARM64.rpm`,
-          };
-          const has = (predicate) => names.some(predicate);
-          const failures = [];
-
-          for (const [label, name] of Object.entries(expected)) {
-            if (!names.includes(name)) failures.push(`${label} is missing: ${name}`);
-          }
-          for (const name of [expected.windowsSetup, expected.windowsMsi, expected.windowsArmSetup, expected.windowsArmMsi, expected.macAppleArchive, expected.macIntelArchive, expected.linuxAppImage, expected.linuxDeb, expected.linuxRpm, expected.linuxArmAppImage, expected.linuxArmDeb, expected.linuxArmRpm]) {
-            if (!names.includes(`${name}.sig`)) failures.push(`signed companion is missing: ${name}.sig`);
-          }
-          if (!has((name) => name === 'latest.json')) failures.push('latest.json updater metadata is missing');
-          if (String(latest.version ?? '').replace(/^v/, '') !== version) failures.push(`latest.json version does not match release: ${latest.version ?? 'missing'}`);
-
-          const resolveReleaseAsset = (url) => {
-            try {
-              const parsed = new URL(url);
-              const normalizedUrl = `${parsed.origin}${parsed.pathname}`;
-              if (normalizedUrl.startsWith(expectedApiAssetBase)) {
-                const asset = assetsByApiUrl.get(normalizedUrl);
-                return { asset, name: asset?.name ?? '', kind: 'api' };
-              }
-              if (normalizedUrl.startsWith(expectedDownloadBase)) {
-                const name = decodeURIComponent(parsed.pathname.split('/').pop() ?? '');
-                return { asset: assetsByName.get(name), name, kind: 'browser' };
-              }
-            } catch {
-              // The caller reports malformed or unsupported updater URLs.
-            }
-            return { asset: undefined, name: '', kind: 'unsupported' };
-          };
-
-          const updaterPlatforms = Object.entries(latest.platforms ?? {});
-          if (updaterPlatforms.length === 0) failures.push('latest.json contains no updater platforms');
-          for (const [platform, data] of updaterPlatforms) {
-            if (!data?.signature || !data?.url) {
-              failures.push(`latest.json platform is incomplete: ${platform}`);
-              continue;
-            }
-            const resolved = resolveReleaseAsset(data.url);
-            if (!resolved.asset) {
-              failures.push(`latest.json URL does not point to an uploaded release asset: ${platform} -> ${resolved.name || data.url}`);
-              continue;
-            }
-            if (resolved.asset.state && resolved.asset.state !== 'uploaded') failures.push(`latest.json asset is not uploaded: ${platform} -> ${resolved.name} (${resolved.asset.state})`);
-            if (!assetsByName.has(`${resolved.name}.sig`)) failures.push(`latest.json asset has no signed companion: ${resolved.name}.sig`);
-          }
-          const expectedUpdaterAssets = {
-            'windows-x86_64': expected.windowsSetup,
-            'windows-aarch64': expected.windowsArmSetup,
-            'darwin-aarch64': expected.macAppleArchive,
-            'darwin-x86_64': expected.macIntelArchive,
-            'linux-x86_64': expected.linuxAppImage,
-            'linux-aarch64': expected.linuxArmAppImage,
-          };
-          for (const [platform, expectedAsset] of Object.entries(expectedUpdaterAssets)) {
-            const data = latest.platforms?.[platform];
-            if (!data) {
-              failures.push(`latest.json is missing required updater platform: ${platform}`);
-              continue;
-            }
-            if (!data.url) {
-              failures.push(`latest.json required updater platform has no URL: ${platform}`);
-              continue;
-            }
-            const resolved = resolveReleaseAsset(data.url);
-            if (resolved.name !== expectedAsset) failures.push(`latest.json platform points to the wrong asset: ${platform} -> ${resolved.name || data.url}; expected ${expectedAsset}`);
-          }
-
-          console.log(JSON.stringify({ tag: process.env.RELEASE_TAG, assets: names, updaterPlatforms: Object.fromEntries(updaterPlatforms.map(([platform, data]) => [platform, data.url])), sourceArchives: { tarball: release.tarballUrl, zipball: release.zipballUrl } }, null, 2));
-          if (failures.length) {
-            console.error(failures.join('\n'));
-            process.exit(1);
-          }
-          NODE
+        run: >
+          node scripts/verify-release-manifest.mjs
+          --release-json release.json
+          --manifest release-assets/latest.json
+          --download-dir "$RUNNER_TEMP/draft-updater-artifacts"
+          --repo "$GITHUB_REPOSITORY"
+          --tag "$RELEASE_TAG"
 
       - name: Publish release
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_only || inputs.publish_existing }}
@@ -499,7 +427,33 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          gh release view "$RELEASE_TAG" --json isDraft,tarballUrl,zipballUrl > release-published.json
+          gh release view "$RELEASE_TAG" --json isDraft,assets,tarballUrl,zipballUrl > release-published.json
           latest_tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
           export LATEST_TAG="$latest_tag"
           node -e "const fs=require('node:fs'); const release=JSON.parse(fs.readFileSync('release-published.json','utf8')); const latest=process.env.LATEST_TAG; if (release.isDraft) { console.error('release is still a draft'); process.exit(1); } if (!release.tarballUrl || !release.zipballUrl) { console.error('published release is missing GitHub source archives'); process.exit(1); } if (latest !== process.env.RELEASE_TAG) { console.error('release is not marked latest: ' + (latest || 'unknown')); process.exit(1); }"
+
+      # Fetch the PUBLISHED latest.json (releases/latest/download), require it to
+      # match the verified draft manifest, then download every updater artifact
+      # from its published URL and verify its minisign signature against the
+      # updater public key in src-tauri/tauri.conf.json.
+      - name: Verify published updater manifest and signatures
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: >
+          node scripts/verify-release-manifest.mjs
+          --published
+          --release-json release-published.json
+          --compare release-assets/latest.json
+          --download-dir "$RUNNER_TEMP/updater-artifacts"
+          --repo "$GITHUB_REPOSITORY"
+          --tag "$RELEASE_TAG"
+
+      # Only attest when this run built the artifacts; verify-only and
+      # publish-existing runs reuse binaries from an earlier workflow run.
+      - name: Attest build provenance of updater artifacts
+        if: ${{ needs.release.result == 'success' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/updater-artifacts/*

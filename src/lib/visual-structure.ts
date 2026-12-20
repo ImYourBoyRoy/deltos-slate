@@ -34,7 +34,7 @@ function listMarkerFor(kind: 'list_item' | 'task_item', block: string): ListMark
     ? /^(\s*(?:[-+*]|\d+[.)])\s+\[[ xX]\]\s+)/
     : /^(\s*(?:[-+*]|\d+[.)])\s+)/;
   const match = expression.exec(block);
-  return match ? { prefix: match[1], contentStart: match[0].length } : null;
+  return match ? { prefix: match[1] ?? '', contentStart: match[0].length } : null;
 }
 
 interface ListLine {
@@ -55,7 +55,7 @@ function listLineAt(source: string, offset: number): ListLine | null {
   const line = source.slice(start, end);
   const match = /^( *)([-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/.exec(line);
   if (!match) return null;
-  return { start, end, indent: match[1].length };
+  return { start, end, indent: (match[1] ?? '').length };
 }
 
 /**

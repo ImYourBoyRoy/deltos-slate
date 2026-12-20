@@ -9,6 +9,7 @@ import {
 } from './find';
 import { buildSourceSelectionIndex } from './source-selection-index';
 import type { SourceMap } from './types';
+import { defined } from '../test-support';
 
 describe('document Find', () => {
   it('searches literal Markdown and is case-sensitive by default', () => {
@@ -36,7 +37,7 @@ describe('document Find', () => {
         { mapId: 'text', kind: 'text', sourceByteStart: 2, sourceByteEnd: 6, attrs: {} },
       ],
     };
-    const match = findMatches(source, 'TODO')[0];
+    const match = defined(findMatches(source, 'TODO')[0], 'TODO match');
     expect(visualMapIdForMatch(source, sourceMap, match, 'sha256:current')).toBe('paragraph');
     expect(visualMapResolutionForMatch(source, sourceMap, match, 'sha256:current')).toEqual({ mapId: 'paragraph', fallback: true });
     expect(visualMapIdsForMatches(source, sourceMap, [match], 'sha256:stale')).toEqual([]);

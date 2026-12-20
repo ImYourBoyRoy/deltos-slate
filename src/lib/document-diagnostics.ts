@@ -87,12 +87,13 @@ export function analyzeMarkdown(source: string, _profile: MarkdownProfile, sourc
   for (const line of sourceLines(source)) {
     const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.text);
     if (fence) {
-      const character = fence[1][0] as '`' | '~';
+      const [, fenceRun = '', fenceInfo = ''] = fence;
+      const character = fenceRun[0] as '`' | '~';
       if (!openFence) {
-        openFence = { character, length: fence[1].length, from: line.from };
+        openFence = { character, length: fenceRun.length, from: line.from };
       } else if (character === openFence.character
-        && fence[1].length >= openFence.length
-        && /^[ \t]*$/.test(fence[2])) {
+        && fenceRun.length >= openFence.length
+        && /^[ \t]*$/.test(fenceInfo)) {
         openFence = undefined;
       }
       continue;
@@ -101,7 +102,7 @@ export function analyzeMarkdown(source: string, _profile: MarkdownProfile, sourc
 
     const heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line.text);
     if (heading) {
-      const slug = slugForHeading(heading[2]);
+      const slug = slugForHeading(heading[2] ?? '');
       if (headings.has(slug)) {
         push(issueFor(source, sourceMap, 'heading-duplicate', 'warning', 'Duplicate heading anchor', `“${slug}” is already used; links may resolve to the wrong section.`, line.from, line.to));
       }
@@ -110,9 +111,10 @@ export function analyzeMarkdown(source: string, _profile: MarkdownProfile, sourc
 
     const reference = /^ {0,3}\[([^\]\r\n]+)\]:/.exec(line.text);
     if (reference) {
-      const label = reference[1].trim().toLowerCase();
+      const referenceLabel = (reference[1] ?? '').trim();
+      const label = referenceLabel.toLowerCase();
       if (references.has(label)) {
-        push(issueFor(source, sourceMap, 'reference-duplicate', 'warning', 'Duplicate reference definition', `The reference label “${reference[1].trim()}” is defined more than once.`, line.from, line.to));
+        push(issueFor(source, sourceMap, 'reference-duplicate', 'warning', 'Duplicate reference definition', `The reference label “${referenceLabel}” is defined more than once.`, line.from, line.to));
       }
       references.add(label);
     }

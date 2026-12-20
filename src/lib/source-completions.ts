@@ -75,7 +75,7 @@ function headingsInSource(source: string): string[] {
   for (const line of source.split(/\r\n|\r|\n/)) {
     const match = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
     if (!match) continue;
-    const base = match[1]
+    const base = (match[1] ?? '')
       .toLowerCase()
       .replace(/<[^>]+>/g, '')
       .replace(/[^\p{L}\p{N}\s-]/gu, '')
@@ -91,8 +91,7 @@ function headingsInSource(source: string): string[] {
 function referenceLabelsInSource(source: string): string[] {
   const labels: string[] = [];
   const pattern = /^ {0,3}\[([^\]\r\n]+)\]:/gm;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(source))) labels.push(match[1].trim());
+  for (const match of source.matchAll(pattern)) labels.push((match[1] ?? '').trim());
   return labels;
 }
 
@@ -103,13 +102,14 @@ function sourceOutsideFences(source: string): string {
   return lines.map((line) => {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (marker) {
-      const character = marker[1][0] as '`' | '~';
+      const markerRun = marker[1] ?? '';
+      const character = markerRun[0] as '`' | '~';
       if (!fence) {
         fence = character;
-        fenceLength = marker[1].length;
+        fenceLength = markerRun.length;
         return '';
       }
-      if (character === fence && marker[1].length >= fenceLength && /^[ \t]*$/.test(marker[2])) {
+      if (character === fence && markerRun.length >= fenceLength && /^[ \t]*$/.test(marker[2] ?? '')) {
         fence = undefined;
         fenceLength = 0;
       }
@@ -168,7 +168,7 @@ export function sourceCompletionContext(
   const before = source.slice(0, position);
 
   if (slash && !sourceTextIsInsideFence(before)) {
-    const query = slash[1];
+    const query = slash[1] ?? '';
     const options = filterSlashCommands(query, profile).map((option) => ({
       label: `/${option.label}`,
       detail: option.description,
@@ -186,7 +186,7 @@ export function sourceCompletionContext(
   }
 
   if (fence) {
-    const query = fence[2];
+    const query = fence[2] ?? '';
     const options = optionList(FENCE_LANGUAGES, 'constant', 'Fence language')
       .filter((option) => option.label.startsWith(query.toLowerCase()));
     return options.length ? {
@@ -203,7 +203,7 @@ export function sourceCompletionContext(
 
   const heading = /(?:\]\(\s*#|href\s*=\s*["']#)([\w-]*)$/i.exec(before);
   if (heading) {
-    const query = heading[1];
+    const query = heading[1] ?? '';
     const values = uniqueOptions((headingSlugs.length ? headingSlugs : headingsInSource(source)).map((slug) => ({
       label: `#${slug}`,
       detail: 'Heading in this document',
@@ -222,7 +222,7 @@ export function sourceCompletionContext(
 
   const reference = /\[[^\]\r\n]*\]\[([^\]\r\n]*)$/i.exec(before);
   if (reference) {
-    const query = reference[1];
+    const query = reference[1] ?? '';
     const values = uniqueOptions(referenceLabelsInSource(source).map((label) => ({
       label,
       detail: 'Reference definition in this document',
@@ -239,8 +239,8 @@ export function sourceCompletionContext(
   }
 
   const path = /(?:!?)\]\(\s*([^\s)]*)$/i.exec(before);
-  if (path && !/^(?:https?:|mailto:|tel:|#)/i.test(path[1])) {
-    const query = path[1];
+  if (path && !/^(?:https?:|mailto:|tel:|#)/i.test(path[1] ?? '')) {
+    const query = path[1] ?? '';
     if (explicit || query.length >= 2 || query.includes('/')) {
       const values = uniqueOptions(pathCandidates.map((candidate) => ({
         label: candidate,
@@ -261,7 +261,7 @@ export function sourceCompletionContext(
   if (profile === 'extended') {
     const tag = /<([a-z][a-z0-9-]*)$/i.exec(before);
     if (tag) {
-      const query = tag[1];
+      const query = tag[1] ?? '';
       const values = optionList(EXTENDED_HTML_TAGS, 'class', 'Extended HTML element')
         .filter((option) => option.label.startsWith(query.toLowerCase()));
       return values.length ? {
@@ -276,8 +276,8 @@ export function sourceCompletionContext(
 
     const attributes = /<([a-z][a-z0-9-]*)(?:\s+[^<>]*)?\s+([a-z-]*)$/i.exec(before);
     if (attributes) {
-      const tagName = attributes[1].toLowerCase();
-      const query = attributes[2];
+      const tagName = (attributes[1] ?? '').toLowerCase();
+      const query = attributes[2] ?? '';
       const values = (EXTENDED_HTML_ATTRIBUTES[tagName] ?? [])
         .map((attribute) => ({
           label: attribute,

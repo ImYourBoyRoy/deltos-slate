@@ -137,7 +137,7 @@ export async function getAppVersion(): Promise<string> {
 
 export async function checkForAppUpdate(options?: {
   quiet?: boolean;
-  previous?: Update;
+  previous?: Update | undefined;
 }): Promise<UpdateCheckResult> {
   if (!isTauri) {
     return {

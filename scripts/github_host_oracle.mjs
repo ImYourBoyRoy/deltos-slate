@@ -3,7 +3,7 @@
 /**
  * Run the Rust GitHub-host fixture oracle against fixtures/github-readme.
  */
-import { spawnSync } from 'node:child_process';
+import { spawnTool } from './lib/process.mjs';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,12 +18,18 @@ if (!existsSync(oracle)) {
   process.exit(1);
 }
 
-spawnSync(process.execPath, [generate], { stdio: 'inherit' });
+// The fixture generator must succeed before the oracle runs against it.
+const generated = spawnTool(process.execPath, [generate], { stdio: 'inherit' });
+if (generated.error || generated.status !== 0) {
+  console.error('Failed to generate GitHub README fixtures.');
+  process.exit(generated.status ?? 1);
+}
 
-const result = spawnSync(
+const result = spawnTool(
   'cargo',
   ['test', '--manifest-path', manifest, 'github_host_fixture_oracle', '--', '--nocapture'],
-  { cwd: projectRoot, stdio: 'inherit', shell: process.platform === 'win32' },
+  { cwd: projectRoot, stdio: 'inherit' },
 );
+if (result.error) throw result.error;
 
 process.exit(result.status ?? 1);

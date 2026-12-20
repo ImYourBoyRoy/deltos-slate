@@ -3,6 +3,7 @@ import { buildHtmlSubSpans, mappedHtmlElementDescriptors } from './html-sub-span
 import { buildSourceSelectionIndex } from './source-selection-index';
 import { visualMapIdsForSelection, visualMapResolutionForMatch } from './find';
 import type { SourceMap } from './types';
+import { defined } from '../test-support';
 
 const badgeRow = '<p align="center"><a href="https://example.com"><img src="badge.svg" alt="Badge" /></a></p>';
 
@@ -80,7 +81,7 @@ describe('html sub-spans', () => {
     expect(subSpans).toHaveLength(2);
     expect(subSpans[0]?.tag).toBe('a');
     expect(subSpans[1]?.tag).toBe('img');
-    expect(subSpans[0]?.sourceByteStart).toBeLessThan(subSpans[1]?.sourceByteStart);
+    expect(subSpans[0]?.sourceByteStart).toBeLessThan(defined(subSpans[1], 'img sub-span').sourceByteStart);
   });
 
   it('keeps raw video and approved embed objects addressable', () => {

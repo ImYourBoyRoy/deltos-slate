@@ -154,7 +154,7 @@ try {
     const log = existsSync(nsisLogPath) ? readFileSync(nsisLogPath, 'utf8') : 'NSIS log was not created.';
     throw new Error(`${error.message}\n${log.slice(-8000)}`);
   }
-  const createdStartMenuLinks = await waitForMatches(
+  await waitForMatches(
     'NSIS Start menu shortcut',
     () => startMenuRoots.flatMap((root) => findFiles(
       root,

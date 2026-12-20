@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
   canEditRichVisualBlock,
@@ -23,11 +22,11 @@ describe('rich visual block serialization', () => {
 
   it('uses the shared destination escaping for delimiter-containing links', () => {
     const block = element('<a href="https://example.org/search?q=(markdown)&quot;">link</a>');
-    const source = '[link](https://example.org/search?q=(markdown)\")';
+    const source = '[link](https://example.org/search?q=(markdown)")';
 
     expect(canEditRichVisualBlock('paragraph', source, block)).toBe(true);
     expect(markdownForRichVisualBlock('paragraph', source, block))
-      .toBe('[link](<https://example.org/search?q=(markdown)\">)');
+      .toBe('[link](<https://example.org/search?q=(markdown)">)');
   });
 
   it('escapes ampersands so entity-looking text stays literal', () => {

@@ -38,6 +38,7 @@ globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 globalThis.DOMParser = dom.window.DOMParser;
 globalThis.SVGElement = dom.window.SVGElement;
+// @ts-ignore minimal measurement-only shim; intentionally not a full DOM CSSStyleSheet
 globalThis.CSSStyleSheet = class {
   constructor() {
     this.cssRules = [];
@@ -61,10 +62,12 @@ Object.defineProperty(globalThis, 'navigator', {
   value: dom.window.navigator,
 });
 
+// @ts-ignore Node accepts a URL object as an import specifier; the DOM-lib typing only allows string
 const graphvizModule = await import(pathToFileURL(graphvizPath));
 const graphviz = await graphvizModule.instance();
 const graphvizSvg = graphviz.renderString('digraph { A -> B }', { format: 'svg' });
 
+// @ts-ignore Node accepts a URL object as an import specifier; the DOM-lib typing only allows string
 const mermaidModule = await import(pathToFileURL(mermaidPath));
 const mermaid = mermaidModule.default;
 if (!mermaid || typeof mermaid.initialize !== 'function' || typeof mermaid.render !== 'function') {

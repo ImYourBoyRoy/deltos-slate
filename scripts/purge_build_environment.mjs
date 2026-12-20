@@ -15,27 +15,39 @@
 
 import {
   existsSync,
-  readFileSync,
   rmSync,
 } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { spawnTool } from './lib/process.mjs';
 
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const tauriRoot = join(projectRoot, 'src-tauri');
-const args = new Set(process.argv.slice(2));
-const dryRun = args.has('--dry-run');
-const fresh = args.has('--fresh');
-const locksOnly = args.has('--locks-only');
-const rebuild = args.has('--rebuild');
-const includeApps = args.has('--include-app');
-const json = args.has('--json');
+/** @type {import('node:util').ParseArgsOptionsConfig} */
+const booleanOptions = {
+  'dry-run': { type: 'boolean' },
+  fresh: { type: 'boolean' },
+  'locks-only': { type: 'boolean' },
+  rebuild: { type: 'boolean' },
+  'include-app': { type: 'boolean' },
+  json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+};
+// strict:false so unknown flags are reported together with the project's own message.
+const { values: flags, tokens } = parseArgs({ args: process.argv.slice(2), options: booleanOptions, strict: false, allowPositionals: true, tokens: true });
+const dryRun = flags['dry-run'] === true;
+const fresh = flags.fresh === true;
+const locksOnly = flags['locks-only'] === true;
+const rebuild = flags.rebuild === true;
+const includeApps = flags['include-app'] === true;
+const json = flags.json === true;
+const showHelp = flags.help === true;
 
-const knownOptions = new Set([
-  '--dry-run', '--fresh', '--locks-only', '--rebuild', '--include-app', '--json', '--help', '-h',
-]);
-const unknown = [...args].filter((arg) => !knownOptions.has(arg));
+const unknown = tokens
+  .filter((token) => token.kind === 'positional' || (token.kind === 'option' && !(token.name in booleanOptions)))
+  // The filter above leaves only positional/option tokens, so `rawName` is always present here.
+  .map((token) => (token.kind === 'positional' ? token.value : /** @type {{ rawName: string }} */ (token).rawName));
 if (unknown.length) fail(`Unknown option(s): ${unknown.join(', ')}`);
 if (fresh && locksOnly) fail('Use either --fresh or --locks-only, not both.');
 
@@ -85,16 +97,14 @@ function run(command, commandArgs, cwd = projectRoot) {
     return;
   }
   log(`\n> ${display}`);
-  const spawnCommand = process.platform === 'win32' && command === 'pnpm' ? 'cmd.exe' : command;
-  const spawnArgs = process.platform === 'win32' && command === 'pnpm'
-    ? ['/d', '/s', '/c', `pnpm ${commandArgs.join(' ')}`]
-    : commandArgs;
-  const result = spawnSync(spawnCommand, spawnArgs, {
-    cwd,
-    stdio: json ? 'pipe' : 'inherit',
-    encoding: 'utf8',
-    windowsHide: true,
-  });
+  // `encoding: 'utf8'` makes stdout/stderr strings at runtime (null when stdio is inherited).
+  const result = /** @type {import('node:child_process').SpawnSyncReturns<string>} */ (
+    spawnTool(command, commandArgs, {
+      cwd,
+      stdio: json ? 'pipe' : 'inherit',
+      encoding: 'utf8',
+    })
+  );
   if (result.error) fail(`${display}: ${result.error.message}`);
   if (result.status !== 0) {
     const detail = result.stderr?.trim() || `exit ${result.status}`;
@@ -105,10 +115,11 @@ function run(command, commandArgs, cwd = projectRoot) {
 
 function assertAppClosed() {
   if (dryRun || process.platform !== 'win32') return;
-  const result = spawnSync('tasklist.exe', ['/FI', 'IMAGENAME eq markdown-desktop.exe', '/FO', 'CSV', '/NH'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
+  const result = /** @type {import('node:child_process').SpawnSyncReturns<string>} */ (
+    spawnTool('tasklist.exe', ['/FI', 'IMAGENAME eq markdown-desktop.exe', '/FO', 'CSV', '/NH'], {
+      encoding: 'utf8',
+    })
+  );
   if (result.status === 0 && result.stdout?.includes('markdown-desktop.exe')) {
     fail('Close Markdown Desktop before purging target or Apps output; Windows has the binary open.');
   }
@@ -168,7 +179,7 @@ Project-local clean/update workflow. Shared pnpm and Cargo caches are preserved.
 `);
 }
 
-if (args.has('--help') || args.has('-h')) {
+if (showHelp) {
   printHelp();
 } else {
   try {

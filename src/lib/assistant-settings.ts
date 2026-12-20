@@ -9,12 +9,12 @@ export interface OllamaProfile {
   name: string;
   endpoint: string;
   allowPrivateNetwork: boolean;
-  selectedModel?: string;
+  selectedModel?: string | undefined;
 }
 
 export interface AssistantSettings {
   schemaVersion: 1;
-  activeOllamaProfileId?: string;
+  activeOllamaProfileId?: string | undefined;
   ollamaProfiles: OllamaProfile[];
 }
 

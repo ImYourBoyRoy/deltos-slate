@@ -34,7 +34,7 @@ export function renderedSelectionForSource(
   mapId: string | null,
   sourceSelection?: TextSelection,
 ): TextSelection | undefined {
-  let resolvedSelection = sourceSelection;
+  const resolvedSelection = sourceSelection;
   if (!mapId) return resolvedSelection;
 
   const fullBlock = mappedSelectionFor(tab, mapId);

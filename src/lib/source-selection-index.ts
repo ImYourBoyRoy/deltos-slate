@@ -28,7 +28,7 @@ export function buildSourceIntervalIndex<T extends SourceRangeEntry>(
   const prefixMaxTo = new Array<number>(sorted.length);
   let furthestTo = -1;
   for (let index = 0; index < sorted.length; index += 1) {
-    furthestTo = Math.max(furthestTo, sorted[index].selection.to);
+    furthestTo = Math.max(furthestTo, sorted[index]?.selection.to ?? -1);
     prefixMaxTo[index] = furthestTo;
   }
   return { entries: sorted, prefixMaxTo };
@@ -72,6 +72,7 @@ export function querySourceIntervalOwners<T extends SourceRangeEntry>(
   let furthestFrom = -1;
   for (let position = start; position < index.entries.length; position += 1) {
     const candidate = index.entries[position];
+    if (candidate === undefined) break;
     if (candidate.selection.from >= selection.to) break;
     if (candidate.selection.to <= selection.from) continue;
     if (candidate.selection.to > furthestTo) {
@@ -101,6 +102,7 @@ export function querySourceIntervalEntries<T extends SourceRangeEntry>(
   const matches: T[] = [];
   for (let position = start; position < index.entries.length; position += 1) {
     const candidate = index.entries[position];
+    if (candidate === undefined) break;
     if (candidate.selection.from >= selection.to) break;
     if (candidate.selection.to > selection.from) matches.push(candidate);
   }

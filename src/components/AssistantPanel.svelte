@@ -213,7 +213,7 @@
         allowPrivateNetwork,
         discovery.resolvedAddress,
         generationOptions(),
-        think && Boolean(selectedModelDetails?.capabilities.includes('thinking')) ? true : undefined,
+        think && selectedModelDetails?.capabilities.includes('thinking') ? true : undefined,
       );
       onStatus('Ollama returned read-only Markdown feedback');
     } catch (error) {

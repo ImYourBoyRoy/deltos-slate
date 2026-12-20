@@ -1,23 +1,12 @@
 #!/usr/bin/env node
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { MIN_PNPM, versionAtLeast } from './upgrade-plan.mjs';
+import { runTool } from './lib/process.mjs';
 
-const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-const pnpmCommand = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
-
-function run(command, args) {
-  const throughCmd = process.platform === 'win32' && ['npm.cmd', 'pnpm.cmd'].includes(command);
-  const executable = throughCmd ? 'cmd.exe' : command;
-  const argv = throughCmd ? ['/d', '/s', '/c', [command, ...args].join(' ')] : args;
-  return execFileSync(executable, argv, {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  }).trim();
-}
+// npm/pnpm are Windows .cmd shims; scripts/lib/process.mjs handles that safely.
+const run = (command, args) => runTool(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
 
 function resolvedPnpm() {
   const locator = process.platform === 'win32' ? 'where.exe' : 'which';
@@ -28,7 +17,7 @@ function resolvedPnpm() {
 }
 
 function isNpmGlobalShim(executable) {
-  const globalRoot = run(npmCommand, ['root', '--global']);
+  const globalRoot = run('npm', ['root', '--global']);
   const packageManifest = join(globalRoot, 'pnpm', 'package.json');
   if (!existsSync(packageManifest)) return false;
   const executableDirectory = dirname(executable);
@@ -45,20 +34,20 @@ function isNpmGlobalShim(executable) {
   }
 }
 
-const before = run(pnpmCommand, ['--version']);
+const before = run('pnpm', ['--version']);
 const executable = resolvedPnpm();
 
 if (isNpmGlobalShim(executable)) {
   // npm owns this shim, so pnpm self-update would leave the command resolved by
   // the shell unchanged. Update the owner directly and verify it afterward.
   console.log(`Updating npm-managed pnpm at ${executable}`);
-  run(npmCommand, ['install', '--global', 'pnpm@latest']);
+  run('npm', ['install', '--global', 'pnpm@latest']);
 } else {
   console.log(`Updating pnpm through its self-update channel (${executable})`);
-  run(pnpmCommand, ['self-update', '--latest']);
+  run('pnpm', ['self-update', '--latest']);
 }
 
-const after = run(pnpmCommand, ['--version']);
+const after = run('pnpm', ['--version']);
 if (!/^\d+\.\d+\.\d+$/.test(after) || !versionAtLeast(after, MIN_PNPM)) {
   throw new Error(`pnpm update did not produce a stable ${MIN_PNPM}+ command; before=${before}, after=${after}`);
 }

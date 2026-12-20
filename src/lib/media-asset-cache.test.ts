@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { MediaAssetCache } from './media-asset-cache';
+import { defined } from '../test-support';
 it('bounds distinct in-flight loads and releases a failed slot', async () => {
   const cache = new MediaAssetCache(16, 1024, 2);
   const completions: Array<(value: { dataUri: string; assetId: string; mime: string }) => void> = [];
@@ -8,10 +9,11 @@ it('bounds distinct in-flight loads and releases a failed slot', async () => {
   await Promise.resolve();
   expect(loader).toHaveBeenCalledTimes(2);
   const asset = { dataUri: 'data', assetId: 'media', mime: 'image/png' };
-  completions[0](asset); completions[1](asset);
+  const complete = (index: number) => defined(completions[index], `completion ${index}`)(asset);
+  complete(0); complete(1);
   await requests[0]; await requests[1];
   expect(loader).toHaveBeenCalledTimes(4);
-  completions[2](asset); completions[3](asset);
+  complete(2); complete(3);
   await Promise.all(requests);
   await expect(cache.get('bad', async () => { throw Error('offline'); })).rejects.toThrow('offline');
   await expect(cache.get('next', async () => asset)).resolves.toEqual(asset);

@@ -9,9 +9,11 @@ use crate::source_format::decode_bytes;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
 
 pub const DEFAULT_SCAN_DEPTH: usize = 3;
@@ -180,73 +182,365 @@ pub fn count_markdown_tree(node: &FileNode) -> usize {
     node.children.iter().map(count_markdown_tree).sum()
 }
 
-pub fn index_workspace(db_path: &Path, root: &Path, max_depth: usize) -> Result<(), anyhow::Error> {
-    let started = std::time::Instant::now();
+/// Bump when the index layout or tokenizer changes. The index is a derived
+/// cache, so a different version simply rebuilds it.
+pub const INDEX_SCHEMA_VERSION: i64 = 2;
+
+/// Files modified this recently are re-read even when size and mtime match,
+/// because coarse filesystem timestamps can hide a same-size edit.
+const RECENT_MTIME_WINDOW_NS: i64 = 2_000_000_000;
+
+/// File name (without directory) of the SQLite index for a workspace id.
+/// Workspace ids contain `:`, which NTFS treats as an alternate-data-stream
+/// separator, so the id is reduced to portable characters first.
+pub fn index_file_name(workspace_id: &str) -> String {
+    format!(
+        "{}.v{INDEX_SCHEMA_VERSION}.sqlite3",
+        sanitize_file_component(workspace_id)
+    )
+}
+
+/// Reduce an identifier to characters that are safe in a file name on every
+/// supported platform (no `:`, separators, control characters, or leading dots).
+pub fn sanitize_file_component(value: &str) -> String {
+    let cleaned = value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    if cleaned.is_empty() {
+        "_".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+/// Counters describing one incremental pass.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct IndexStats {
+    pub added: usize,
+    pub updated: usize,
+    pub removed: usize,
+    pub unchanged: usize,
+}
+
+impl IndexStats {
+    /// The visible file tree depends only on which Markdown files exist.
+    pub fn file_set_changed(&self) -> bool {
+        self.added > 0 || self.removed > 0
+    }
+}
+
+/// Open (creating if needed) an index database with the connection settings
+/// shared by the writer and the search readers.
+pub fn open_index_connection(db_path: &Path) -> Result<Connection, anyhow::Error> {
     if let Some(parent) = db_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut connection = Connection::open(db_path)?;
-    // An index is a rebuildable cache. Keep the replacement table and all
-    // inserts in one transaction so SQLite does not fsync every tiny document
-    // separately. A failed rebuild rolls back to the previous usable index.
-    let transaction = connection.transaction()?;
-    transaction.execute_batch(
-        "DROP TABLE IF EXISTS markdown_fts; CREATE VIRTUAL TABLE markdown_fts USING fts5(document_id UNINDEXED, path UNINDEXED, title, source, tokenize='unicode61');",
+    let connection = Connection::open(db_path)?;
+    connection.busy_timeout(std::time::Duration::from_secs(5))?;
+    connection.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;",
     )?;
-    let mut insert = transaction.prepare_cached(
-        "INSERT INTO markdown_fts(document_id, path, title, source) VALUES (?1, ?2, ?3, ?4)",
-    )?;
-    transaction.execute_batch("DROP TABLE IF EXISTS markdown_links; CREATE TABLE markdown_links(source_path TEXT, target_path TEXT, line INTEGER, label TEXT); CREATE INDEX backlinks_target ON markdown_links(target_path);")?;
+    Ok(connection)
+}
+
+fn ensure_index_schema(connection: &Connection) -> Result<(), anyhow::Error> {
+    let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version != 0 && version != INDEX_SCHEMA_VERSION {
+        connection.execute_batch(
+            "DROP TABLE IF EXISTS markdown_fts; DROP TABLE IF EXISTS markdown_links; DROP TABLE IF EXISTS link_refs; DROP TABLE IF EXISTS files;",
+        )?;
+    }
+    connection.execute_batch(&format!(
+        "CREATE TABLE IF NOT EXISTS files(
+            id INTEGER PRIMARY KEY,
+            path TEXT NOT NULL UNIQUE,
+            mtime_ns INTEGER NOT NULL,
+            size INTEGER NOT NULL,
+            hash TEXT NOT NULL
+         );
+         CREATE VIRTUAL TABLE IF NOT EXISTS markdown_fts USING fts5(
+            document_id UNINDEXED, path UNINDEXED, title, source,
+            tokenize = 'unicode61 remove_diacritics 2'
+         );
+         CREATE TABLE IF NOT EXISTS link_refs(
+            id INTEGER PRIMARY KEY,
+            source_path TEXT NOT NULL,
+            line INTEGER NOT NULL,
+            url TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS link_refs_source ON link_refs(source_path);
+         CREATE TABLE IF NOT EXISTS markdown_links(
+            id INTEGER PRIMARY KEY,
+            source_path TEXT NOT NULL,
+            target_path TEXT NOT NULL,
+            line INTEGER NOT NULL,
+            label TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS backlinks_target ON markdown_links(target_path, source_path, line);
+         CREATE INDEX IF NOT EXISTS links_source ON markdown_links(source_path);
+         PRAGMA user_version = {INDEX_SCHEMA_VERSION};"
+    ))?;
+    Ok(())
+}
+
+struct IndexedFile {
+    id: i64,
+    mtime_ns: i64,
+    size: i64,
+    hash: String,
+}
+
+fn content_hash(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    URL_SAFE_NO_PAD.encode(hasher.finalize())
+}
+
+fn modified_ns(metadata: &fs::Metadata) -> i64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos().min(i64::MAX as u128) as i64)
+        .unwrap_or_default()
+}
+
+/// Incrementally synchronise the workspace index with the files on disk:
+/// unchanged files (same size/mtime, or same content hash) are skipped,
+/// changed files are upserted, and files that disappeared are deleted.
+pub fn index_workspace(
+    db_path: &Path,
+    root: &Path,
+    max_depth: usize,
+) -> Result<IndexStats, anyhow::Error> {
+    let started = std::time::Instant::now();
+    let mut connection = open_index_connection(db_path)?;
+    ensure_index_schema(&connection)?;
+    let now_ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos().min(i64::MAX as u128) as i64)
+        .unwrap_or_default();
+
     let mut warnings = Vec::new();
-    for path in bounded_markdown_walk(root, max_depth, &mut warnings) {
-        if !security::is_markdown(&path) {
+    let paths = bounded_markdown_walk(root, max_depth, &mut warnings);
+
+    let transaction = connection.transaction()?;
+    let mut existing: HashMap<String, IndexedFile> = {
+        let mut statement =
+            transaction.prepare("SELECT id, path, mtime_ns, size, hash FROM files")?;
+        statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(1)?,
+                    IndexedFile {
+                        id: row.get(0)?,
+                        mtime_ns: row.get(2)?,
+                        size: row.get(3)?,
+                        hash: row.get(4)?,
+                    },
+                ))
+            })?
+            .collect::<Result<_, _>>()?
+    };
+
+    let mut stats = IndexStats::default();
+    let mut changed_sources: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        let key = path.to_string_lossy().into_owned();
+        let previous = existing.remove(&key);
+        let Ok(metadata) = fs::metadata(&path) else {
+            if let Some(previous) = previous {
+                remove_indexed_file(&transaction, previous.id, &key)?;
+                stats.removed += 1;
+            }
+            continue;
+        };
+        let mtime_ns = modified_ns(&metadata);
+        let size = metadata.len() as i64;
+        if let Some(previous) = &previous
+            && previous.mtime_ns == mtime_ns
+            && previous.size == size
+            && now_ns.saturating_sub(mtime_ns) > RECENT_MTIME_WINDOW_NS
+        {
+            stats.unchanged += 1;
             continue;
         }
-        let bytes = match read_bounded_markdown(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => continue,
-        };
-        let Ok((source, _, _, _, _, _)) = decode_bytes(&bytes, &path) else {
+        let decoded = read_bounded_markdown(&path).ok().and_then(|bytes| {
+            let hash = content_hash(&bytes);
+            decode_bytes(&bytes, &path)
+                .ok()
+                .map(|(source, ..)| (hash, source))
+        });
+        let Some((hash, source)) = decoded else {
+            // Unreadable, oversized, or undecodable: not searchable.
+            if let Some(previous) = previous {
+                remove_indexed_file(&transaction, previous.id, &key)?;
+                stats.removed += 1;
+            }
             continue;
         };
+        if let Some(previous) = &previous
+            && previous.hash == hash
+        {
+            transaction.execute(
+                "UPDATE files SET mtime_ns = ?1, size = ?2 WHERE id = ?3",
+                params![mtime_ns, size, previous.id],
+            )?;
+            stats.unchanged += 1;
+            continue;
+        }
         let title = path
             .file_stem()
             .and_then(|value| value.to_str())
             .unwrap_or_default();
-        insert.execute(params![
-            stable_id(&path.to_string_lossy()),
-            path.to_string_lossy(),
-            title,
-            source
-        ])?;
-        let arena = comrak::Arena::new();
-        let options = comrak::Options::default();
-        let document = comrak::parse_document(&arena, &source, &options);
-        for node in document.descendants() {
-            let data = node.data.borrow();
-            if let comrak::nodes::NodeValue::Link(link) = &data.value
-                && let Ok(target) = crate::asset_ops::resolve_local_reference(
-                    path.parent().unwrap_or(root),
-                    Some(root),
-                    &link.url,
-                )
-                && security::is_markdown(&target)
-            {
+        let row_id = match &previous {
+            Some(previous) => {
                 transaction.execute(
-                    "INSERT INTO markdown_links VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        path.to_string_lossy(),
-                        target.to_string_lossy(),
-                        data.sourcepos.start.line as i64,
-                        link.url
-                    ],
+                    "DELETE FROM markdown_fts WHERE rowid = ?1",
+                    params![previous.id],
                 )?;
+                transaction.execute(
+                    "UPDATE files SET mtime_ns = ?1, size = ?2, hash = ?3 WHERE id = ?4",
+                    params![mtime_ns, size, hash, previous.id],
+                )?;
+                stats.updated += 1;
+                previous.id
             }
+            None => {
+                transaction.execute(
+                    "INSERT INTO files(path, mtime_ns, size, hash) VALUES (?1, ?2, ?3, ?4)",
+                    params![key, mtime_ns, size, hash],
+                )?;
+                stats.added += 1;
+                transaction.last_insert_rowid()
+            }
+        };
+        transaction.execute(
+            "INSERT INTO markdown_fts(rowid, document_id, path, title, source) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![row_id, stable_id(&key), key, title, source],
+        )?;
+        replace_link_refs(&transaction, &key, &source)?;
+        changed_sources.push(path);
+    }
+
+    // Anything still in `existing` was not seen in this walk: it was deleted
+    // or fell outside the current depth/limit.
+    for (key, previous) in existing {
+        remove_indexed_file(&transaction, previous.id, &key)?;
+        stats.removed += 1;
+    }
+
+    // A link target can appear or vanish without its source changing, so when
+    // the file set changed every source is re-resolved from the stored raw
+    // references (no re-parsing); otherwise only changed sources are.
+    let sources: Vec<String> = if stats.file_set_changed() {
+        let mut statement = transaction.prepare("SELECT DISTINCT source_path FROM link_refs")?;
+        statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?
+    } else {
+        changed_sources
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect()
+    };
+    for source in sources {
+        resolve_links_for_source(&transaction, root, &source)?;
+    }
+    transaction.commit()?;
+    performance::record(
+        "workspace.index",
+        started.elapsed(),
+        0,
+        None,
+        Some(stats.added + stats.updated + stats.removed),
+    );
+    Ok(stats)
+}
+
+fn remove_indexed_file(
+    transaction: &rusqlite::Transaction<'_>,
+    id: i64,
+    path: &str,
+) -> Result<(), anyhow::Error> {
+    transaction.execute("DELETE FROM markdown_fts WHERE rowid = ?1", params![id])?;
+    transaction.execute("DELETE FROM files WHERE id = ?1", params![id])?;
+    transaction.execute(
+        "DELETE FROM link_refs WHERE source_path = ?1",
+        params![path],
+    )?;
+    transaction.execute(
+        "DELETE FROM markdown_links WHERE source_path = ?1",
+        params![path],
+    )?;
+    Ok(())
+}
+
+fn replace_link_refs(
+    transaction: &rusqlite::Transaction<'_>,
+    source_path: &str,
+    source: &str,
+) -> Result<(), anyhow::Error> {
+    transaction.execute(
+        "DELETE FROM link_refs WHERE source_path = ?1",
+        params![source_path],
+    )?;
+    let arena = comrak::Arena::new();
+    let options = comrak::Options::default();
+    let document = comrak::parse_document(&arena, source, &options);
+    let mut insert = transaction
+        .prepare_cached("INSERT INTO link_refs(source_path, line, url) VALUES (?1, ?2, ?3)")?;
+    for node in document.descendants() {
+        let data = node.data.borrow();
+        if let comrak::nodes::NodeValue::Link(link) = &data.value
+            && !link.url.is_empty()
+            && !link.url.starts_with('#')
+            && !link.url.contains("://")
+        {
+            insert.execute(params![
+                source_path,
+                data.sourcepos.start.line as i64,
+                link.url
+            ])?;
         }
     }
-    drop(insert);
-    transaction.commit()?;
-    performance::record("workspace.index", started.elapsed(), 0, None, None);
+    Ok(())
+}
+
+fn resolve_links_for_source(
+    transaction: &rusqlite::Transaction<'_>,
+    root: &Path,
+    source_path: &str,
+) -> Result<(), anyhow::Error> {
+    transaction.execute(
+        "DELETE FROM markdown_links WHERE source_path = ?1",
+        params![source_path],
+    )?;
+    let refs: Vec<(i64, String)> = {
+        let mut statement =
+            transaction.prepare_cached("SELECT line, url FROM link_refs WHERE source_path = ?1")?;
+        statement
+            .query_map(params![source_path], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    let base = Path::new(source_path).parent().unwrap_or(root);
+    let mut insert = transaction.prepare_cached(
+        "INSERT INTO markdown_links(source_path, target_path, line, label) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for (line, url) in refs {
+        if let Ok(target) = crate::asset_ops::resolve_local_reference(base, Some(root), &url)
+            && security::is_markdown(&target)
+        {
+            insert.execute(params![source_path, target.to_string_lossy(), line, url])?;
+        }
+    }
     Ok(())
 }
 
@@ -254,7 +548,7 @@ pub fn search_files(root: &Path, query: &str, max_depth: usize) -> Vec<SearchRes
     let started = std::time::Instant::now();
     let terms = query
         .split_whitespace()
-        .map(str::to_ascii_lowercase)
+        .map(str::to_lowercase)
         .filter(|term| !term.is_empty())
         .collect::<Vec<_>>();
     if terms.is_empty() {
@@ -270,7 +564,7 @@ pub fn search_files(root: &Path, query: &str, max_depth: usize) -> Vec<SearchRes
             let bytes = read_bounded_markdown(&path).ok()?;
             let (source, _, _, _, _, _) = decode_bytes(&bytes, &path).ok()?;
             let line = source.lines().enumerate().find(|(_, line)| {
-                let lower = line.to_ascii_lowercase();
+                let lower = line.to_lowercase();
                 terms.iter().all(|term| lower.contains(term))
             })?;
             Some(SearchResult {
@@ -546,5 +840,144 @@ mod tests {
             names.extend(flatten_names(child));
         }
         names
+    }
+
+    fn fts_count(db: &Path) -> i64 {
+        Connection::open(db)
+            .unwrap()
+            .query_row("SELECT count(*) FROM markdown_fts", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_second_pass_over_unchanged_files_adds_updates_and_removes_nothing() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "# A").unwrap();
+        fs::write(dir.path().join("b.md"), "# B").unwrap();
+        let db = dir.path().join("index.sqlite3");
+        let first = index_workspace(&db, dir.path(), 3).unwrap();
+        assert_eq!((first.added, first.updated, first.removed), (2, 0, 0));
+        assert!(first.file_set_changed());
+        let second = index_workspace(&db, dir.path(), 3).unwrap();
+        assert_eq!((second.added, second.updated, second.removed), (0, 0, 0));
+        assert_eq!(second.unchanged, 2);
+        assert!(!second.file_set_changed());
+        assert_eq!(fts_count(&db), 2);
+    }
+
+    #[test]
+    fn only_the_edited_file_is_reindexed_and_deletions_are_removed() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "alpha").unwrap();
+        fs::write(dir.path().join("b.md"), "beta").unwrap();
+        let db = dir.path().join("index.sqlite3");
+        index_workspace(&db, dir.path(), 3).unwrap();
+        fs::write(dir.path().join("a.md"), "alpha changed").unwrap();
+        let edit = index_workspace(&db, dir.path(), 3).unwrap();
+        assert_eq!((edit.added, edit.updated, edit.removed), (0, 1, 0));
+        assert!(!edit.file_set_changed(), "an edit does not change the tree");
+        assert_eq!(fts_count(&db), 2);
+        fs::remove_file(dir.path().join("b.md")).unwrap();
+        let delete = index_workspace(&db, dir.path(), 3).unwrap();
+        assert_eq!((delete.added, delete.updated, delete.removed), (0, 0, 1));
+        assert!(delete.file_set_changed());
+        assert_eq!(fts_count(&db), 1);
+        let connection = Connection::open(&db).unwrap();
+        let files: i64 = connection
+            .query_row("SELECT count(*) FROM files", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(files, 1);
+    }
+
+    #[test]
+    fn touching_a_file_without_changing_its_text_does_not_reparse_it() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.md");
+        fs::write(&path, "same text").unwrap();
+        let db = dir.path().join("index.sqlite3");
+        index_workspace(&db, dir.path(), 3).unwrap();
+        fs::write(&path, "same text").unwrap(); // new mtime, identical bytes
+        let stats = index_workspace(&db, dir.path(), 3).unwrap();
+        assert_eq!((stats.added, stats.updated, stats.removed), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_link_target_created_later_resolves_without_touching_the_source() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("source.md"), "[later](later.md)").unwrap();
+        let db = dir.path().join("index.sqlite3");
+        index_workspace(&db, dir.path(), 3).unwrap();
+        let links = |db: &Path| -> i64 {
+            Connection::open(db)
+                .unwrap()
+                .query_row("SELECT count(*) FROM markdown_links", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(links(&db), 0);
+        fs::write(dir.path().join("later.md"), "# Later").unwrap();
+        index_workspace(&db, dir.path(), 3).unwrap();
+        assert_eq!(links(&db), 1);
+        fs::remove_file(dir.path().join("later.md")).unwrap();
+        index_workspace(&db, dir.path(), 3).unwrap();
+        assert_eq!(links(&db), 0, "links to deleted targets disappear");
+    }
+
+    #[test]
+    fn narrowing_the_depth_drops_files_that_fell_out_of_range() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        fs::write(dir.path().join("top.md"), "t").unwrap();
+        fs::write(dir.path().join("a/b/deep.md"), "d").unwrap();
+        let db = dir.path().join("index.sqlite3");
+        index_workspace(&db, dir.path(), 5).unwrap();
+        assert_eq!(fts_count(&db), 2);
+        let narrowed = index_workspace(&db, dir.path(), 1).unwrap();
+        assert_eq!(narrowed.removed, 1);
+        assert_eq!(fts_count(&db), 1);
+    }
+
+    #[test]
+    fn the_index_uses_wal_the_folding_tokenizer_and_a_links_primary_key() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "Café").unwrap();
+        let db = dir.path().join("index.sqlite3");
+        index_workspace(&db, dir.path(), 3).unwrap();
+        let connection = open_index_connection(&db).unwrap();
+        let mode: String = connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        let sql: String = connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = 'markdown_fts'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains("remove_diacritics 2"), "{sql}");
+        let primary_keys: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('markdown_links') WHERE pk > 0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(primary_keys, 1);
+        let version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, INDEX_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn index_file_names_never_contain_ntfs_stream_separators() {
+        let name = index_file_name(&stable_id("C:/work"));
+        assert!(!name.contains(':') && !name.contains('/') && !name.contains('\\'));
+        assert!(
+            name.starts_with("id_") && name.ends_with(".v2.sqlite3"),
+            "{name}"
+        );
+        assert_eq!(sanitize_file_component(""), "_");
+        assert_eq!(sanitize_file_component("a:b/c\\d.e"), "a_b_c_d_e");
     }
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { MappedSpan } from '../lib/types';
 
-  export type ContextMenuState = { x: number; y: number; mapId?: string; target?: { kind: 'link' | 'image'; target: string; mapId: string } };
+  export type ContextMenuState = { x: number; y: number; mapId?: string | undefined; target?: { kind: 'link' | 'image'; target: string; mapId: string } | undefined };
   const safeBlockActionKinds = new Set(['paragraph', 'list_item', 'task_item', 'blockquote', 'alert', 'details']);
 
   let {
@@ -32,7 +32,7 @@
     onOpenFolder,
     onRenderedView,
     onSourceView,
-  } = $props<{
+  }: {
     contextMenu: ContextMenuState | null;
     contextSpan: MappedSpan | null | undefined;
     contextTarget?: { kind: 'link' | 'image'; target: string; mapId: string } | null;
@@ -60,7 +60,7 @@
     onOpenFolder: () => void;
     onRenderedView: () => void;
     onSourceView: () => void;
-  }>();
+  } = $props();
 </script>
 
 {#if contextMenu}

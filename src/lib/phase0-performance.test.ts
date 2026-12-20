@@ -11,6 +11,7 @@ import {
   querySourceIntervalEntries,
 } from './source-selection-index';
 import { measureRenderCommitStrategies } from './markdown-view-dom-commit';
+import { defined } from '../test-support';
 import type { SourceMap } from './types';
 
 const enabled = import.meta.env.MARKDOWN_DESKTOP_PHASE0 === '1';
@@ -61,7 +62,7 @@ function buildBenchmarkDocument(blockCount: number): {
     byteOffset += text.length + 2;
   }
   const source = `${lines.join('\n')}\n`;
-  const html = spans.map((span, index) => {
+  const html = spans.map((_span, index) => {
     const text = `Paragraph ${index} with enough text to exercise mapped selection and DOM replacement.`;
     const line = index * 2 + 1;
     return `<p data-sourcepos="${line}:1-${line}:${text.length}">${text}</p>`;
@@ -92,7 +93,7 @@ function buildBenchmarkDocument(blockCount: number): {
       host.innerHTML = html;
       expect(attachSourceMapIds(host, source, sourceMap)).toBe(blockCount);
     });
-    const [full, incremental] = measureRenderCommitStrategies(
+    const [fullMeasurement, incrementalMeasurement] = measureRenderCommitStrategies(
       html,
       'p-0',
       source,
@@ -100,6 +101,8 @@ function buildBenchmarkDocument(blockCount: number): {
       attachSourceMapIds,
       SAMPLE_COUNT,
     );
+    const full = defined(fullMeasurement, 'full commit measurement');
+    const incremental = defined(incrementalMeasurement, 'incremental commit measurement');
 
     expect(index.entries).toHaveLength(blockCount);
     expect(querySourceIntervalEntries(index.visualIntervalIndex, { from: 0, to: 12 })).not.toHaveLength(0);

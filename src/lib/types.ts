@@ -21,7 +21,7 @@ export interface LinkInfo {
   label: string;
   kind: string;
   status: string;
-  mapId?: string;
+  mapId?: string | undefined;
 }
 
 export interface Issue {
@@ -33,10 +33,10 @@ export interface Issue {
   title: string;
   detail: string;
   learnMore?: string;
-  mapId?: string;
+  mapId?: string | undefined;
   sourceByteStart?: number;
   sourceByteEnd?: number;
-  fix?: IssueFix;
+  fix?: IssueFix | undefined;
 }
 
 /** A source-preserving, revision-checked edit offered by local diagnostics. */
@@ -222,12 +222,12 @@ export interface OllamaModelTest {
 }
 
 export interface OllamaGenerationOptions {
-  temperature?: number;
-  topP?: number;
-  topK?: number;
-  numCtx?: number;
-  numPredict?: number;
-  seed?: number;
+  temperature?: number | undefined;
+  topP?: number | undefined;
+  topK?: number | undefined;
+  numCtx?: number | undefined;
+  numPredict?: number | undefined;
+  seed?: number | undefined;
 }
 
 export interface OllamaFeedback {

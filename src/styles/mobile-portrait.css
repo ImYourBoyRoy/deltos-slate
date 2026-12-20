@@ -1,0 +1,18 @@
+/*
+ * Portrait phone: <html data-layout="compact"> (viewport <= 599 CSS px wide).
+ * Shared drawer/safe-area rules live in mobile.css; the app bar, bottom bar,
+ * sheets and drawers are in mobile-shell.css; desktop never matches here.
+ * This file keeps the portrait-specific document panes; every rule is scoped
+ * to the compact layout and lives in the top `utilities` layer.
+ */
+@layer utilities {
+  :root[data-layout='compact'] {
+    --compact-bar: 52px;
+    --compact-gutter: 16px;
+  }
+
+  /* ---------- Document panes ---------- */
+  :root[data-layout='compact'] .document-views { overscroll-behavior: contain; }
+  :root[data-layout='compact'] .rendered-pane,
+  :root[data-layout='compact'] .source-pane { min-width: 0; max-width: 100%; }
+}

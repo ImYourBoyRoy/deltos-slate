@@ -31,8 +31,9 @@ Updated: 2026-10-16
   stable action pin was available during this check.
 - WCAGate was refreshed to the latest upstream `main` revision,
   `30be59d61db6f1cc3c5e80701fb28a0346588ca7` (2.3.1), and the lockfile was
-  regenerated. `scripts/update-wcagate.mjs` now performs that immutable-revision
-  refresh during every `pnpm full:upgrade` before the frozen install and gates.
+  regenerated. As of 2026-10-29, the specifier is unpinned
+  `github:imyourboyroy/WCAGate`; `scripts/update-wcagate.mjs` keeps that latest
+  GitHub default-branch specifier instead of writing a commit pin.
 - `pnpm tauri build`, `pnpm build:app`, and
   `pnpm smoke:packaged -- --require-binary` passed for the Windows x64
   candidate. Packaged acceptance passed all 20 checks on the rebuilt binary at

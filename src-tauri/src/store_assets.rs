@@ -8,48 +8,81 @@ use crate::model::{AssetResult, ConsolidateAssetsResult, DroppedImageInfo, Stage
 use crate::security;
 use crate::workspace_scan::stable_id;
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use reqwest::blocking::Client;
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, State};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_log::log;
 use uuid::Uuid;
 
+/// Local references that must never be resolved against the filesystem: empty,
+/// fragment-only, and any URL scheme (remote, `file:`, inline, or script).
+pub(crate) fn is_non_local_reference(target: &str) -> bool {
+    let target = target.trim();
+    let lower = target.to_ascii_lowercase();
+    target.is_empty()
+        || target.starts_with('#')
+        || [
+            "http://",
+            "https://",
+            "mailto:",
+            "tel:",
+            "file:",
+            "data:",
+            "javascript:",
+            "vbscript:",
+        ]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
+
+fn clean_reference(target: &str) -> &str {
+    target.split(['#', '?']).next().unwrap_or_default().trim()
+}
+
+fn workspace_root_for(state: &SharedState, record: &StoredDocument) -> PathBuf {
+    record
+        .workspace_id
+        .as_ref()
+        .and_then(|id| lock_state(state).workspaces.get(id).cloned())
+        .map(|workspace| workspace.root)
+        .unwrap_or_else(|| record.path.parent().unwrap_or(Path::new(".")).to_path_buf())
+}
+
 #[tauri::command]
-pub fn resolve_asset(
-    state: State<'_, SharedState>,
+pub async fn resolve_asset(
+    app: AppHandle,
     document_id: String,
     target: String,
 ) -> Result<AssetResult, CommandError> {
-    let record = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
-        .documents
-        .get(&document_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))?;
-    let root = record
-        .workspace_id
-        .as_ref()
-        .and_then(|id| state.lock().ok()?.workspaces.get(id).cloned())
-        .map(|workspace| workspace.root)
-        .unwrap_or_else(|| record.path.parent().unwrap_or(Path::new(".")).to_path_buf());
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        resolve_asset_inner(state.inner(), &document_id, &target)
+    })
+    .await
+}
+
+fn resolve_asset_inner(
+    state: &SharedState,
+    document_id: &str,
+    target: &str,
+) -> Result<AssetResult, CommandError> {
+    let record = document_record(state, document_id)?;
+    let root = workspace_root_for(state, &record);
     let base = record.path.parent().unwrap_or(Path::new("."));
     let canonical = crate::asset_ops::resolve_local_reference(
         base,
         record.workspace_id.as_ref().map(|_| root.as_path()),
-        &target,
+        target,
     )?;
-    let bytes = read_bounded_image(&canonical)
-        .map_err(|error| CommandError::Message(format!("asset could not be read: {error}")))?;
+    let bytes = read_bounded_image(&canonical)?;
     let mime = mime_guess::from_path(&canonical)
         .first_or_octet_stream()
         .essence_str()
         .to_owned();
     if !mime.starts_with("image/") {
-        return Err(CommandError::Message(
+        return Err(CommandError::Invalid(
             "only image assets can be rendered".into(),
         ));
     }
@@ -61,48 +94,45 @@ pub fn resolve_asset(
 }
 
 #[tauri::command]
-pub fn resolve_media_asset(
-    state: State<'_, SharedState>,
+pub async fn resolve_media_asset(
+    app: AppHandle,
     document_id: String,
     target: String,
 ) -> Result<AssetResult, CommandError> {
-    let record = opened_document_record(&state, &document_id)?;
-    let clean_target = target.split(['#', '?']).next().unwrap_or_default().trim();
-    let lower_target = clean_target.to_ascii_lowercase();
-    if clean_target.is_empty()
-        || lower_target.starts_with("http://")
-        || lower_target.starts_with("https://")
-        || lower_target.starts_with("data:")
-        || lower_target.starts_with("file:")
-        || lower_target.starts_with("javascript:")
-        || lower_target.starts_with("vbscript:")
-    {
-        return Err(CommandError::Message(
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        resolve_media_asset_inner(state.inner(), &document_id, &target)
+    })
+    .await
+}
+
+fn resolve_media_asset_inner(
+    state: &SharedState,
+    document_id: &str,
+    target: &str,
+) -> Result<AssetResult, CommandError> {
+    let record = opened_document_record(state, document_id)?;
+    if is_non_local_reference(clean_reference(target)) {
+        return Err(CommandError::Invalid(
             "only document-relative video assets can be resolved locally".into(),
         ));
     }
-    let root = record
-        .workspace_id
-        .as_ref()
-        .and_then(|id| state.lock().ok()?.workspaces.get(id).cloned())
-        .map(|workspace| workspace.root)
-        .unwrap_or_else(|| record.path.parent().unwrap_or(Path::new(".")).to_path_buf());
+    let root = workspace_root_for(state, &record);
     let canonical = crate::asset_ops::resolve_local_reference(
         record.path.parent().unwrap_or(Path::new(".")),
         record.workspace_id.as_ref().map(|_| root.as_path()),
-        &target,
+        target,
     )?;
     let mime = mime_guess::from_path(&canonical)
         .first_or_octet_stream()
         .essence_str()
         .to_owned();
     if !mime.starts_with("video/") {
-        return Err(CommandError::Message(
+        return Err(CommandError::Invalid(
             "only video assets can be rendered".into(),
         ));
     }
-    let stream_url =
-        crate::media_stream::grant(state.inner(), &document_id, &canonical, &root, &mime)?;
+    let stream_url = crate::media_stream::grant(state, document_id, &canonical, &root, &mime)?;
     Ok(AssetResult {
         asset_id: stable_id(&canonical.to_string_lossy()),
         data_uri: stream_url,
@@ -115,51 +145,51 @@ pub fn resolve_media_asset(
 /// currently-open document and workspace on every call so stale UI state
 /// cannot widen the authorized path boundary.
 #[tauri::command]
-pub fn reveal_asset(
+pub async fn reveal_asset(
     app: AppHandle,
-    state: State<'_, SharedState>,
     document_id: String,
     target: String,
 ) -> Result<(), CommandError> {
-    let (document_dir, workspace_root) = lint_context(state.inner(), &document_id)
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))?;
-    let clean_target = target.split(['#', '?']).next().unwrap_or_default().trim();
-    let lower_target = clean_target.to_ascii_lowercase();
-    if clean_target.is_empty()
-        || clean_target.starts_with('#')
-        || lower_target.starts_with("http://")
-        || lower_target.starts_with("https://")
-        || lower_target.starts_with("mailto:")
-        || lower_target.starts_with("tel:")
-        || lower_target.starts_with("file:")
-        || lower_target.starts_with("data:")
-        || lower_target.starts_with("javascript:")
-        || lower_target.starts_with("vbscript:")
-    {
-        return Err(CommandError::Message(
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        reveal_asset_inner(&app, state.inner(), &document_id, &target)
+    })
+    .await
+}
+
+fn reveal_asset_inner(
+    app: &AppHandle,
+    state: &SharedState,
+    document_id: &str,
+    target: &str,
+) -> Result<(), CommandError> {
+    let (document_dir, workspace_root) = lint_context(state, document_id)
+        .ok_or_else(|| CommandError::NotOpen("document is no longer open".into()))?;
+    let clean_target = clean_reference(target);
+    if is_non_local_reference(clean_target) {
+        return Err(CommandError::Invalid(
             "only local image assets can be revealed".into(),
         ));
     }
     let candidate = local_asset_candidate(&document_dir, workspace_root.as_deref(), clean_target)
         .ok_or_else(|| {
-        CommandError::Message("asset is outside the authorized document or workspace".into())
+        CommandError::PathDenied("asset is outside the authorized document or workspace".into())
     })?;
     let canonical = security::canonical_existing(&candidate.to_string_lossy())
-        .map_err(|error| CommandError::Message(format!("asset is unavailable: {error}")))?;
-    let canonical_document_dir = fs::canonicalize(&document_dir).map_err(|error| {
-        CommandError::Message(format!("document folder is unavailable: {error}"))
-    })?;
+        .map_err(|error| CommandError::Io(format!("asset is unavailable: {error}")))?;
+    let canonical_document_dir = fs::canonicalize(&document_dir)
+        .map_err(|error| CommandError::Io(format!("document folder is unavailable: {error}")))?;
     let canonical_workspace_root = workspace_root
         .as_deref()
         .map(fs::canonicalize)
         .transpose()
-        .map_err(|error| CommandError::Message(format!("workspace is unavailable: {error}")))?;
+        .map_err(|error| CommandError::Io(format!("workspace is unavailable: {error}")))?;
     let inside_document = canonical.starts_with(&canonical_document_dir);
     let inside_workspace = canonical_workspace_root
         .as_deref()
         .is_some_and(|root| canonical.starts_with(root));
     if !inside_document && !inside_workspace {
-        return Err(CommandError::Message(
+        return Err(CommandError::PathDenied(
             "asset escapes the authorized document or workspace".into(),
         ));
     }
@@ -168,41 +198,91 @@ pub fn reveal_asset(
         .essence_str()
         .to_owned();
     if !mime.starts_with("image/") || mime == "image/svg+xml" {
-        return Err(CommandError::Message(
+        return Err(CommandError::Invalid(
             "only supported non-SVG image assets can be revealed".into(),
         ));
     }
     app.opener()
-        .reveal_item_in_dir(&canonical)
-        .map_err(|error| CommandError::Message(format!("could not reveal asset: {error}")))
+        .reveal_item_in_dir(crate::display_path::reveal_path(&canonical))
+        .map_err(|error| CommandError::Io(format!("could not reveal asset: {error}")))
+}
+
+/// Limits and labels for one kind of remote media preview.
+struct RemoteFetchSpec {
+    accept: &'static str,
+    mime_prefix: &'static str,
+    max_bytes: u64,
+    timeout: Duration,
+    noun: &'static str,
+    limit_message: &'static str,
+}
+
+const REMOTE_IMAGE: RemoteFetchSpec = RemoteFetchSpec {
+    accept: "image/avif,image/webp,image/apng,image/*;q=0.9",
+    mime_prefix: "image/",
+    max_bytes: 8 * 1024 * 1024,
+    timeout: Duration::from_secs(8),
+    noun: "image",
+    limit_message: "remote image exceeds the 8 MB safety limit",
+};
+
+const REMOTE_VIDEO: RemoteFetchSpec = RemoteFetchSpec {
+    accept: "video/mp4,video/webm,video/ogg,video/*;q=0.9",
+    mime_prefix: "video/",
+    max_bytes: MAX_MEDIA_BYTES,
+    timeout: Duration::from_secs(12),
+    noun: "video",
+    limit_message: "remote video exceeds the 32 MB preview safety limit",
+};
+
+#[tauri::command]
+pub async fn fetch_remote_asset(url: String) -> Result<AssetResult, CommandError> {
+    fetch_remote_data_uri(url, &REMOTE_IMAGE).await
 }
 
 #[tauri::command]
-pub fn fetch_remote_asset(url: String) -> Result<AssetResult, CommandError> {
-    let parsed = security::validate_remote_url(&url)?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| CommandError::Message("remote URL has no host".into()))?;
-    let pinned_address = security::resolve_public_host(&parsed)?;
-    let mut client_builder = Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        // Redirects would require a fresh validated-and-pinned client for every
-        // hop. Refuse them so a remote asset cannot escape the initial boundary.
+pub async fn fetch_remote_media(url: String) -> Result<AssetResult, CommandError> {
+    fetch_remote_data_uri(url, &REMOTE_VIDEO).await
+}
+
+/// Fetch one remote resource without blocking the main thread. DNS is
+/// resolved once (off the async executor) and the validated address is pinned
+/// into the client; redirects are refused so the first validation holds.
+async fn fetch_remote_data_uri(
+    url: String,
+    spec: &RemoteFetchSpec,
+) -> Result<AssetResult, CommandError> {
+    let asset_id = stable_id(&url);
+    let target = {
+        let url = url.clone();
+        run_blocking(move || {
+            security::resolve_remote_target(&url)
+                .map_err(|error| CommandError::Network(error.to_string()))
+        })
+        .await?
+    };
+    let mut builder = reqwest::Client::builder()
+        .timeout(spec.timeout)
         .redirect(reqwest::redirect::Policy::none());
-    if host.parse::<std::net::IpAddr>().is_err() {
-        client_builder = client_builder.resolve(host, pinned_address);
+    if let Some((domain, address)) = &target.pinned {
+        builder = builder.resolve(domain, *address);
     }
-    let client = client_builder
+    let client = builder
         .build()
-        .map_err(|e| CommandError::Message(e.to_string()))?;
+        .map_err(|error| CommandError::Network(error.to_string()))?;
     let mut response = client
-        .get(parsed)
-        .header("accept", "image/avif,image/webp,image/apng,image/*;q=0.9")
+        .get(target.url)
+        .header("accept", spec.accept)
         .send()
-        .map_err(|e| CommandError::Message(format!("remote image failed: {e}")))?;
+        .await
+        .map_err(|error| {
+            log::warn!("remote {} request failed: {error}", spec.noun);
+            CommandError::Network(format!("remote {} failed: {error}", spec.noun))
+        })?;
     if !response.status().is_success() {
-        return Err(CommandError::Message(format!(
-            "remote image returned {}",
+        return Err(CommandError::Network(format!(
+            "remote {} returned {}",
+            spec.noun,
             response.status()
         )));
     }
@@ -212,148 +292,157 @@ pub fn fetch_remote_asset(url: String) -> Result<AssetResult, CommandError> {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .unwrap_or_default()
-        .to_owned();
-    if !mime.starts_with("image/") {
-        return Err(CommandError::Message(
-            "remote resource is not an image".into(),
-        ));
-    }
-    if response.content_length().unwrap_or(0) > 8 * 1024 * 1024 {
-        return Err(CommandError::Message(
-            "remote image exceeds the 8 MB safety limit".into(),
-        ));
-    }
-    let mut bytes = Vec::new();
-    response
-        .by_ref()
-        .take(8 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| CommandError::Message(e.to_string()))?;
-    if bytes.len() > 8 * 1024 * 1024 {
-        return Err(CommandError::Message(
-            "remote image exceeds the 8 MB safety limit".into(),
-        ));
-    }
-    Ok(AssetResult {
-        asset_id: stable_id(&url),
-        data_uri: format!("data:{mime};base64,{}", BASE64.encode(bytes)),
-        mime,
-    })
-}
-
-#[tauri::command]
-pub fn fetch_remote_media(url: String) -> Result<AssetResult, CommandError> {
-    let parsed = security::validate_remote_url(&url)?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| CommandError::Message("remote URL has no host".into()))?;
-    let pinned_address = security::resolve_public_host(&parsed)?;
-    let mut client_builder = Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .redirect(reqwest::redirect::Policy::none());
-    if host.parse::<std::net::IpAddr>().is_err() {
-        client_builder = client_builder.resolve(host, pinned_address);
-    }
-    let client = client_builder
-        .build()
-        .map_err(|e| CommandError::Message(e.to_string()))?;
-    let mut response = client
-        .get(parsed)
-        .header("accept", "video/mp4,video/webm,video/ogg,video/*;q=0.9")
-        .send()
-        .map_err(|e| CommandError::Message(format!("remote video failed: {e}")))?;
-    if !response.status().is_success() {
-        return Err(CommandError::Message(format!(
-            "remote video returned {}",
-            response.status()
+        .trim()
+        .to_ascii_lowercase();
+    if !mime.starts_with(spec.mime_prefix) {
+        return Err(CommandError::Invalid(format!(
+            "remote resource is not a supported {}",
+            spec.noun
         )));
     }
-    let mime = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .unwrap_or_default()
-        .to_owned();
-    if !mime.starts_with("video/") {
-        return Err(CommandError::Message(
-            "remote resource is not a supported video".into(),
-        ));
-    }
-    if response.content_length().unwrap_or(0) > MAX_MEDIA_BYTES {
-        return Err(CommandError::Message(
-            "remote video exceeds the 32 MB preview safety limit".into(),
-        ));
+    if response.content_length().unwrap_or(0) > spec.max_bytes {
+        return Err(CommandError::TooLarge(spec.limit_message.into()));
     }
     let mut bytes = Vec::new();
-    response
-        .by_ref()
-        .take(MAX_MEDIA_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| CommandError::Message(e.to_string()))?;
-    if bytes.len() as u64 > MAX_MEDIA_BYTES {
-        return Err(CommandError::Message(
-            "remote video exceeds the 32 MB preview safety limit".into(),
-        ));
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| CommandError::Network(error.to_string()))?
+    {
+        if bytes.len() as u64 + chunk.len() as u64 > spec.max_bytes {
+            return Err(CommandError::TooLarge(spec.limit_message.into()));
+        }
+        bytes.extend_from_slice(&chunk);
     }
-    Ok(AssetResult {
-        asset_id: stable_id(&url),
-        data_uri: format!("data:{mime};base64,{}", BASE64.encode(bytes)),
-        mime,
+    run_blocking(move || {
+        Ok(AssetResult {
+            asset_id,
+            data_uri: format!("data:{mime};base64,{}", BASE64.encode(bytes)),
+            mime,
+        })
     })
+    .await
 }
 
+/// Decode a request header written by the frontend with `encodeURIComponent`.
+pub(crate) fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) = (
+                (bytes[index + 1] as char).to_digit(16),
+                (bytes[index + 2] as char).to_digit(16),
+            )
+        {
+            decoded.push((high * 16 + low) as u8);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+fn header_text(headers: &tauri::http::HeaderMap, name: &str) -> Result<String, CommandError> {
+    let raw = headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| CommandError::Invalid(format!("missing request header {name}")))?;
+    Ok(percent_decode(raw))
+}
+
+/// Clipboard image upload. The image bytes arrive as the raw IPC request body
+/// (no JSON number array); `documentId`, `extension`, and `assetFolder` are
+/// percent-encoded request headers.
 #[tauri::command]
-pub fn save_clipboard_image(
-    state: State<'_, SharedState>,
-    document_id: String,
-    bytes: Vec<u8>,
-    extension: String,
-    asset_folder: String,
+pub async fn save_clipboard_image(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<StagedAssetResult, CommandError> {
-    let record = opened_document_record(&state, &document_id)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(CommandError::Invalid(
+            "clipboard image must be sent as a binary body".into(),
+        ));
+    };
+    let bytes = bytes.clone();
+    let document_id = header_text(request.headers(), "documentid")?;
+    let extension = header_text(request.headers(), "extension")?;
+    let asset_folder = header_text(request.headers(), "assetfolder")?;
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        save_clipboard_image_inner(
+            state.inner(),
+            &document_id,
+            bytes,
+            &extension,
+            &asset_folder,
+        )
+    })
+    .await
+}
+
+fn save_clipboard_image_inner(
+    state: &SharedState,
+    document_id: &str,
+    bytes: Vec<u8>,
+    extension: &str,
+    asset_folder: &str,
+) -> Result<StagedAssetResult, CommandError> {
+    let record = opened_document_record(state, document_id)?;
     if bytes.len() > 20 * 1024 * 1024 {
-        return Err(CommandError::Message(
+        return Err(CommandError::TooLarge(
             "image exceeds the 20 MB safety limit".into(),
         ));
     }
-    let extension = normalize_image_extension(&extension, &bytes)?;
+    let extension = normalize_image_extension(extension, &bytes)?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
     let (relative_path, path) = write_asset_file_with_path(
         &record,
-        &asset_folder,
+        asset_folder,
         &format!("paste-{stamp}"),
         &extension,
         &bytes,
     )?;
-    stage_asset_path(state.inner(), &record, relative_path, path)
+    stage_asset_path(state, &record, relative_path, path)
 }
 
 #[tauri::command]
-pub fn copy_dropped_image(
-    state: State<'_, SharedState>,
+pub async fn copy_dropped_image(
+    app: AppHandle,
     document_id: String,
     grant_token: String,
     asset_folder: String,
 ) -> Result<StagedAssetResult, CommandError> {
-    let record = opened_document_record(&state, &document_id)?;
-    let source = take_path_grant(state.inner(), grant_token, PathGrantKind::AssetDrop)?;
-    stage_copied_image(state.inner(), &record, &document_id, &source, &asset_folder)
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        let record = opened_document_record(state.inner(), &document_id)?;
+        let source = take_path_grant(state.inner(), grant_token, PathGrantKind::AssetDrop)?;
+        stage_copied_image(state.inner(), &record, &document_id, &source, &asset_folder)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn copy_selected_image(
-    state: State<'_, SharedState>,
+pub async fn copy_selected_image(
+    app: AppHandle,
     document_id: String,
     grant_token: String,
     asset_folder: String,
 ) -> Result<StagedAssetResult, CommandError> {
-    let record = opened_document_record(&state, &document_id)?;
-    let source = take_path_grant(state.inner(), grant_token, PathGrantKind::AssetPick)?;
-    stage_copied_image(state.inner(), &record, &document_id, &source, &asset_folder)
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        let record = opened_document_record(state.inner(), &document_id)?;
+        let source = take_path_grant(state.inner(), grant_token, PathGrantKind::AssetPick)?;
+        stage_copied_image(state.inner(), &record, &document_id, &source, &asset_folder)
+    })
+    .await
 }
 
 fn stage_copied_image(
@@ -378,29 +467,28 @@ fn stage_asset_path(
         Some(parent) => match fs::canonicalize(parent) {
             Ok(path) => path,
             Err(error) => {
-                let _ = fs::remove_file(&path);
+                remove_file_logged(&path);
                 return Err(CommandError::Message(format!(
                     "cannot resolve document folder: {error}"
                 )));
             }
         },
         None => {
-            let _ = fs::remove_file(&path);
+            remove_file_logged(&path);
             return Err(CommandError::Message(
                 "document folder is unavailable".into(),
             ));
         }
     };
     let cleanup_token = Uuid::new_v4().to_string();
-    let registered = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))
-        .and_then(|mut state| {
-            if state.staged_assets.len() >= 256 {
-                return Err(CommandError::Message(
-                    "too many pending asset operations; finish or cancel an existing image operation".into(),
-                ));
-            }
+    let registered = {
+        let mut state = lock_state(state);
+        if state.staged_assets.len() >= 256 {
+            Err(CommandError::Unavailable(
+                "too many pending asset operations; finish or cancel an existing image operation"
+                    .into(),
+            ))
+        } else {
             state.staged_assets.insert(
                 cleanup_token.clone(),
                 StagedAsset {
@@ -410,9 +498,10 @@ fn stage_asset_path(
                 },
             );
             Ok(())
-        });
+        }
+    };
     if let Err(error) = registered {
-        let _ = fs::remove_file(path);
+        remove_file_logged(path);
         return Err(error);
     }
     Ok(StagedAssetResult {
@@ -426,9 +515,7 @@ fn take_staged_asset(
     document_id: &str,
     cleanup_token: &str,
 ) -> Result<StagedAsset, CommandError> {
-    let mut state = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?;
+    let mut state = lock_state(state);
     let staged = state
         .staged_assets
         .get(cleanup_token)
@@ -483,18 +570,31 @@ pub(crate) fn remove_staged_asset_file(staged: &StagedAsset) -> Result<(), Comma
 }
 
 #[tauri::command]
-pub fn inspect_dropped_image(
-    state: State<'_, SharedState>,
+pub async fn inspect_dropped_image(
+    app: AppHandle,
     document_id: String,
     grant_token: String,
     asset_folder: String,
 ) -> Result<DroppedImageInfo, CommandError> {
-    let record = opened_document_record(&state, &document_id)?;
-    let source = peek_path_grant(state.inner(), &grant_token, PathGrantKind::AssetDrop)?;
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        inspect_dropped_image_inner(state.inner(), &document_id, &grant_token, &asset_folder)
+    })
+    .await
+}
+
+fn inspect_dropped_image_inner(
+    state: &SharedState,
+    document_id: &str,
+    grant_token: &str,
+    asset_folder: &str,
+) -> Result<DroppedImageInfo, CommandError> {
+    let record = opened_document_record(state, document_id)?;
+    let source = peek_path_grant(state, grant_token, PathGrantKind::AssetDrop)?;
     let source = security::canonical_existing(&source.to_string_lossy())
         .map_err(|error| CommandError::Message(error.to_string()))?;
     let (_, bytes) = validated_dropped_image(&source)?;
-    let (_, asset_dir, _) = asset_folder_paths(&record, &asset_folder)?;
+    let (_, asset_dir, _) = asset_folder_paths(&record, asset_folder)?;
     let name = source
         .file_name()
         .and_then(|value| value.to_str())
@@ -508,18 +608,31 @@ pub fn inspect_dropped_image(
 }
 
 #[tauri::command]
-pub fn link_dropped_image(
-    state: State<'_, SharedState>,
+pub async fn link_dropped_image(
+    app: AppHandle,
     document_id: String,
     grant_token: String,
     asset_folder: String,
 ) -> Result<String, CommandError> {
-    let record = opened_document_record(&state, &document_id)?;
-    let source = take_path_grant(state.inner(), grant_token, PathGrantKind::AssetDrop)?;
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        link_dropped_image_inner(state.inner(), &document_id, grant_token, &asset_folder)
+    })
+    .await
+}
+
+fn link_dropped_image_inner(
+    state: &SharedState,
+    document_id: &str,
+    grant_token: String,
+    asset_folder: &str,
+) -> Result<String, CommandError> {
+    let record = opened_document_record(state, document_id)?;
+    let source = take_path_grant(state, grant_token, PathGrantKind::AssetDrop)?;
     let source = security::canonical_existing(&source.to_string_lossy())
         .map_err(|error| CommandError::Message(error.to_string()))?;
     let (_, bytes) = validated_dropped_image(&source)?;
-    let (document_dir, asset_dir, _) = asset_folder_paths(&record, &asset_folder)?;
+    let (document_dir, asset_dir, _) = asset_folder_paths(&record, asset_folder)?;
     if !source.starts_with(&asset_dir) {
         return Err(CommandError::Message(
             "link-in-place is available only for files already inside the asset folder".into(),
@@ -573,23 +686,8 @@ pub(crate) fn consolidate_source_image_references(
         let Some(raw_target) = span.attrs.get("src").and_then(|value| value.as_str()) else {
             continue;
         };
-        let target = raw_target
-            .split(['#', '?'])
-            .next()
-            .unwrap_or_default()
-            .trim();
-        let lower_target = target.to_ascii_lowercase();
-        if target.is_empty()
-            || target.starts_with('#')
-            || target.starts_with("http://")
-            || target.starts_with("https://")
-            || target.starts_with("mailto:")
-            || target.starts_with("tel:")
-            || lower_target.starts_with("javascript:")
-            || lower_target.starts_with("vbscript:")
-            || lower_target.starts_with("data:")
-            || lower_target.starts_with("file:")
-        {
+        let target = clean_reference(raw_target);
+        if is_non_local_reference(target) {
             continue;
         }
         let Some(candidate) =
@@ -706,21 +804,256 @@ pub(crate) fn consolidate_source_image_references(
 }
 
 #[tauri::command]
-pub fn consolidate_referenced_images(
-    state: State<'_, SharedState>,
+pub async fn consolidate_referenced_images(
+    app: AppHandle,
     document_id: String,
     source: String,
     profile: Option<String>,
     asset_folder: String,
 ) -> Result<ConsolidateAssetsResult, CommandError> {
-    let record = opened_document_record(&state, &document_id)?;
-    let (_, workspace_root) = lint_context(state.inner(), &document_id)
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))?;
-    consolidate_source_image_references(
-        &record,
-        &source,
-        profile.as_deref().unwrap_or("github"),
-        &asset_folder,
-        workspace_root.as_deref(),
-    )
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        let record = opened_document_record(state.inner(), &document_id)?;
+        let (_, workspace_root) = lint_context(state.inner(), &document_id)
+            .ok_or_else(|| CommandError::NotOpen("document is no longer open".into()))?;
+        consolidate_source_image_references(
+            &record,
+            &source,
+            profile.as_deref().unwrap_or("github"),
+            &asset_folder,
+            workspace_root.as_deref(),
+        )
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asset_ops::{
+        copy_image_source, create_asset_file_exclusive, normalize_asset_folder,
+    };
+    use crate::model::MappedSpan;
+    use tempfile::tempdir;
+
+    #[test]
+    fn asset_folder_and_image_validation_are_conservative() {
+        assert_eq!(
+            normalize_asset_folder("docs/media").unwrap(),
+            PathBuf::from("docs/media")
+        );
+        assert!(normalize_asset_folder("../outside").is_err());
+        assert!(normalize_asset_folder("C:/outside").is_err());
+        assert!(normalize_asset_folder("docs\\media").is_err());
+
+        let png = b"\x89PNG\r\n\x1a\nvalid";
+        assert_eq!(normalize_image_extension(".PNG", png).unwrap(), "png");
+        assert!(normalize_image_extension("svg", b"<svg></svg>").is_err());
+        assert!(normalize_image_extension("png", b"not png").is_err());
+    }
+
+    #[test]
+    fn dropped_asset_writes_relative_paths_and_avoids_collisions() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("README.md");
+        fs::write(&path, b"# README").unwrap();
+        let record = build_document_record(&path, None).unwrap();
+        let png = b"\x89PNG\r\n\x1a\nvalid";
+
+        let first = write_asset_file(&record, "docs/media", "screen shot", "png", png).unwrap();
+        let second = write_asset_file(&record, "docs/media", "screen shot", "png", png).unwrap();
+
+        assert_eq!(first, "docs/media/screen shot.png");
+        assert_eq!(second, "docs/media/screen shot-1.png");
+        assert_eq!(fs::read(dir.path().join(&first)).unwrap(), png);
+        assert_eq!(fs::read(dir.path().join(&second)).unwrap(), png);
+    }
+
+    #[test]
+    fn exclusive_asset_creation_never_replaces_an_existing_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("image.png");
+        fs::write(&path, b"original").unwrap();
+
+        let error = create_asset_file_exclusive(&path, b"replacement").unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+    }
+
+    #[test]
+    fn staged_asset_cleanup_does_not_require_an_open_document_record() {
+        let dir = tempdir().unwrap();
+        let document_dir = dir.path().join("docs");
+        let asset_dir = document_dir.join("assets");
+        fs::create_dir_all(&asset_dir).unwrap();
+        let path = asset_dir.join("pending.png");
+        fs::write(&path, b"staged").unwrap();
+        let staged = StagedAsset {
+            document_id: "closed-document".into(),
+            document_dir: fs::canonicalize(&document_dir).unwrap(),
+            path: path.clone(),
+        };
+
+        remove_staged_asset_file(&staged).unwrap();
+
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn staged_asset_cleanup_refuses_a_path_outside_the_document_directory() {
+        let dir = tempdir().unwrap();
+        let document_dir = dir.path().join("docs");
+        let outside_dir = dir.path().join("outside");
+        fs::create_dir_all(&document_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+        let path = outside_dir.join("pending.png");
+        fs::write(&path, b"protected").unwrap();
+        let staged = StagedAsset {
+            document_id: "document".into(),
+            document_dir: fs::canonicalize(&document_dir).unwrap(),
+            path: path.clone(),
+        };
+
+        assert!(remove_staged_asset_file(&staged).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"protected");
+    }
+
+    #[test]
+    fn selected_asset_copy_uses_the_same_validated_pipeline_as_drop_copy() {
+        let dir = tempdir().unwrap();
+        let document = dir.path().join("README.md");
+        let source = dir.path().join("replacement.png");
+        let png = b"\x89PNG\r\n\x1a\nvalid";
+        fs::write(&document, b"# README").unwrap();
+        fs::write(&source, png).unwrap();
+        let record = build_document_record(&document, None).unwrap();
+
+        let (copied, copied_path) = copy_image_source(&record, &source, "assets").unwrap();
+
+        assert_eq!(copied, "assets/replacement.png");
+        assert_eq!(fs::read(copied_path).unwrap(), png);
+    }
+
+    #[test]
+    fn image_target_range_patches_only_the_destination_and_preserves_title() {
+        let source = "![A](C:/tmp/a.png \"title\")";
+        let span = MappedSpan {
+            map_id: "image-1".into(),
+            kind: "image".into(),
+            source_byte_start: 0,
+            source_byte_end: source.len(),
+            attrs: Default::default(),
+        };
+        let range = image_target_byte_range(source, &span, "C:/tmp/a.png").unwrap();
+        let patched = format!(
+            "{}{}{}",
+            &source[..range.0],
+            "assets/a.png",
+            &source[range.1..]
+        );
+        assert_eq!(patched, "![A](assets/a.png \"title\")");
+    }
+
+    #[test]
+    fn local_asset_candidate_allows_parent_links_inside_workspace() {
+        let dir = tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        let document_dir = workspace.join("docs");
+        fs::create_dir_all(&document_dir).unwrap();
+        let candidate = local_asset_candidate(&document_dir, Some(&workspace), "../assets/a.png");
+        assert_eq!(candidate, Some(workspace.join("assets/a.png")));
+        assert!(local_asset_candidate(&document_dir, Some(&workspace), "../../a.png").is_none());
+    }
+
+    #[test]
+    fn consolidation_copies_images_and_patches_only_targets() {
+        let dir = tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        let document_dir = workspace.join("docs");
+        fs::create_dir_all(workspace.join("assets")).unwrap();
+        fs::create_dir_all(&document_dir).unwrap();
+        let path = document_dir.join("README.md");
+        fs::write(&path, b"placeholder").unwrap();
+        let record = build_document_record(&path, None).unwrap();
+        let png = b"\x89PNG\r\n\x1a\nvalid";
+        fs::write(workspace.join("assets/source.png"), png).unwrap();
+        let source = "before\n![Shot](../assets/source.png \"keep this title\")\nafter";
+
+        let result = consolidate_source_image_references(
+            &record,
+            source,
+            "github",
+            "assets",
+            Some(&workspace),
+        )
+        .unwrap();
+
+        assert_eq!(
+            result.source,
+            "before\n![Shot](assets/source.png \"keep this title\")\nafter"
+        );
+        assert_eq!(result.copied, vec!["assets/source.png"]);
+        assert!(result.missing.is_empty());
+        assert!(result.skipped.is_empty());
+        assert_eq!(
+            fs::read(document_dir.join("assets/source.png")).unwrap(),
+            png
+        );
+    }
+
+    #[test]
+    fn non_local_references_cover_every_scheme_case_insensitively() {
+        for target in [
+            "",
+            "  ",
+            "#anchor",
+            "HTTP://x",
+            "https://x",
+            "MailTo:a@b",
+            "tel:1",
+            "File:///c",
+            "DATA:image/png;base64,AA",
+            "JavaScript:alert(1)",
+            "vbscript:x",
+        ] {
+            assert!(is_non_local_reference(target), "{target:?}");
+        }
+        for target in [
+            "a.png",
+            "./a.png",
+            "../a.png",
+            "dir/with space.png",
+            "C:/x.png",
+        ] {
+            assert!(!is_non_local_reference(target), "{target:?}");
+        }
+    }
+
+    #[test]
+    fn clipboard_headers_decode_percent_encoding_like_encode_uri_component() {
+        assert_eq!(percent_decode("id%3Aabc"), "id:abc");
+        assert_eq!(percent_decode("my%20docs%2F%C3%BCn%C3%AF"), "my docs/ünï");
+        assert_eq!(percent_decode("plain"), "plain");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz"), "%zz");
+    }
+
+    #[test]
+    fn remote_fetches_refuse_local_and_private_targets_before_any_request() {
+        for url in [
+            "http://127.0.0.1:9/a.png",
+            "http://[::1]:9/a.png",
+            "http://localhost:9/a.png",
+            "http://192.168.1.10/a.png",
+            "http://198.18.0.1/a.png",
+            "ftp://example.com/a.png",
+            "javascript:alert(1)",
+        ] {
+            let image = tauri::async_runtime::block_on(fetch_remote_asset(url.into()));
+            let media = tauri::async_runtime::block_on(fetch_remote_media(url.into()));
+            assert!(matches!(image, Err(CommandError::Network(_))), "{url}");
+            assert!(matches!(media, Err(CommandError::Network(_))), "{url}");
+        }
+    }
 }

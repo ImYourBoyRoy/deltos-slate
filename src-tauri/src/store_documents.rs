@@ -1,6 +1,7 @@
 use super::*;
 use crate::markdown_incremental::BlockRenderCache;
 use crate::model::{Issue, RenderedSource};
+use tauri::Manager;
 
 pub(crate) async fn open_path(
     app: AppHandle,
@@ -9,9 +10,29 @@ pub(crate) async fn open_path(
     profile: Option<String>,
     compatibility_target: Option<String>,
 ) -> Result<OpenedDocument, CommandError> {
-    let path = security::canonical_existing(&path.to_string_lossy())?;
+    open_path_with_source(app, state, path, profile, compatibility_target, None).await
+}
+
+/// Source that replaces the on-disk text when a document is restored from a
+/// recovery snapshot: it is rendered once, together with the disk metadata,
+/// and carries the revision the edits were based on.
+pub(crate) struct RecoveredSource {
+    pub(crate) source: String,
+    pub(crate) base_revision: String,
+}
+
+pub(crate) async fn open_path_with_source(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    path: PathBuf,
+    profile: Option<String>,
+    compatibility_target: Option<String>,
+    recovered: Option<RecoveredSource>,
+) -> Result<OpenedDocument, CommandError> {
+    let path = security::canonical_existing(&path.to_string_lossy())
+        .map_err(|error| CommandError::PathDenied(error.to_string()))?;
     if !security::is_markdown(&path) {
-        return Err(CommandError::Message(
+        return Err(CommandError::Invalid(
             "Only Markdown documents can be opened here.".into(),
         ));
     }
@@ -22,64 +43,63 @@ pub(crate) async fn open_path(
         compatibility_target,
         None,
         false,
+        recovered,
     )
     .await?;
     let record = loaded.record;
     let opened = loaded.loaded.document;
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
+    lock_state(&state)
         .documents
         .insert(record.id.clone(), record.clone());
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
+    lock_state(&state)
         .block_render_caches
         .insert(record.id.clone(), loaded.loaded.block_cache);
     watch_document(&app, &state, &record)?;
+    crate::settings::remember_recent(&app, &record.path).await;
     Ok(opened)
 }
 
 #[tauri::command]
-pub fn create_untitled_document(
+pub async fn create_untitled_document(
     app: AppHandle,
-    state: State<'_, SharedState>,
     profile: Option<String>,
     compatibility_target: Option<String>,
 ) -> Result<OpenedDocument, CommandError> {
-    let id = format!("{UNTITLED_DOCUMENT_PREFIX}{}", Uuid::new_v4());
-    let path = untitled_document_path(&app, &id)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| CommandError::Message(e.to_string()))?;
-    }
-    let record = StoredDocument {
-        id: id.clone(),
-        path,
-        workspace_id: None,
-        encoding: "UTF-8".to_owned(),
-        bom: false,
-        line_ending: "\n".to_owned(),
-        final_newline: true,
-        newline_sequences: vec!["\n".to_owned()],
-    };
-    let profile = profile.as_deref().unwrap_or("github");
-    let mut opened = load_opened_document_from_source(
-        &record,
-        "",
-        profile,
-        compatibility_target.as_deref(),
-        None,
-        &[],
-        revision_for(&[]),
-    )?;
-    opened.title = "Untitled".to_owned();
-    opened.meta.file_name = "Untitled.md".to_owned();
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
-        .documents
-        .insert(record.id.clone(), record);
-    Ok(opened)
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        let id = format!("{UNTITLED_DOCUMENT_PREFIX}{}", Uuid::new_v4());
+        let path = untitled_document_path(&app, &id)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let record = StoredDocument {
+            id: id.clone(),
+            path,
+            workspace_id: None,
+            encoding: "UTF-8".to_owned(),
+            bom: false,
+            line_ending: "\n".to_owned(),
+            final_newline: true,
+            newline_sequences: vec!["\n".to_owned()],
+        };
+        let profile = profile.as_deref().unwrap_or("github");
+        let mut opened = load_opened_document_from_source(
+            &record,
+            "",
+            profile,
+            compatibility_target.as_deref(),
+            None,
+            &[],
+            revision_for(&[]),
+        )?;
+        opened.title = "Untitled".to_owned();
+        opened.meta.file_name = "Untitled.md".to_owned();
+        lock_state(state.inner())
+            .documents
+            .insert(record.id.clone(), record);
+        Ok(opened)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -91,13 +111,7 @@ pub async fn open_workspace_document(
     profile: Option<String>,
     compatibility_target: Option<String>,
 ) -> Result<OpenedDocument, CommandError> {
-    let workspace = state
-        .lock()
-        .map_err(|_| CommandError::Message("workspace state is unavailable".into()))?
-        .workspaces
-        .get(&workspace_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("workspace is no longer open".into()))?;
+    let workspace = workspace_record(&state, &workspace_id)?;
     let path = security::safe_child(&workspace.root, &relative_path)?;
     if !security::is_markdown(&path) {
         return Err(CommandError::Message(
@@ -111,21 +125,19 @@ pub async fn open_workspace_document(
         compatibility_target,
         Some(workspace.root.clone()),
         false,
+        None,
     )
     .await?;
     let record = loaded.record;
     let opened = loaded.loaded.document;
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
+    lock_state(&state)
         .documents
         .insert(record.id.clone(), record.clone());
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
+    lock_state(&state)
         .block_render_caches
         .insert(record.id.clone(), loaded.loaded.block_cache);
     watch_document(&app, &state, &record)?;
+    crate::settings::remember_recent(&app, &record.path).await;
     Ok(opened)
 }
 
@@ -138,25 +150,13 @@ pub async fn open_document_link(
     profile: Option<String>,
     compatibility_target: Option<String>,
 ) -> Result<OpenedDocument, CommandError> {
-    let record = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
-        .documents
-        .get(&document_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))?;
+    let record = document_record(&state, &document_id)?;
     let clean_target = target.split(['#', '?']).next().unwrap_or_default();
     if clean_target.is_empty() {
         return Err(CommandError::Message("document link has no target".into()));
     }
     let (root, workspace_id) = if let Some(workspace_id) = record.workspace_id.clone() {
-        let workspace = state
-            .lock()
-            .map_err(|_| CommandError::Message("workspace state is unavailable".into()))?
-            .workspaces
-            .get(&workspace_id)
-            .cloned()
-            .ok_or_else(|| CommandError::Message("workspace is no longer open".into()))?;
+        let workspace = workspace_record(&state, &workspace_id)?;
         (workspace.root, Some(workspace_id))
     } else {
         (
@@ -186,21 +186,19 @@ pub async fn open_document_link(
         compatibility_target,
         workspace_root,
         false,
+        None,
     )
     .await?;
     let next_record = loaded.record;
     let opened = loaded.loaded.document;
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
+    lock_state(&state)
         .documents
         .insert(next_record.id.clone(), next_record.clone());
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
+    lock_state(&state)
         .block_render_caches
         .insert(next_record.id.clone(), loaded.loaded.block_cache);
     watch_document(&app, &state, &next_record)?;
+    crate::settings::remember_recent(&app, &next_record.path).await;
     Ok(opened)
 }
 
@@ -211,13 +209,7 @@ pub async fn read_document(
     profile: Option<String>,
     compatibility_target: Option<String>,
 ) -> Result<OpenedDocument, CommandError> {
-    let record = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
-        .documents
-        .get(&document_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))?;
+    let record = document_record(&state, &document_id)?;
     let workspace_root = record.workspace_id.as_ref().and_then(|workspace_id| {
         state
             .lock()
@@ -246,19 +238,16 @@ pub async fn read_document(
             compatibility_target,
             workspace_root,
             true,
+            None,
         )
         .await?
     };
     let refreshed_record = loaded.record;
     let loaded_document = loaded.loaded;
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
+    lock_state(&state)
         .block_render_caches
         .insert(document_id.clone(), loaded_document.block_cache);
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
+    lock_state(&state)
         .documents
         .insert(document_id, refreshed_record);
     Ok(loaded_document.document)
@@ -285,15 +274,21 @@ pub async fn render_source(
         .as_deref()
         .and_then(|id| lint_context(state.inner(), id));
     let skip_filesystem_lint = skip_filesystem_lint.unwrap_or(false);
-    let block_cache = document_id.as_ref().and_then(|id| {
-        state
-            .inner()
-            .lock()
-            .ok()?
-            .block_render_caches
-            .get(id)
-            .cloned()
-    });
+    // Each request takes a generation number; only the latest request for a
+    // document may store its block cache, so a slow superseded render cannot
+    // overwrite the cache a newer render just produced.
+    let (block_cache, generation) = {
+        let mut guard = lock_state(state.inner());
+        let generation = document_id.as_ref().map(|id| {
+            let counter = guard.render_generations.entry(id.clone()).or_insert(0);
+            *counter = counter.wrapping_add(1);
+            *counter
+        });
+        let cache = document_id
+            .as_ref()
+            .and_then(|id| guard.block_render_caches.get(id).cloned());
+        (cache, generation)
+    };
     let document_id_for_cache = document_id.clone();
     let rendered = tauri::async_runtime::spawn_blocking(move || {
         render_source_inner(
@@ -308,12 +303,15 @@ pub async fn render_source(
     })
     .await
     .map_err(|_| CommandError::Message("Markdown rendering worker stopped unexpectedly".into()))?;
-    if let Some(id) = document_id_for_cache
-        && let Ok(mut guard) = state.inner().lock()
-    {
-        guard
-            .block_render_caches
-            .insert(id, rendered.block_cache.clone());
+    if let Some(id) = document_id_for_cache {
+        let mut guard = lock_state(state.inner());
+        let is_latest = guard.render_generations.get(&id).copied() == generation;
+        // Skip documents closed while the render was in flight.
+        if is_latest && guard.documents.contains_key(&id) {
+            guard
+                .block_render_caches
+                .insert(id, rendered.block_cache.clone());
+        }
     }
     performance::record(
         "render_source.total",
@@ -490,10 +488,15 @@ pub(crate) async fn load_document_path_on_worker(
     compatibility_target: Option<String>,
     workspace_root: Option<PathBuf>,
     include_filesystem_lint: bool,
+    recovered: Option<RecoveredSource>,
 ) -> Result<LoadedDocumentPath, CommandError> {
     let loaded = tauri::async_runtime::spawn_blocking(move || {
         let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        let (record, source) = build_document_record_from_bytes(&path, workspace_id, &bytes)?;
+        let (record, disk_source) = build_document_record_from_bytes(&path, workspace_id, &bytes)?;
+        let (source, revision) = match recovered {
+            Some(recovered) => (recovered.source, recovered.base_revision),
+            None => (disk_source, revision_for(&bytes)),
+        };
         let options = OpenedDocumentLoadOptions {
             profile: &profile,
             compatibility_target: compatibility_target.as_deref(),
@@ -501,11 +504,7 @@ pub(crate) async fn load_document_path_on_worker(
             include_filesystem_lint,
         };
         let loaded = load_opened_document_from_source_with_options(
-            &record,
-            &source,
-            options,
-            &bytes,
-            revision_for(&bytes),
+            &record, &source, options, &bytes, revision,
         )?;
         Ok::<_, anyhow::Error>(LoadedDocumentPath { record, loaded })
     })
@@ -679,7 +678,7 @@ pub(crate) fn document_meta(
         .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
         .map(|value| value.as_secs().to_string());
     Ok(DocumentMeta {
-        path: path.to_string_lossy().into_owned(),
+        path: crate::display_path::display_string(path),
         file_name: path
             .file_name()
             .and_then(|v| v.to_str())
@@ -692,4 +691,113 @@ pub(crate) fn document_meta(
         modified_at,
         profile: profile.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn refresh_record_format_adopts_external_encoding_and_line_endings() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("format.md");
+        fs::write(&path, b"old\n").unwrap();
+        let mut record = build_document_record(&path, None).unwrap();
+        let mut external_bytes = vec![0xFF, 0xFE];
+        for unit in "# title\r\n".encode_utf16() {
+            external_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        fs::write(&path, external_bytes).unwrap();
+
+        refresh_record_format(&mut record).unwrap();
+
+        assert_eq!(record.encoding, "UTF-16 LE");
+        assert!(record.bom);
+        assert_eq!(record.line_ending, "CRLF");
+        assert!(record.final_newline);
+    }
+
+    #[test]
+    fn decode_records_cr_only_line_endings_without_rewriting_source() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("classic.md");
+        let bytes = b"# title\rbody";
+        let (source, encoding, bom, line_ending, final_newline, sequences) =
+            decode_bytes(bytes, &path).unwrap();
+
+        assert_eq!(source, "# title\rbody");
+        assert_eq!(encoding, "UTF-8");
+        assert!(!bom);
+        assert_eq!(line_ending, "CR");
+        assert!(!final_newline);
+        assert_eq!(
+            encode_source(
+                &source,
+                &encoding,
+                bom,
+                &line_ending,
+                final_newline,
+                &sequences,
+            )
+            .unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn untitled_document_loads_empty_source_without_disk_file() {
+        let record = StoredDocument {
+            id: "untitled:test".into(),
+            path: PathBuf::from("C:/AppData/untitled/untitled_test.md"),
+            workspace_id: None,
+            encoding: "UTF-8".into(),
+            bom: false,
+            line_ending: "\n".into(),
+            final_newline: true,
+            newline_sequences: vec!["\n".into()],
+        };
+        let loaded = load_opened_document_with_options(
+            &record,
+            OpenedDocumentLoadOptions {
+                profile: "github",
+                compatibility_target: None,
+                workspace_root: None,
+                include_filesystem_lint: true,
+            },
+        )
+        .unwrap();
+        let opened = loaded.document;
+        assert_eq!(opened.source, "");
+        assert_eq!(opened.title, "Untitled");
+        assert_eq!(opened.meta.file_name, "Untitled.md");
+    }
+
+    #[test]
+    fn generic_local_path_warnings_are_replaced_by_contextual_lint() {
+        let rendered = markdown::render(
+            "![Root](/assets/a.png)\n\n![Drive](C:/assets/b.png)",
+            "github",
+        );
+        let mut issues = rendered.issues;
+
+        remove_generic_local_path_warnings(&mut issues);
+
+        let absolute_targets: Vec<_> = issues
+            .iter()
+            .filter(|issue| issue.code == "path.absolute-local")
+            .filter_map(|issue| issue.map_id.as_deref())
+            .filter_map(|map_id| {
+                rendered
+                    .source_map
+                    .spans
+                    .iter()
+                    .find(|span| span.map_id == map_id)
+            })
+            .filter_map(|span| span.attrs.get("src").or_else(|| span.attrs.get("target")))
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+
+        assert!(absolute_targets.is_empty());
+    }
 }

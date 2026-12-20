@@ -1,0 +1,161 @@
+/*
+ * Shared rules for the non-desktop shells. They apply only under
+ * <html data-layout="compact|short">, which src/lib/layout-policy.svelte.ts
+ * publishes before first paint; desktop (`regular`) never matches anything here.
+ *
+ *   compact = portrait phone (< 600 CSS px wide)
+ *   short   = phone in landscape (touch, <= 600 CSS px tall, wider than tall)
+ *
+ * Orientation specifics live in mobile-portrait.css and mobile-landscape.css.
+ * Everything is in the top `utilities` layer so it beats the desktop component
+ * rules without specificity games (see the @layer order in app-shell.css).
+ */
+@layer utilities {
+  :root[data-layout='compact'],
+  :root[data-layout='short'] {
+    /* Edge-to-edge: the system bars draw over the page, so the shell insets itself. */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --touch-target: 44px;
+    --drawer-width: min(86vw, 360px);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* The 860px floor is a desktop-window assumption; a phone is narrower. */
+  :root[data-layout='compact'] :is(html, body),
+  :root[data-layout='short'] :is(html, body),
+  :root[data-layout='compact'],
+  :root[data-layout='short'] {
+    min-width: 0;
+  }
+
+  :root[data-layout='compact'] body,
+  :root[data-layout='short'] body {
+    overscroll-behavior: none;
+  }
+
+  /* An installed app, not a web page: no pinch or double-tap zoom. Scrolling and
+     taps still work. This is a gesture policy only: the viewport meta is left
+     zoomable (no user-scalable=no) so assistive text-size controls still apply. */
+  :root[data-layout='compact'],
+  :root[data-layout='compact'] *,
+  :root[data-layout='short'],
+  :root[data-layout='short'] * {
+    touch-action: pan-x pan-y;
+  }
+
+  /* The block drag handle needs raw pointer movement to drag. */
+  :root[data-layout='compact'] .block-drag-handle,
+  :root[data-layout='short'] .block-drag-handle { touch-action: none; }
+
+  :root[data-layout='compact'] body,
+  :root[data-layout='short'] body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* Content the user must be able to select and copy. */
+  :root[data-layout='compact'] :is(.markdown-view, .cm-editor, input, textarea, [contenteditable='true']),
+  :root[data-layout='short'] :is(.markdown-view, .cm-editor, input, textarea, [contenteditable='true']) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  /* The strip behind the status bar takes the app bar's tone, so the bar reads as
+     one surface instead of a two-tone header (and the bottom strip matches the
+     bottom bar when there is one). */
+  :root[data-layout='compact'] .app-shell,
+  :root[data-layout='short'] .app-shell {
+    background: linear-gradient(to bottom, var(--panel) 0, var(--panel) var(--safe-top), transparent var(--safe-top));
+  }
+  :root[data-layout='compact'] .app-shell:has(> .bottom-bar:not(.no-document)),
+  :root[data-layout='short'] .app-shell:has(> .bottom-bar:not(.no-document)) {
+    background: linear-gradient(to bottom, var(--panel) 0, var(--panel) var(--safe-top), transparent var(--safe-top), transparent calc(100% - var(--safe-bottom)), var(--panel) calc(100% - var(--safe-bottom)));
+  }
+
+  :root[data-layout='compact'] .app-shell,
+  :root[data-layout='short'] .app-shell {
+    /* Containing block of the drawers and their scrim: they cover the app bar too. */
+    position: relative;
+    padding-block-start: var(--safe-top);
+    padding-block-end: var(--safe-bottom);
+    padding-inline-start: var(--safe-left);
+    padding-inline-end: var(--safe-right);
+    /* Track the visible height when the on-screen keyboard resizes the page. */
+    height: 100dvh;
+  }
+
+  :root[data-layout='compact'] button,
+  :root[data-layout='short'] button,
+  :root[data-layout='compact'] [role='tab'],
+  :root[data-layout='short'] [role='tab'] {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Desktop affordances that mean nothing on a touch screen. */
+  :root[data-layout='compact'] .welcome-hints,
+  :root[data-layout='short'] .welcome-hints,
+  :root[data-layout='compact'] .command-trigger kbd,
+  :root[data-layout='short'] .command-trigger kbd {
+    display: none;
+  }
+
+  /* Sidebars become overlay drawers; the document owns the full width. */
+  :root[data-layout='compact'] .workspace-grid,
+  :root[data-layout='short'] .workspace-grid {
+    position: static;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :root[data-layout='compact'] :is(.left-sidebar, .right-sidebar),
+  :root[data-layout='short'] :is(.left-sidebar, .right-sidebar) {
+    position: absolute;
+    inset-block: 0;
+    z-index: 20;
+    inline-size: var(--drawer-width);
+    border: 0;
+    /* The drawer runs under the status bar, gesture bar and display cutout. */
+    padding-block: var(--safe-top) var(--safe-bottom);
+    box-shadow: 0 0 32px rgba(0, 0, 0, .45);
+    transition: transform 200ms ease, visibility 0s linear 0s;
+  }
+  :root[data-layout='compact'] .left-sidebar,
+  :root[data-layout='short'] .left-sidebar { inset-inline-start: 0; padding-inline-start: var(--safe-left); }
+  :root[data-layout='compact'] .right-sidebar,
+  :root[data-layout='short'] .right-sidebar { inset-inline-end: 0; padding-inline-end: var(--safe-right); }
+
+  /* Collapsed drawers leave the accessibility tree and the tab order. */
+  :root[data-layout='compact'] .left-collapsed .left-sidebar,
+  :root[data-layout='short'] .left-collapsed .left-sidebar {
+    visibility: hidden;
+    transform: translateX(-104%);
+    transition: transform 200ms ease, visibility 0s linear 200ms;
+  }
+  :root[data-layout='compact'] .right-collapsed .right-sidebar,
+  :root[data-layout='short'] .right-collapsed .right-sidebar {
+    visibility: hidden;
+    transform: translateX(104%);
+    transition: transform 200ms ease, visibility 0s linear 200ms;
+  }
+  :root[data-layout='compact'] :dir(rtl) .left-collapsed .left-sidebar,
+  :root[data-layout='short'] :dir(rtl) .left-collapsed .left-sidebar { transform: translateX(104%); }
+  :root[data-layout='compact'] :dir(rtl) .right-collapsed .right-sidebar,
+  :root[data-layout='short'] :dir(rtl) .right-collapsed .right-sidebar { transform: translateX(-104%); }
+
+  .drawer-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 19;
+    padding: 0;
+    border: 0;
+    background: color-mix(in srgb, #000 55%, transparent);
+    cursor: default;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root[data-layout='compact'] :is(.left-sidebar, .right-sidebar),
+    :root[data-layout='short'] :is(.left-sidebar, .right-sidebar) { transition: none; }
+  }
+}

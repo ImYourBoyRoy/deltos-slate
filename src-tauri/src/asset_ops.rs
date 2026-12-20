@@ -1,11 +1,10 @@
 use crate::model::MappedSpan;
 use crate::security;
-use crate::store::{CommandError, SharedState, StoredDocument};
+use crate::store::{CommandError, SharedState, StoredDocument, remove_file_logged};
 use anyhow::anyhow;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use tauri::State;
 
 pub(crate) const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 pub(crate) const MAX_MEDIA_BYTES: u64 = 32 * 1024 * 1024;
@@ -40,16 +39,10 @@ pub(crate) fn normalize_asset_folder(value: &str) -> Result<PathBuf, CommandErro
 }
 
 pub(crate) fn opened_document_record(
-    state: &State<'_, SharedState>,
+    state: &SharedState,
     document_id: &str,
 ) -> Result<StoredDocument, CommandError> {
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
-        .documents
-        .get(document_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))
+    crate::store::document_record(state, document_id)
 }
 
 pub(crate) fn normalize_image_extension(
@@ -153,9 +146,31 @@ pub(crate) fn safe_asset_stem(value: &str) -> String {
         .to_owned();
     if stem.is_empty() {
         "image".into()
+    } else if is_reserved_device_name(&stem) {
+        format!("_{stem}")
     } else {
         stem
     }
+}
+
+/// Windows treats `CON`, `NUL`, `COM1`, ... as devices in every folder, with
+/// or without an extension (`NUL.png` still opens the NUL device). A name such
+/// as that cannot be created as a file, so it is prefixed with `_`.
+pub(crate) fn is_reserved_device_name(stem: &str) -> bool {
+    // Everything before the first dot is what Windows compares.
+    let base = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ((base.starts_with("COM") || base.starts_with("LPT"))
+            && base.len() == 4
+            && base.as_bytes()[3].is_ascii_digit())
+        // Superscript digits are also reserved (COM¹, LPT²...).
+        || ((base.starts_with("COM") || base.starts_with("LPT"))
+            && matches!(base.chars().nth(3), Some('\u{b9}' | '\u{b2}' | '\u{b3}')))
 }
 
 pub(crate) fn write_asset_file(
@@ -226,7 +241,7 @@ pub(crate) fn create_asset_file_exclusive(path: &Path, bytes: &[u8]) -> std::io:
         .open(path)?;
     if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
         drop(file);
-        let _ = fs::remove_file(path);
+        remove_file_logged(path);
         return Err(error);
     }
     Ok(())
@@ -350,7 +365,7 @@ pub(crate) fn resolve_local_reference(
 
 pub(crate) fn rollback_created_assets(created_files: &[PathBuf]) {
     for created in created_files {
-        let _ = fs::remove_file(created);
+        remove_file_logged(created);
     }
 }
 
@@ -423,5 +438,44 @@ mod local_reference_tests {
             );
         }
         assert!(resolve_local_reference(&docs, None, "/assets/image%231.png").is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserved_windows_device_names_are_prefixed() {
+        for name in [
+            "CON",
+            "con",
+            "NUL",
+            "Aux",
+            "PRN",
+            "COM1",
+            "lpt9",
+            "COM0",
+            "CON.png",
+            "nul.tar.gz",
+            "COM\u{b9}",
+        ] {
+            assert!(is_reserved_device_name(name), "{name}");
+            assert!(safe_asset_stem(name).starts_with('_'), "{name}");
+        }
+        for name in [
+            "console",
+            "COM10",
+            "COMX",
+            "lpt",
+            "image",
+            "nulled",
+            "com",
+            "photo.CON",
+        ] {
+            assert!(!is_reserved_device_name(name), "{name}");
+        }
+        assert_eq!(safe_asset_stem("a:b"), "a_b");
+        assert_eq!(safe_asset_stem("..."), "image");
     }
 }

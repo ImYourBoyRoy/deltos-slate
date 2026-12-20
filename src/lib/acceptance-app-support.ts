@@ -30,7 +30,7 @@ export function probeParagraphSelection(
 }
 
 export async function editVisualProbeParagraph(
-  host: HTMLElement | null,
+  _host: HTMLElement | null,
   source: string,
   sourceMap: SourceMap,
   probe: string,
@@ -81,7 +81,7 @@ export async function waitForRenderedDiagram(
 }
 
 export async function applyImeProbeParagraph(
-  host: HTMLElement | null,
+  _host: HTMLElement | null,
   source: string,
   sourceMap: SourceMap,
   probe: string,

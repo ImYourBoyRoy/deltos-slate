@@ -1,6 +1,9 @@
-.outline-row.depth-1 { padding-left: 19px; }
-.outline-row.depth-2 { padding-left: 28px; }
-.outline-row.depth-3 { padding-left: 37px; }
-.outline-row.depth-4 { padding-left: 46px; }
-.outline-row.depth-5 { padding-left: 55px; }
-.outline-row.depth-6 { padding-left: 64px; }
+/* Outline depth indents. */
+@layer components {
+  .outline-row.depth-1 { padding-inline-start: 19px; }
+  .outline-row.depth-2 { padding-inline-start: 28px; }
+  .outline-row.depth-3 { padding-inline-start: 37px; }
+  .outline-row.depth-4 { padding-inline-start: 46px; }
+  .outline-row.depth-5 { padding-inline-start: 55px; }
+  .outline-row.depth-6 { padding-inline-start: 64px; }
+}

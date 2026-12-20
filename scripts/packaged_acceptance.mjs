@@ -6,46 +6,72 @@
  * Writes a temporary fixture, sets MARKDOWN_DESKTOP_ACCEPTANCE=1, opens the
  * fixture through argv startup grants, waits for the webview bridge to write
  * JSON results, and validates every probe step passed.
+ *
+ * Usage: node scripts/packaged_acceptance.mjs [--binary <path>] [--require-binary] [--allow-missing]
+ *
+ * A missing binary is a failure by default. `--require-binary` is accepted
+ * (and is the default) so documented invocations keep working; `--allow-missing`
+ * is the explicit opt-out that skips with exit code 0.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { spawnTool } from './lib/process.mjs';
 
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const platformDirectory = `${process.platform}-${process.arch}`;
 const defaultBinary = join(projectRoot, 'Apps', platformDirectory, 'portable', process.platform === 'win32' ? 'markdown-desktop.exe' : 'markdown-desktop');
 
-const args = process.argv.slice(2);
-const requireBinary = args.includes('--require-binary');
-const binaryFlagIndex = args.findIndex((argument) => argument === '--binary');
-const binary = binaryFlagIndex >= 0 ? args[binaryFlagIndex + 1] : defaultBinary;
+const { values: options } = parseArgs({
+  // `pnpm smoke:packaged -- --require-binary` forwards the separator itself; drop it
+  // so the documented invocation keeps working under strict parsing.
+  args: process.argv.slice(2).filter((argument, index) => !(index === 0 && argument === '--')),
+  options: {
+    binary: { type: 'string' },
+    'require-binary': { type: 'boolean', default: false },
+    'allow-missing': { type: 'boolean', default: false },
+  },
+  strict: true,
+  allowPositionals: false,
+});
+if (options['require-binary'] && options['allow-missing']) {
+  console.error('Use either --require-binary or --allow-missing, not both.');
+  process.exit(1);
+}
+const allowMissing = options['allow-missing'];
+const binary = options.binary ?? defaultBinary;
 
 if (!existsSync(binary)) {
   const message = `Packaged binary not found: ${binary}`;
-  if (requireBinary) {
-    console.error(message);
+  if (!allowMissing) {
+    console.error(`${message}\nBuild it with pnpm build:app first, or pass --allow-missing to skip.`);
     process.exit(1);
   }
-  console.log(`${message}\nSkipping packaged acceptance (build with pnpm build:app first, or pass --require-binary).`);
+  console.log(`${message}\nSkipping packaged acceptance (--allow-missing).`);
   process.exit(0);
 }
 
 function assertNoExistingInstances() {
   if (process.platform === 'win32') {
-    const result = spawnSync('tasklist', ['/FI', 'IMAGENAME eq markdown-desktop.exe', '/FO', 'CSV', '/NH'], { encoding: 'utf8' });
+    // `encoding: 'utf8'` makes stdout a string at runtime.
+    const result = /** @type {import('node:child_process').SpawnSyncReturns<string>} */ (
+      spawnTool('tasklist', ['/FI', 'IMAGENAME eq markdown-desktop.exe', '/FO', 'CSV', '/NH'], { encoding: 'utf8' })
+    );
     if (result.status !== 0 || /markdown-desktop\.exe/i.test(result.stdout)) {
       throw new Error('Close Markdown Desktop after saving your work, then retry acceptance. Existing instances are never terminated.');
     }
   } else {
-    const result = spawnSync('pgrep', ['-x', 'markdown-desktop'], { encoding: 'utf8' });
+    const result = spawnTool('pgrep', ['-x', 'markdown-desktop'], { encoding: 'utf8' });
     if (result.status !== 1) throw new Error('Cannot establish an isolated acceptance instance. Save and close Markdown Desktop first.');
   }
 }
@@ -99,11 +125,17 @@ const child = spawn(binary, [fixturePath], {
 });
 
 const timeoutMs = 120_000;
+// After the app exits, give a late or partial report this long to settle.
+const exitGraceMs = 5_000;
 const started = Date.now();
 let exitCode = null;
+let exitedAt = null;
+let lastReadError = null;
+let lastSize = -1;
 
 child.on('exit', (code) => {
   exitCode = code;
+  exitedAt = Date.now();
   if (!existsSync(resultPath)) {
     clearInterval(poll);
     console.error(`Packaged binary exited with code ${code ?? 'unknown'} before writing acceptance results.`);
@@ -112,24 +144,36 @@ child.on('exit', (code) => {
   }
 });
 
+// The webview bridge may still be writing when the file first appears, so a
+// report is only read once its size is unchanged across two polls, and a
+// parse failure keeps polling (until the deadline) instead of failing at once.
 const poll = setInterval(() => {
   if (existsSync(resultPath)) {
-    clearInterval(poll);
-    finish();
-    return;
+    const size = statSync(resultPath).size;
+    if (size > 0 && size === lastSize) {
+      try {
+        const report = JSON.parse(readFileSync(resultPath, 'utf8'));
+        clearInterval(poll);
+        finish(report);
+        return;
+      } catch (error) {
+        lastReadError = error;
+      }
+    }
+    lastSize = size;
   }
-  if (Date.now() - started > timeoutMs) {
+  const deadline = exitedAt === null ? started + timeoutMs : Math.min(started + timeoutMs, exitedAt + exitGraceMs);
+  if (Date.now() > deadline) {
     clearInterval(poll);
     child.kill();
-    console.error(`Timed out waiting for acceptance results after ${timeoutMs}ms`);
+    if (lastReadError) console.error(`Could not parse acceptance report: ${lastReadError instanceof Error ? lastReadError.message : lastReadError}`);
+    else console.error(`Timed out waiting for acceptance results after ${timeoutMs}ms`);
     cleanup(1);
   }
 }, 250);
 
-function finish() {
+function finish(report) {
   try {
-    const report = JSON.parse(readFileSync(resultPath, 'utf8'));
-    const failures = (report.steps ?? []).filter((step) => !step.pass);
     console.log(`Packaged acceptance ${report.pass ? 'passed' : 'failed'} (${report.steps?.length ?? 0} steps)`);
     for (const step of report.steps ?? []) {
       console.log(`${step.pass ? 'PASS' : 'FAIL'} ${step.name}: ${step.detail}`);
@@ -150,14 +194,14 @@ function finish() {
         .join(' | ');
       console.log(`Perf spans: ${summary}`);
     }
-    cleanup(report.pass ? 0 : 1, failures.length ? undefined : null);
+    cleanup(report.pass ? 0 : 1);
   } catch (error) {
-    console.error(`Could not parse acceptance report: ${error instanceof Error ? error.message : error}`);
+    console.error(`Could not summarize acceptance report: ${error instanceof Error ? error.message : error}`);
     cleanup(1);
   }
 }
 
-function cleanup(code, _) {
+function cleanup(code) {
   try {
     if (!child.killed) child.kill();
   } catch {

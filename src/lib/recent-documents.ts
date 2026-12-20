@@ -53,3 +53,41 @@ export function recentDocumentDirectory(path: string): string {
   const lastSeparator = normalized.lastIndexOf('/');
   return lastSeparator > 0 ? normalized.slice(0, lastSeparator) : normalized;
 }
+
+/**
+ * Private working copies made by the mobile pickers live at
+ * `<app data dir>/imports/<32 lowercase hex>/<name>` (src-tauri/src/mobile_files.rs).
+ * Both separators are accepted so the check is host-independent.
+ */
+const PRIVATE_IMPORT_PATH = /(?:^|\/)imports\/[0-9a-f]{32}\/[^/]+$/;
+
+/** True when `path` is an app-private imported copy rather than the user's own file. */
+export function isPrivateImportPath(path: string): boolean {
+  return PRIVATE_IMPORT_PATH.test(path.trim().replaceAll('\\', '/'));
+}
+
+function stripExtension(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+/**
+ * Readable two-line summary of a Recent entry that never exposes a raw path:
+ * `name` is the file stem (for an imported copy, the original file's name) and
+ * `detail` is "Imported copy" for private mobile imports or else the name of the
+ * parent folder. The age of an import is not derivable from its path, so the
+ * second argument is reserved for callers that later learn a timestamp.
+ */
+export function recentDocumentSummary(
+  path: string,
+  _now: number = Date.now(),
+): { name: string; detail: string } {
+  const trimmed = path.trim();
+  const normalized = trimmed.replaceAll('\\', '/');
+  const segments = normalized.split('/');
+  const fileName = segments.at(-1) || trimmed;
+  const name = stripExtension(fileName) || fileName;
+  if (isPrivateImportPath(trimmed)) return { name, detail: 'Imported copy' };
+  const parent = segments.length > 1 ? segments.at(-2) || '' : '';
+  return { name, detail: parent };
+}

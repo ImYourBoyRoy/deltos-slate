@@ -1,0 +1,21 @@
+{
+  // Type-checks the Node-side tooling (build/test/acceptance scripts and the
+  // Vite/Vitest configs) with the JS `checkJs` rules. Run with `pnpm check:scripts`.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client"],
+    // The .mjs tooling has no JSDoc annotations, so `strict` (inferred `never[]` literals, nullable
+    // process output, `unknown` catch bindings) and the index-access / optional-property flags
+    // would only produce inference noise. Plain checkJs still catches wrong names, arities and types.
+    "strict": false,
+    "exactOptionalPropertyTypes": false,
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["scripts/**/*.mjs", "scripts/**/*.ts", "vite.config.ts", "vitest.config.ts"],
+  "exclude": ["node_modules", "dist", "src-tauri/target"]
+}

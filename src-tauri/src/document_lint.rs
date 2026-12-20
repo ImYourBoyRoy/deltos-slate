@@ -12,7 +12,7 @@ pub async fn lint_document_references(
     compatibility_target: String,
 ) -> Result<Vec<Issue>, CommandError> {
     let context = lint_context(state.inner(), &document_id)
-        .ok_or_else(|| CommandError::Message("Document is no longer open".into()))?;
+        .ok_or_else(|| CommandError::NotOpen("Document is no longer open".into()))?;
     if source_map.version != 1 || source_map.spans.len() > 250_000 {
         return Err(CommandError::Message(
             "Invalid or oversized reference map".into(),

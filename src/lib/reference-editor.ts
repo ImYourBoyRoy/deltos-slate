@@ -10,9 +10,9 @@ export interface ReferenceDefinition {
   label: string;
   url: string;
   title: string;
-  lineEnding?: string;
+  lineEnding?: string | undefined;
   titleOnSeparateLine?: boolean;
-  titleIndent?: string;
+  titleIndent?: string | undefined;
 }
 
 export interface ReferenceOccurrence {
@@ -24,7 +24,7 @@ export interface ReferenceOccurrence {
 }
 
 function decodeReferenceLabel(value: string): string {
-  return value.replace(/\\([\\\[\]])/g, '$1').trim();
+  return value.replace(/\\([\\[\]])/g, '$1').trim();
 }
 
 /** CommonMark reference labels are case-insensitive and collapse whitespace. */
@@ -87,19 +87,19 @@ export function findReferenceDefinition(source: string, referenceLabel: string):
   let fenceLength = 0;
   let htmlEnd: RegExp | 'blank' | undefined;
   const lines = lineRecords(source);
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
+  for (const [index, line] of lines.entries()) {
     if (htmlEnd) {
       if (htmlEnd === 'blank' ? !line.text.trim() : htmlEnd.test(line.text)) htmlEnd = undefined;
       continue;
     }
     const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line.text);
     if (fence) {
-      const character = fence[1][0] as '`' | '~';
+      const fenceRun = fence[1] ?? '';
+      const character = fenceRun[0] as '`' | '~';
       if (!fenceCharacter) {
         fenceCharacter = character;
-        fenceLength = fence[1].length;
-      } else if (character === fenceCharacter && fence[1].length >= fenceLength
+        fenceLength = fenceRun.length;
+      } else if (character === fenceCharacter && fenceRun.length >= fenceLength
         && /^[ \t]*$/.test(line.text.slice(fence[0].length))) {
         fenceCharacter = undefined;
         fenceLength = 0;
@@ -117,7 +117,7 @@ export function findReferenceDefinition(source: string, referenceLabel: string):
       else if (/^ {0,3}<![A-Z]/.test(line.text)) htmlEnd = />/;
       else {
         const raw = /^ {0,3}<(script|pre|style|textarea)(?:\s|>|$)/i.exec(line.text);
-        if (raw) htmlEnd = new RegExp(`</${raw[1]}\\s*>`, 'i');
+        if (raw) htmlEnd = new RegExp(`</${raw[1] ?? ''}\\s*>`, 'i');
         else if (/^ {0,3}<\/?[A-Za-z][\w-]*(?:\s[^>]*|\s*)\/?>(?:\s|$)/.test(line.text)) htmlEnd = 'blank';
       }
       if (htmlEnd) {
@@ -127,23 +127,24 @@ export function findReferenceDefinition(source: string, referenceLabel: string):
     }
 
     const match = definitionPattern.exec(line.text);
-    if (!match || normalizeReferenceLabel(match[2]) !== wanted) continue;
+    if (!match || normalizeReferenceLabel(match[2] ?? '') !== wanted) continue;
     const inlineTitle = match[4] ?? match[5] ?? match[6];
     const nextLine = lines[index + 1];
     const continuation = inlineTitle === undefined && nextLine
       ? continuationTitlePattern.exec(nextLine.text)
       : null;
-    const hasContinuation = Boolean(continuation);
+    const continuationLine = continuation ? nextLine : undefined;
+    const hasContinuation = continuationLine !== undefined;
     const title = inlineTitle
       ?? (continuation?.[2] ?? continuation?.[3] ?? continuation?.[4] ?? '');
     return {
       from: line.from,
-      to: hasContinuation ? nextLine.to : line.to,
-      indent: match[1],
-      label: match[2],
-      url: decodeDestination(match[3]),
+      to: continuationLine ? continuationLine.to : line.to,
+      indent: match[1] ?? '',
+      label: match[2] ?? '',
+      url: decodeDestination(match[3] ?? ''),
       title: decodeTitle(title),
-      lineEnding: hasContinuation ? lineEndingBetween(source, line.to, nextLine.from) : undefined,
+      lineEnding: continuationLine ? lineEndingBetween(source, line.to, continuationLine.from) : undefined,
       titleOnSeparateLine: hasContinuation,
       titleIndent: continuation?.[1],
     };
@@ -164,7 +165,7 @@ export function parseReferenceOccurrence(
   const match = expression.exec(raw);
   if (!match) return null;
 
-  const label = decodeReferenceLabel(match[1]);
+  const label = decodeReferenceLabel(match[1] ?? '');
   const explicitId = match[2];
   const syntax: ReferenceSyntax = explicitId === undefined
     ? 'shortcut'
@@ -184,7 +185,7 @@ export function parseReferenceOccurrence(
 function escapeReferenceLabel(value: string, fallback: string): string {
   return (value.trim() || fallback)
     .replace(/[\r\n]/g, ' ')
-    .replace(/[\\\[\]]/g, '\\$&');
+    .replace(/[\\[\]]/g, '\\$&');
 }
 
 /** Keep a reference occurrence compact when its label still names its definition. */

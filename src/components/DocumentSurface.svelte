@@ -1,201 +1,89 @@
 <script lang="ts">
-  import type { FormatAction, TextSelection } from '../lib/formatting';
-  import type { TableEditAction } from '../lib/table-edit';
-  import type { CompatibilityTarget, MarkdownProfile, OpenedDocument, ViewMode } from '../lib/types';
-  import type { SlashCommand } from '../lib/slash';
-  import type { VisualStructurePatch } from '../lib/visual-structure';
-  import type { SourceDocumentChange } from '../lib/source-sync';
-  import type { MediaPreview } from '../lib/media-preview';
-  import type { DocumentLoadingState } from '../lib/document-loading';
-  import { recentDocumentDirectory, recentDocumentName } from '../lib/recent-documents';
+  import type { Tab } from '../lib/app-shell';
+  import type { DocumentSurfaceActions, DocumentSurfaceModel } from '../lib/document-surface';
+  import { layout } from '../lib/layout-policy.svelte';
+  import { recentDocumentDirectory, recentDocumentName, recentDocumentSummary } from '../lib/recent-documents';
+  import Icon from './Icon.svelte';
   import MarkdownEditor from './MarkdownEditor.svelte';
   import MarkdownView from './MarkdownView.svelte';
   import DocumentLoading from './DocumentLoading.svelte';
+  import { documentTabDomId } from './DocumentTabs.svelte';
 
-  let {
-    active,
-    showWelcome,
-    recentDocuments = [],
-    platformOpenShortcut,
-    platformQuickOpenShortcut,
-    platformCommandsShortcut,
-    showFind,
-    findQuery,
-    findReplacement,
-    documentFindMatches,
-    activeFindIndex,
-    findCaseSensitive,
-    editing,
-    sourceViewVisible,
-    splitViewVisible,
-    effectiveViewMode,
-    renderedViewVisible,
-    renderedViewBusy,
-    sourceEditorMounted,
-    readerFullscreen,
-    documentLoading,
-    previewError,
-    onRetryPreview,
-    markdownProfile,
-    spellcheckEnabled,
-    spellcheckLocale,
-    completionPaths,
-    remoteImagesEnabled,
-    findMapIds,
-    activeFindMapIds,
-    headingSlugs,
-    hoveredMapIds,
-    selectedMapIds,
-    renderResetToken,
-    incrementalCommitMapId,
-    incrementalCommitSourceRange,
-    onIncrementalCommitConsumed,
-    hoveredSourceSelection,
-    externalSourceSelection,
-    sourceSelectionActive,
-    compatibilityTarget,
-    compatibilitySummary,
-    onOpenFile,
-    onOpenFolder,
-    onOpenRecent,
-    onFindQuery,
-    onFindReplacement,
-    onFindKeydown,
-    onFindCaseSensitive,
-    onMoveFindMatch,
-    onCloseFind,
-    onReplaceFind,
-    onReplaceAllFind,
-    onCopyRendered,
-    onExportHtml,
-    onRevealCompatibilityIssues,
-    onToggleSource,
-    onToggleReaderFullscreen,
-    onMapReady,
-    onMapHover,
-    onMapSelect,
-    onBlockEdit,
-    onVisualDraftEdit,
-    onVisualDraftCommit,
-    onVisualFormat,
-    onVisualStructureEdit,
-    onVisualPaste,
-    onVisualEditRejected,
-    onDetailsSummaryEdit,
-    onTableEdit,
-    onBlockMove,
-    onBlockDelete,
-    onSlashCommand,
-    onRevealSource,
-    onOpenLink,
-    onOpenMedia,
-    onSourceHover,
-    onSourceContextMenu,
-    onSourceChange,
-    onSourceSelection,
-    onPaste,
-    onSourceSlashCommand,
-  } = $props<{
-    active: OpenedDocument | null;
-    showWelcome: boolean;
-    recentDocuments?: string[];
-    platformOpenShortcut: string;
-    platformQuickOpenShortcut: string;
-    platformCommandsShortcut: string;
-    showFind: boolean;
-    findQuery: string;
-    findReplacement: string;
-    documentFindMatches: TextSelection[];
-    activeFindIndex: number;
-    findCaseSensitive: boolean;
-    editing: boolean;
-    sourceViewVisible: boolean;
-    splitViewVisible: boolean;
-    effectiveViewMode: ViewMode;
-    renderedViewVisible: boolean;
-    renderedViewBusy: boolean;
-    sourceEditorMounted: boolean;
-    readerFullscreen: boolean;
-    documentLoading: DocumentLoadingState | null;
-    previewError?: string;
-    onRetryPreview?: () => void;
-    markdownProfile: MarkdownProfile;
-    spellcheckEnabled: boolean;
-    spellcheckLocale: string;
-    completionPaths: string[];
-    remoteImagesEnabled: boolean;
-    findMapIds: string[];
-    activeFindMapIds: string[];
-    headingSlugs: string[];
-    hoveredMapIds: string[];
-    selectedMapIds: string[];
-    renderResetToken: number;
-    incrementalCommitMapId?: string;
-    incrementalCommitSourceRange?: TextSelection;
-    onIncrementalCommitConsumed: (mapId: string) => void;
-    hoveredSourceSelection: TextSelection | null;
-    externalSourceSelection: TextSelection | null;
-    sourceSelectionActive: boolean;
-    compatibilityTarget: CompatibilityTarget;
-    compatibilitySummary: { label: string; detail: string; errors: number; warnings: number; info: number };
-    onOpenFile: () => void;
-    onOpenFolder: () => void;
-    onOpenRecent: (path: string) => void;
-    onFindQuery: (value: string) => void;
-    onFindReplacement: (value: string) => void;
-    onFindKeydown: (event: KeyboardEvent) => void;
-    onFindCaseSensitive: (checked: boolean) => void;
-    onMoveFindMatch: (direction: 1 | -1) => void;
-    onCloseFind: () => void;
-    onReplaceFind: () => void;
-    onReplaceAllFind: () => void;
-    onCopyRendered: () => void;
-    onExportHtml: () => void;
-    onRevealCompatibilityIssues: () => void;
-    onToggleSource: () => void;
-    onToggleReaderFullscreen: () => void;
-    onMapReady: () => void;
-    onMapHover: (mapId: string | null) => void;
-    onMapSelect: (mapId: string | null, sourceSelection?: TextSelection) => void;
-    onBlockEdit: (mapId: string, text: string, replacementMarkdown?: string) => boolean;
-    onVisualDraftEdit: (mapId: string, selection: TextSelection, expectedMarkdown: string, replacementMarkdown: string) => TextSelection | null;
-    onVisualDraftCommit: () => void;
-    onVisualFormat: (mapId: string, selection: TextSelection, action: FormatAction) => boolean;
-    onVisualStructureEdit: (patch: VisualStructurePatch) => boolean;
-    onVisualPaste: (mapId: string, selection: TextSelection | null, html: string, plainText: string) => void;
-    onVisualEditRejected: (message: string) => void;
-    onDetailsSummaryEdit: (mapId: string, text: string) => boolean;
-    onTableEdit: (action: TableEditAction, mapId?: string) => void;
-    onBlockMove: (movingMapId: string, targetMapId: string, position: 'before' | 'after') => void;
-    onBlockDelete: (mapId: string) => void;
-    onSlashCommand: (mapId: string, command: SlashCommand, sourceSelection?: TextSelection) => void;
-    onRevealSource: (mapId: string) => void;
-    onOpenLink: (target: string) => void;
-    onOpenMedia: (media: MediaPreview) => void;
-    onSourceHover: (from: number | null, to: number | null) => void;
-    onSourceContextMenu: (from: number, to: number, clientX: number, clientY: number) => void;
-     onSourceChange: (changes: SourceDocumentChange[]) => void;
-    onSourceSelection: (from: number, to: number) => void;
-    onPaste: (event: ClipboardEvent) => void;
-    onSourceSlashCommand: (command: SlashCommand, selection: TextSelection) => void;
-  }>();
+  interface Props {
+    active: Tab | null;
+    /** Reactive state, implemented with getters so each field tracks on its own. */
+    model: DocumentSurfaceModel;
+    actions: DocumentSurfaceActions;
+  }
+
+  let { active, model, actions }: Props = $props();
+
+  const find = $derived(model.find);
+  // Kept as a named binding: the accessibility source audit looks for this
+  // exact inert/aria-hidden pairing on the source pane.
+  const sourceViewVisible = $derived(model.sourceViewVisible);
+  const compatibility = $derived(model.compatibilitySummary);
+  // Phones (compact portrait and short landscape) get a different, quieter
+  // document chrome; the desktop markup below is left exactly as it was.
+  const phone = $derived(layout.sidebarsAreDrawers);
+  // Phone find bar: the replace field sits behind a toggle.
+  let replaceOpen = $state(false);
+  // Only a problem earns space in the phone chrome.
+  const compatibilityProblem = $derived(
+    model.compatibilityTarget !== 'none' && (compatibility.errors > 0 || compatibility.warnings > 0),
+  );
+  const findStatus = $derived(
+    find.query ? (find.matches.length ? `${find.activeIndex + 1} of ${find.matches.length}` : 'No matches') : '',
+  );
 </script>
 
-<main class="document-area" aria-label="Document" aria-busy={documentLoading !== null}>
-  {#if showWelcome || !active}
+<main class="document-area" aria-label="Document" aria-busy={model.loading !== null}>
+  {#if (model.showWelcome || !active) && phone}
+    <section class="welcome welcome-phone">
+      <div class="welcome-phone-hero">
+        <img class="welcome-logo" src="/markdown-desktop.png" alt="" aria-hidden="true" />
+        <h1>Markdown</h1>
+        <button class="primary-button" type="button" onclick={actions.openFile}>Open file</button>
+      </div>
+      {#if model.recentDocuments.length}
+        <section class="welcome-recent" aria-label="Recent documents">
+          <h2>Recent documents</h2>
+          <ul class="welcome-recent-list">
+            {#each model.recentDocuments as path (path)}
+              {@const summary = recentDocumentSummary(path)}
+              <li>
+                <button type="button" onclick={() => actions.openRecent(path)}>
+                  <Icon name="file" size={24} strokeWidth={1.5} />
+                  <span class="welcome-recent-text">
+                    <strong>{summary.name}</strong>
+                    {#if summary.detail}<small>{summary.detail}</small>{/if}
+                  </span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {:else}
+        <div class="welcome-empty">
+          <Icon name="documents" size={32} strokeWidth={1.25} />
+          <p>Files you open show up here.</p>
+        </div>
+      {/if}
+    </section>
+  {:else if model.showWelcome || !active}
     <section class="welcome">
       <img class="welcome-logo" src="/markdown-desktop.png" alt="" aria-hidden="true" />
       <p class="eyebrow">Markdown Desktop</p>
       <h1>Open a Markdown file.<br /><em>Read or edit it.</em></h1>
       <p class="welcome-copy">Edit safe Markdown blocks directly in the rendered view, or open the source drawer whenever you need exact syntax.</p>
-      <div class="welcome-actions"><button class="primary-button" type="button" onclick={onOpenFile}>Open Markdown</button><button class="secondary-button" type="button" onclick={onOpenFolder}>Open Workspace</button></div>
-      {#if recentDocuments.length}
+      <div class="welcome-actions"><button class="primary-button" type="button" onclick={actions.openFile}>Open Markdown</button><button class="secondary-button" type="button" onclick={actions.openFolder}>Open Workspace</button></div>
+      {#if model.recentDocuments.length}
         <section class="welcome-recent" aria-label="Recent documents">
           <h2>Recent documents</h2>
           <ul class="welcome-recent-list">
-            {#each recentDocuments as path (path)}
+            {#each model.recentDocuments as path (path)}
               <li>
-                <button type="button" title={path} onclick={() => onOpenRecent(path)}>
+                <button type="button" title={path} onclick={() => actions.openRecent(path)}>
                   <strong>{recentDocumentName(path)}</strong>
                   <small>{recentDocumentDirectory(path)}</small>
                 </button>
@@ -204,47 +92,155 @@
           </ul>
         </section>
       {/if}
-      <div class="welcome-hints"><span><kbd>{platformOpenShortcut}</kbd> Open</span><span><kbd>{platformQuickOpenShortcut}</kbd> Quick open</span><span><kbd>{platformCommandsShortcut}</kbd> Commands</span></div>
+      <div class="welcome-hints"><span><kbd>{model.shortcuts.open}</kbd> Open</span><span><kbd>{model.shortcuts.quickOpen}</kbd> Quick open</span><span><kbd>{model.shortcuts.commands}</kbd> Commands</span></div>
     </section>
   {:else}
-    {#if showFind}
-      <div class="find-bar" role="search" aria-label="Find in document">
-        <label for="document-find">Find in Markdown</label>
-        <input id="document-find" value={findQuery} oninput={(event) => onFindQuery(event.currentTarget.value)} onkeydown={onFindKeydown} placeholder="Search this document" />
-        <input id="document-replace" value={findReplacement} oninput={(event) => onFindReplacement(event.currentTarget.value)} placeholder="Replace with" aria-label="Replace with" />
-        <span class="find-count" aria-live="polite">{findQuery ? (documentFindMatches.length ? `${activeFindIndex + 1} of ${documentFindMatches.length}` : 'No matches') : 'Type to search'}</span>
-        <label class="find-option"><input type="checkbox" checked={findCaseSensitive} onchange={(event) => onFindCaseSensitive(event.currentTarget.checked)} /> Match case</label>
-        <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!documentFindMatches.length} onclick={() => onMoveFindMatch(-1)}>↑</button>
-        <button type="button" aria-label="Next match" title="Next match (Enter)" disabled={!documentFindMatches.length} onclick={() => onMoveFindMatch(1)}>↓</button>
-        <button type="button" title="Replace current match" disabled={!documentFindMatches.length} onclick={onReplaceFind}>Replace</button>
-        <button type="button" title="Replace all matches" disabled={!documentFindMatches.length} onclick={onReplaceAllFind}>Replace all</button>
-        <button type="button" aria-label="Close Find" title="Close (Esc)" onclick={onCloseFind}>×</button>
+    {#if find.show}
+      {#if phone}
+        <div class="find-bar find-bar-phone" role="search" aria-label="Find in document">
+          <div class="find-row">
+            <label class="visually-hidden" for="document-find">Find in Markdown</label>
+            <div class="find-field">
+              <Icon name="search" size={20} />
+              <input id="document-find" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" value={find.query} oninput={(event) => actions.findQuery(event.currentTarget.value)} onkeydown={actions.findKeydown} placeholder="Find in document" />
+              <span class="find-count" aria-live="polite">{findStatus}</span>
+            </div>
+            <button type="button" class="find-icon" aria-label="Previous match" title="Previous match" disabled={!find.matches.length} onclick={() => actions.findMove(-1)}><span class="icon-flip"><Icon name="chevronDown" /></span></button>
+            <button type="button" class="find-icon" aria-label="Next match" title="Next match" disabled={!find.matches.length} onclick={() => actions.findMove(1)}><Icon name="chevronDown" /></button>
+            <button type="button" class="find-icon" aria-label="Replace options" aria-expanded={replaceOpen} aria-controls="find-replace-row" title="Replace options" onclick={() => (replaceOpen = !replaceOpen)}><Icon name="edit" /></button>
+            <button type="button" class="find-icon" aria-label="Close Find" title="Close" onclick={actions.findClose}><Icon name="close" /></button>
+          </div>
+          {#if replaceOpen}
+            <div class="find-row find-replace-row" id="find-replace-row">
+              <input id="document-replace" autocomplete="off" autocapitalize="off" spellcheck="false" value={find.replacement} oninput={(event) => actions.findReplacement(event.currentTarget.value)} placeholder="Replace with" aria-label="Replace with" />
+              <button type="button" class="find-text-button" title="Replace current match" disabled={!find.matches.length} onclick={actions.findReplace}>Replace</button>
+              <button type="button" class="find-text-button" title="Replace all matches" disabled={!find.matches.length} onclick={actions.findReplaceAll}>Replace all</button>
+            </div>
+            <label class="find-option"><input type="checkbox" checked={find.caseSensitive} onchange={(event) => actions.findCaseSensitive(event.currentTarget.checked)} /> Match case</label>
+          {/if}
+        </div>
+      {:else}
+        <div class="find-bar" role="search" aria-label="Find in document">
+          <label for="document-find">Find in Markdown</label>
+          <input id="document-find" value={find.query} oninput={(event) => actions.findQuery(event.currentTarget.value)} onkeydown={actions.findKeydown} placeholder="Search this document" />
+          <input id="document-replace" value={find.replacement} oninput={(event) => actions.findReplacement(event.currentTarget.value)} placeholder="Replace with" aria-label="Replace with" />
+          <span class="find-count" aria-live="polite">{find.query ? (find.matches.length ? `${find.activeIndex + 1} of ${find.matches.length}` : 'No matches') : 'Type to search'}</span>
+          <label class="find-option"><input type="checkbox" checked={find.caseSensitive} onchange={(event) => actions.findCaseSensitive(event.currentTarget.checked)} /> Match case</label>
+          <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!find.matches.length} onclick={() => actions.findMove(-1)}>↑</button>
+          <button type="button" aria-label="Next match" title="Next match (Enter)" disabled={!find.matches.length} onclick={() => actions.findMove(1)}>↓</button>
+          <button type="button" title="Replace current match" disabled={!find.matches.length} onclick={actions.findReplace}>Replace</button>
+          <button type="button" title="Replace all matches" disabled={!find.matches.length} onclick={actions.findReplaceAll}>Replace all</button>
+          <button type="button" aria-label="Close Find" title="Close (Esc)" onclick={actions.findClose}>×</button>
+        </div>
+      {/if}
+    {/if}
+    {#if phone}
+      {#if model.previewError}
+        <div class="preview-retry" role="alert"><span>{model.previewError}</span><button type="button" onclick={actions.retryPreview}>Retry preview</button></div>
+      {/if}
+      {#if compatibilityProblem}
+        <button type="button" class="document-issues" class:document-issues-error={compatibility.errors > 0} aria-label={compatibility.label} title={compatibility.detail} onclick={actions.revealCompatibilityIssues}>
+          <Icon name="warning" size={20} />
+          <span>{compatibility.label}</span>
+          <Icon name="chevronRight" size={20} />
+        </button>
+      {/if}
+    {:else}
+      {#if model.renderedViewVisible}
+        <div class="preview-retry"><button type="button" onclick={actions.retryPreview}>Refresh preview</button></div>
+      {/if}
+      {#if model.previewError}
+        <div class="preview-retry" role="alert"><span>{model.previewError}</span><button type="button" onclick={actions.retryPreview}>Retry preview</button></div>
+      {/if}
+      <div class="document-header">
+        <div><span class="doc-type">MARKDOWN DOCUMENT</span><h1>{active.title}</h1></div>
+        <div class="header-actions">
+          <button type="button" onclick={actions.copySource}>Copy source</button>
+          <button type="button" onclick={actions.exportHtml}>Export HTML</button>
+          <button id="reader-focus-toggle" class="reader-focus-toggle" type="button" aria-pressed={model.readerFullscreen} title={model.readerFullscreen ? 'Exit reader focus (F11)' : 'Focus the rendered reader (F11)'} onclick={actions.toggleReaderFullscreen}>{model.readerFullscreen ? 'Exit focus' : 'Focus reader'}</button>
+          <button class="compatibility-indicator" class:compatibility-off={model.compatibilityTarget === 'none'} class:compatibility-error={compatibility.errors > 0} class:compatibility-warning={compatibility.errors === 0 && compatibility.warnings > 0} class:compatibility-info={compatibility.errors === 0 && compatibility.warnings === 0 && compatibility.info > 0} type="button" aria-label={compatibility.label} title={compatibility.detail} onclick={actions.revealCompatibilityIssues}><span class="compatibility-indicator-dot" aria-hidden="true"></span><span>{compatibility.label}</span></button>
+          {#if model.editing}<button id="toggle-source-drawer" type="button" aria-expanded={sourceViewVisible} aria-controls="view-mode-panel" title="Toggle source drawer (Ctrl+Alt+S)" onclick={actions.toggleSource}>{sourceViewVisible ? 'Hide source' : 'Show source'}</button>{/if}
+        </div>
       </div>
     {/if}
-    {#if onRetryPreview && renderedViewVisible}
-      <div class="preview-retry"><button type="button" onclick={onRetryPreview}>Refresh preview</button></div>
-    {/if}
-    {#if previewError}
-      <div class="preview-retry" role="alert"><span>{previewError}</span><button type="button" onclick={onRetryPreview}>Retry preview</button></div>
-    {/if}
-    <div class="document-header">
-      <div><span class="doc-type">MARKDOWN DOCUMENT</span><h1>{active.title}</h1></div>
-      <div class="header-actions"><button type="button" onclick={onCopyRendered}>Copy source</button><button type="button" onclick={onExportHtml}>Export HTML</button><button id="reader-focus-toggle" class="reader-focus-toggle" type="button" aria-pressed={readerFullscreen} title={readerFullscreen ? 'Exit reader focus (F11)' : 'Focus the rendered reader (F11)'} onclick={onToggleReaderFullscreen}>{readerFullscreen ? 'Exit focus' : 'Focus reader'}</button><button class="compatibility-indicator" class:compatibility-off={compatibilityTarget === 'none'} class:compatibility-error={compatibilitySummary.errors > 0} class:compatibility-warning={compatibilitySummary.errors === 0 && compatibilitySummary.warnings > 0} class:compatibility-info={compatibilitySummary.errors === 0 && compatibilitySummary.warnings === 0 && compatibilitySummary.info > 0} type="button" aria-label={compatibilitySummary.label} title={compatibilitySummary.detail} onclick={onRevealCompatibilityIssues}><span class="compatibility-indicator-dot" aria-hidden="true"></span><span>{compatibilitySummary.label}</span></button>{#if editing}<button id="toggle-source-drawer" type="button" aria-expanded={sourceViewVisible} aria-controls="view-mode-panel" title="Toggle source drawer (Ctrl+Alt+S)" onclick={onToggleSource}>{sourceViewVisible ? 'Hide source' : 'Show source'}</button>{/if}</div>
-    </div>
-    <div id="view-mode-panel" class="document-views" class:split={splitViewVisible} role="tabpanel" aria-label={`${effectiveViewMode} document view`} tabindex="0">
-      {#if renderedViewVisible}
-        <div class="rendered-pane" aria-busy={renderedViewBusy}>{#key `${active.id}:${renderResetToken}`}<MarkdownView html={active.html} source={active.source} renderedSource={active.renderedSource} renderedBlocks={active.blocks ?? []} sourceMap={active.sourceMap} profile={markdownProfile} spellcheckEnabled={spellcheckEnabled} spellcheckLocale={spellcheckLocale} editable={editing} rendering={renderedViewBusy} incrementalCommitMapId={incrementalCommitMapId} incrementalCommitSourceRange={incrementalCommitSourceRange} onIncrementalCommitConsumed={onIncrementalCommitConsumed} highlightedMapIds={findMapIds} activeMapIds={activeFindMapIds} hoveredMapIds={hoveredMapIds} selectedMapIds={selectedMapIds} externalSourceSelection={externalSourceSelection} sourceSelectionActive={sourceSelectionActive} onMapReady={onMapReady} onMapHover={onMapHover} onMapSelect={onMapSelect} onBlockEdit={onBlockEdit} onVisualDraftEdit={onVisualDraftEdit} onVisualDraftCommit={onVisualDraftCommit} onVisualStructureEdit={onVisualStructureEdit} onVisualPaste={onVisualPaste} onVisualEditRejected={onVisualEditRejected} onDetailsSummaryEdit={onDetailsSummaryEdit} onTableEdit={onTableEdit} onBlockMove={onBlockMove} onBlockDelete={onBlockDelete} onSlashCommand={onSlashCommand} onRevealSource={onRevealSource} documentId={active.id} headingSlugs={headingSlugs} allowRemoteImages={remoteImagesEnabled} onOpenLink={onOpenLink} onOpenMedia={onOpenMedia} />{/key}</div>
+    <div id="view-mode-panel" class="document-views" class:split={model.splitViewVisible} role="tabpanel" aria-label={`${model.effectiveViewMode} document view`} aria-labelledby={`${documentTabDomId(active.id)} view-${model.effectiveViewMode}-tab`} tabindex="0">
+      {#if model.renderedViewVisible}
+        <div class="rendered-pane" aria-busy={model.renderedViewBusy}>
+          {#key `${active.id}:${model.renderResetToken}`}
+            <MarkdownView
+              html={active.html}
+              source={active.source}
+              renderedSource={active.renderedSource}
+              renderedBlocks={active.blocks ?? []}
+              sourceMap={active.sourceMap}
+              profile={model.markdownProfile}
+              spellcheckEnabled={model.spellcheckEnabled}
+              spellcheckLocale={model.spellcheckLocale}
+              editable={model.editing}
+              rendering={model.renderedViewBusy}
+              incrementalCommitMapId={model.incrementalCommitMapId}
+              incrementalCommitSourceRange={model.incrementalCommitSourceRange}
+              onIncrementalCommitConsumed={actions.incrementalCommitConsumed}
+              highlightedMapIds={model.findMapIds}
+              activeMapIds={model.activeFindMapIds}
+              hoveredMapIds={model.hoveredMapIds}
+              selectedMapIds={model.selectedMapIds}
+              externalSourceSelection={model.externalSourceSelection}
+              sourceSelectionActive={model.sourceSelectionActive}
+              onMapReady={actions.mapReady}
+              onMapHover={actions.mapHover}
+              onMapSelect={actions.mapSelect}
+              onBlockEdit={actions.blockEdit}
+              onVisualDraftEdit={actions.visualDraftEdit}
+              onVisualDraftCommit={actions.visualDraftCommit}
+              onVisualStructureEdit={actions.visualStructureEdit}
+              onVisualPaste={actions.visualPaste}
+              onVisualEditRejected={actions.visualEditRejected}
+              onDetailsSummaryEdit={actions.detailsSummaryEdit}
+              onTableEdit={actions.tableEdit}
+              onBlockMove={actions.blockMove}
+              onBlockDelete={actions.blockDelete}
+              onSlashCommand={actions.slashCommand}
+              onRevealSource={actions.revealSource}
+              documentId={active.id}
+              headingSlugs={model.headingSlugs}
+              allowRemoteImages={model.remoteImagesEnabled}
+              onOpenLink={actions.openLink}
+              onOpenMedia={actions.openMedia}
+            />
+          {/key}
+        </div>
       {/if}
-      {#if sourceEditorMounted}
+      {#if model.sourceEditorMounted}
         <div class="source-pane" class:source-hidden={!sourceViewVisible} aria-hidden={!sourceViewVisible} inert={!sourceViewVisible}>
           {#key `${active.id}:${active.meta.lineEnding}`}
-            <MarkdownEditor source={active.source} sourceMap={active.sourceMap} lineEnding={active.meta.lineEnding} profile={markdownProfile} headingSlugs={headingSlugs} completionPaths={completionPaths} spellcheckEnabled={spellcheckEnabled} spellcheckLocale={spellcheckLocale} findMatches={documentFindMatches} activeFindMatch={documentFindMatches.length ? documentFindMatches[activeFindIndex] ?? null : null} hoveredSourceSelection={hoveredSourceSelection} externalSourceSelection={externalSourceSelection} onHover={onSourceHover} onContextMenu={onSourceContextMenu} onOpenLink={onOpenLink} onChange={onSourceChange} onSelection={onSourceSelection} onPaste={onPaste} onSourceSlashCommand={onSourceSlashCommand} />
+            <MarkdownEditor
+              source={active.source}
+              sourceMap={active.sourceMap}
+              lineEnding={active.meta.lineEnding}
+              profile={model.markdownProfile}
+              headingSlugs={model.headingSlugs}
+              completionPaths={model.completionPaths}
+              spellcheckEnabled={model.spellcheckEnabled}
+              spellcheckLocale={model.spellcheckLocale}
+              findMatches={find.matches}
+              activeFindMatch={find.activeMatch}
+              hoveredSourceSelection={model.hoveredSourceSelection}
+              externalSourceSelection={model.externalSourceSelection}
+              onHover={actions.sourceHover}
+              onContextMenu={actions.sourceContextMenu}
+              onOpenLink={actions.openLink}
+              onChange={actions.sourceChange}
+              onSelection={actions.sourceSelection}
+              onPaste={actions.sourcePaste}
+              onSourceSlashCommand={actions.sourceSlashCommand}
+            />
           {/key}
         </div>
       {/if}
     </div>
   {/if}
-  {#if documentLoading}
-    <DocumentLoading loading={documentLoading} />
+  {#if model.loading}
+    <DocumentLoading loading={model.loading} />
   {/if}
 </main>

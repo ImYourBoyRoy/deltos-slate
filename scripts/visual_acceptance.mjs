@@ -12,7 +12,7 @@
  *   pnpm smoke:visual
  */
 
-import { spawnSync } from 'node:child_process';
+import { spawnTool } from './lib/process.mjs';
 import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +51,7 @@ for (const modulePath of requiredModules) {
   if (!existsSync(absolute)) failures.push(`missing acceptance module: ${modulePath}`);
 }
 
-const vitest = spawnSync(
+const vitest = spawnTool(
   process.execPath,
   [vitestBin, 'run', ...acceptanceSuites],
   { cwd: projectRoot, stdio: 'inherit' },

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatDocumentBytes, type DocumentLoadingState } from '../lib/document-loading';
 
-  let { loading } = $props<{ loading: DocumentLoadingState }>();
+  let { loading }: { loading: DocumentLoadingState } = $props();
 </script>
 
 <div class="document-loading-overlay" role="status" aria-live="polite" aria-atomic="true">

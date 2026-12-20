@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { asOpenTab, type Tab } from './app-shell';
 import { createRenderController } from './render-controller';
 import type { CompatibilityTarget, MarkdownProfile, OpenedDocument, RenderedSource } from './types';
+import { defined } from '../test-support';
 
 function documentFor(source: string): OpenedDocument {
   return {
@@ -83,13 +84,13 @@ describe('render controller', () => {
       dirty: true,
     })));
     harness.controller.enqueue('doc', 'two', harness.controller.nextGeneration('doc'));
-    pending[0].resolve(renderedFor('one'));
+    defined(pending[0], 'first pending render').resolve(renderedFor('one'));
     await flushQueue();
     expect(pending.map((item) => item.source)).toEqual(['one', 'two']);
 
-    pending[1].resolve(renderedFor('two'));
+    defined(pending[1], 'second pending render').resolve(renderedFor('two'));
     await flushQueue();
-    expect(harness.getTabs()[0].renderedSource).toBe('two');
+    expect(defined(harness.getTabs()[0], 'first tab').renderedSource).toBe('two');
     expect(harness.snapshots).toEqual(['doc:two']);
     expect(harness.recovery).toEqual(['doc:two']);
     expect(harness.statuses).toEqual([]);
@@ -109,7 +110,7 @@ describe('render controller', () => {
     resolveRender(renderedFor('one'));
     await flushQueue();
 
-    expect(harness.getTabs()[0].renderedSource).toBe('one');
+    expect(defined(harness.getTabs()[0], 'first tab').renderedSource).toBe('one');
     expect(harness.snapshots).toEqual([]);
     expect(harness.recovery).toEqual([]);
     harness.controller.dispose();

@@ -2,10 +2,12 @@ use super::*;
 use crate::asset_ops::validated_dropped_image;
 use crate::model::{OpenedDocument, WorkspaceInfo};
 use crate::security;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, State};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
@@ -51,25 +53,68 @@ fn read_bounded_file(
     Ok(bytes)
 }
 
+/// Grants are single-use capabilities. They expire after `PATH_GRANT_TTL`; if
+/// the table is full the oldest grant is evicted instead of wiping every
+/// pending one.
+pub(crate) const PATH_GRANT_TTL: Duration = Duration::from_secs(30 * 60);
+pub(crate) const MAX_PATH_GRANTS: usize = 256;
+
 pub(crate) fn issue_path_grant(
     state: &SharedState,
     path: PathBuf,
     kind: PathGrantKind,
 ) -> Result<PathGrant, CommandError> {
     let token = Uuid::new_v4().to_string();
-    let mut state = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?;
-    if state.path_grants.len() >= 256 {
-        state.path_grants.clear();
-    }
-    state
-        .path_grants
-        .insert(token.clone(), PathGrantEntry { path, kind });
+    let mut state = lock_state(state);
+    insert_path_grant(
+        &mut state.path_grants,
+        token.clone(),
+        path,
+        kind,
+        Instant::now(),
+    );
     Ok(PathGrant {
         token,
         kind: kind.as_str().to_owned(),
     })
+}
+
+pub(crate) fn insert_path_grant(
+    grants: &mut HashMap<String, PathGrantEntry>,
+    token: String,
+    path: PathBuf,
+    kind: PathGrantKind,
+    now: Instant,
+) {
+    grants.retain(|_, entry| now.saturating_duration_since(entry.issued) < PATH_GRANT_TTL);
+    while grants.len() >= MAX_PATH_GRANTS {
+        let Some(oldest) = grants
+            .iter()
+            .min_by_key(|(_, entry)| entry.issued)
+            .map(|(token, _)| token.clone())
+        else {
+            break;
+        };
+        grants.remove(&oldest);
+    }
+    grants.insert(
+        token,
+        PathGrantEntry {
+            path,
+            kind,
+            issued: now,
+        },
+    );
+}
+
+fn live_grant<'a>(
+    grants: &'a HashMap<String, PathGrantEntry>,
+    token: &str,
+) -> Result<&'a PathGrantEntry, CommandError> {
+    grants
+        .get(token)
+        .filter(|entry| entry.issued.elapsed() < PATH_GRANT_TTL)
+        .ok_or_else(|| CommandError::NotOpen("file selection expired or was already used".into()))
 }
 
 pub(crate) fn take_path_grant(
@@ -77,14 +122,10 @@ pub(crate) fn take_path_grant(
     token: String,
     expected: PathGrantKind,
 ) -> Result<PathBuf, CommandError> {
-    let mut state = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?;
-    let entry = state.path_grants.get(&token).cloned().ok_or_else(|| {
-        CommandError::Message("file selection expired or was already used".into())
-    })?;
+    let mut state = lock_state(state);
+    let entry = live_grant(&state.path_grants, &token)?.clone();
     if entry.kind != expected {
-        return Err(CommandError::Message(
+        return Err(CommandError::Invalid(
             "file selection type is not valid for this operation".into(),
         ));
     }
@@ -97,14 +138,10 @@ pub(crate) fn peek_path_grant(
     token: &str,
     expected: PathGrantKind,
 ) -> Result<PathBuf, CommandError> {
-    let state = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?;
-    let entry = state.path_grants.get(token).ok_or_else(|| {
-        CommandError::Message("file selection expired or was already used".into())
-    })?;
+    let state = lock_state(state);
+    let entry = live_grant(&state.path_grants, token)?;
     if entry.kind != expected {
-        return Err(CommandError::Message(
+        return Err(CommandError::Invalid(
             "file selection type is not valid for this operation".into(),
         ));
     }
@@ -132,41 +169,56 @@ pub fn startup_path_grants(
         .collect()
 }
 
-/// Validate persisted recent paths without granting the webview filesystem access.
-/// Canonical paths are returned so a renamed/moved alias cannot accumulate a
-/// second entry in the app-owned history.
+/// Filter a recent-documents list down to entries that are in the native
+/// recent list and still exist as Markdown files. A path the user never
+/// opened is reported as absent, so this cannot be used to probe the
+/// filesystem.
 #[tauri::command]
-pub fn validate_recent_document_paths(paths: Vec<String>) -> Vec<String> {
-    let mut valid = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for raw in paths.into_iter().take(5) {
-        let Ok(path) = security::canonical_existing(&raw) else {
-            continue;
-        };
-        if !security::is_markdown(&path) {
-            continue;
+pub async fn validate_recent_document_paths(
+    app: AppHandle,
+    paths: Vec<String>,
+) -> Result<Vec<String>, CommandError> {
+    run_blocking(move || {
+        let mut valid = Vec::new();
+        for raw in paths.into_iter().take(5) {
+            let Some(known) = crate::settings::is_recent(&app, &raw)? else {
+                continue;
+            };
+            if !known.is_file() || !security::is_markdown(&known) {
+                continue;
+            }
+            let text = crate::display_path::display_string(&known);
+            if !valid.contains(&text) {
+                valid.push(text);
+            }
         }
-        let canonical = path.to_string_lossy().into_owned();
-        if seen.insert(canonical.clone()) {
-            valid.push(canonical);
-        }
-    }
-    valid
+        Ok(valid)
+    })
+    .await
 }
 
-/// Re-check a persisted path at click time and issue the same one-use grant as
-/// the native picker. Missing recent files quietly disappear; non-Markdown
-/// paths are rejected with the normal user-facing command error.
+/// Re-check a remembered recent path at click time and issue the same
+/// one-use grant as the native picker. Only paths the app itself recorded
+/// when the user opened them can receive a grant; anything else, and files
+/// that disappeared, quietly yield no grant.
 #[tauri::command]
-pub fn issue_recent_document_grant(
+pub async fn issue_recent_document_grant(
+    app: AppHandle,
     state: State<'_, SharedState>,
     path: String,
 ) -> Result<Option<PathGrant>, CommandError> {
-    let Ok(path) = security::canonical_existing(&path) else {
+    let known = {
+        let app = app.clone();
+        run_blocking(move || crate::settings::is_recent(&app, &path)).await?
+    };
+    let Some(known) = known else {
+        return Ok(None);
+    };
+    let Ok(path) = security::canonical_existing(&known.to_string_lossy()) else {
         return Ok(None);
     };
     if !security::is_markdown(&path) {
-        return Err(CommandError::Message(
+        return Err(CommandError::Invalid(
             "Only Markdown documents can be opened from Recent.".into(),
         ));
     }
@@ -188,14 +240,24 @@ pub fn issue_asset_drop_grants(state: &SharedState, paths: Vec<PathBuf>) -> Vec<
         .collect()
 }
 
+/// Show the native picker. On desktop the selection is a filesystem path. On
+/// mobile it is a content URI / security-scoped URL, which is copied into
+/// private app storage (open) or staged as a private Save As target (save);
+/// the returned path is then fed through the normal grant flow. A selection
+/// that cannot be used is an error, never a silent "cancelled".
 async fn choose_file(
     app: AppHandle,
     title: &'static str,
     filter: Option<(&'static str, &'static [&'static str])>,
     file_name: Option<String>,
     save: bool,
+    kind: crate::mobile_files::ImportKind,
 ) -> Result<Option<PathBuf>, CommandError> {
+    #[cfg(desktop)]
+    let _ = kind;
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(mobile)]
+        let suggested_name = file_name.clone();
         let mut dialog = app.dialog().file().set_title(title);
         if let Some((name, extensions)) = filter {
             dialog = dialog.add_filter(name, extensions);
@@ -208,10 +270,25 @@ async fn choose_file(
         } else {
             dialog.blocking_pick_file()
         };
-        selected.and_then(|path| path.into_path().ok())
+        #[cfg(desktop)]
+        {
+            Ok(selected.and_then(|path| path.into_path().ok()))
+        }
+        #[cfg(mobile)]
+        {
+            let Some(selected) = selected else {
+                return Ok(None); // the user cancelled
+            };
+            if save {
+                crate::mobile_files::begin_export(&app, selected, suggested_name.as_deref())
+            } else {
+                crate::mobile_files::import_selection(&app, selected, kind)
+            }
+            .map(Some)
+        }
     })
     .await
-    .map_err(|error| CommandError::Message(format!("file dialog failed: {error}")))
+    .map_err(|error| CommandError::Message(format!("file dialog failed: {error}")))?
 }
 
 #[tauri::command]
@@ -225,6 +302,7 @@ pub async fn pick_markdown_path(
         Some(("Markdown", &["md", "markdown", "mdown", "mkdown"])),
         None,
         false,
+        crate::mobile_files::ImportKind::Markdown,
     )
     .await?
     else {
@@ -239,6 +317,21 @@ pub async fn pick_markdown_path(
     issue_path_grant(state.inner(), path, PathGrantKind::Document).map(Some)
 }
 
+/// Android and iOS return content URIs or security-scoped bookmarks, not
+/// filesystem paths, and the dialog plugin has no folder picker there. A
+/// workspace needs a storage adapter first (see mobile_todo.md, P2).
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn pick_workspace_path(
+    _app: AppHandle,
+    _state: State<'_, SharedState>,
+) -> Result<Option<PathGrant>, CommandError> {
+    Err(CommandError::Message(
+        "Opening a workspace folder is not available on mobile yet.".into(),
+    ))
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn pick_workspace_path(
     app: AppHandle,
@@ -266,9 +359,17 @@ pub async fn pick_import_path(
     state: State<'_, SharedState>,
     kind: String,
 ) -> Result<Option<PathGrant>, CommandError> {
-    let (name, extensions) = match kind.as_str() {
-        "html" => ("HTML", &["html", "htm"][..]),
-        "docx" => ("Word document", &["docx"][..]),
+    let (name, extensions, import_kind) = match kind.as_str() {
+        "html" => (
+            "HTML",
+            &["html", "htm"][..],
+            crate::mobile_files::ImportKind::Html,
+        ),
+        "docx" => (
+            "Word document",
+            &["docx"][..],
+            crate::mobile_files::ImportKind::Docx,
+        ),
         _ => return Err(CommandError::Message("unsupported import type".into())),
     };
     let Some(path) = choose_file(
@@ -277,6 +378,7 @@ pub async fn pick_import_path(
         Some((name, extensions)),
         None,
         false,
+        import_kind,
     )
     .await?
     else {
@@ -300,6 +402,7 @@ pub async fn pick_image_path(
         )),
         None,
         false,
+        crate::mobile_files::ImportKind::Image,
     )
     .await?
     else {
@@ -322,6 +425,7 @@ pub async fn pick_save_path(
         Some(("Markdown", &["md", "markdown", "mdown", "mkdown"])),
         Some(file_name),
         true,
+        crate::mobile_files::ImportKind::Markdown,
     )
     .await?
     else {
@@ -369,11 +473,120 @@ pub async fn open_workspace_grant(
     open_workspace(app, state, path.to_string_lossy().into_owned(), max_depth).await
 }
 
+/// Read an imported file as raw bytes. The response is sent as a binary IPC
+/// payload instead of a JSON number array (up to 30 MB).
 #[tauri::command]
-pub fn read_import_grant(
-    state: State<'_, SharedState>,
+pub async fn read_import_grant(
+    app: AppHandle,
     token: String,
-) -> Result<Vec<u8>, CommandError> {
-    let path = take_path_grant(state.inner(), token, PathGrantKind::Import)?;
-    read_import_file(path)
+) -> Result<tauri::ipc::Response, CommandError> {
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        let path = take_path_grant(state.inner(), token, PathGrantKind::Import)?;
+        read_import_file(path).map(tauri::ipc::Response::new)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn path_grants_are_single_use_and_type_bound() {
+        let state = initial_state();
+        let grant = issue_path_grant(
+            &state,
+            PathBuf::from("C:/notes/example.md"),
+            PathGrantKind::Document,
+        )
+        .unwrap();
+        assert!(take_path_grant(&state, grant.token.clone(), PathGrantKind::Save).is_err());
+        assert!(take_path_grant(&state, grant.token.clone(), PathGrantKind::Document).is_ok());
+        assert!(take_path_grant(&state, grant.token, PathGrantKind::Document).is_err());
+    }
+
+    #[test]
+    fn import_reader_rejects_oversized_files_before_loading_them() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("large.html");
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_IMPORT_BYTES + 1).unwrap();
+
+        let error = read_import_file(path).unwrap_err();
+        assert!(error.to_string().contains("30 MB safety limit"));
+    }
+
+    #[test]
+    fn a_full_grant_table_evicts_only_the_oldest_grant() {
+        let mut grants = HashMap::new();
+        let start = Instant::now();
+        for index in 0..MAX_PATH_GRANTS {
+            insert_path_grant(
+                &mut grants,
+                format!("t{index}"),
+                PathBuf::from(format!("{index}.md")),
+                PathGrantKind::Document,
+                start + Duration::from_millis(index as u64),
+            );
+        }
+        assert_eq!(grants.len(), MAX_PATH_GRANTS);
+        insert_path_grant(
+            &mut grants,
+            "fresh".into(),
+            PathBuf::from("fresh.md"),
+            PathGrantKind::Document,
+            start + Duration::from_millis(1000),
+        );
+        assert_eq!(grants.len(), MAX_PATH_GRANTS);
+        assert!(!grants.contains_key("t0"), "the oldest grant is evicted");
+        assert!(grants.contains_key("t1"), "pending grants are not wiped");
+        assert!(grants.contains_key("fresh"));
+    }
+
+    #[test]
+    fn expired_grants_are_dropped_on_issue_and_rejected_on_use() {
+        let mut grants = HashMap::new();
+        let start = Instant::now();
+        insert_path_grant(
+            &mut grants,
+            "old".into(),
+            PathBuf::from("old.md"),
+            PathGrantKind::Document,
+            start,
+        );
+        insert_path_grant(
+            &mut grants,
+            "new".into(),
+            PathBuf::from("new.md"),
+            PathGrantKind::Document,
+            start + PATH_GRANT_TTL + Duration::from_secs(1),
+        );
+        assert!(!grants.contains_key("old"));
+        assert!(grants.contains_key("new"));
+
+        let state = initial_state();
+        lock_state(&state).path_grants.insert(
+            "stale".into(),
+            PathGrantEntry {
+                path: PathBuf::from("stale.md"),
+                kind: PathGrantKind::Document,
+                issued: Instant::now() - PATH_GRANT_TTL - Duration::from_secs(1),
+            },
+        );
+        assert!(matches!(
+            take_path_grant(&state, "stale".into(), PathGrantKind::Document),
+            Err(CommandError::NotOpen(_))
+        ));
+    }
+
+    #[test]
+    fn a_grant_of_the_wrong_kind_is_not_consumed() {
+        let state = initial_state();
+        let grant =
+            issue_path_grant(&state, PathBuf::from("a.md"), PathGrantKind::Document).unwrap();
+        assert!(take_path_grant(&state, grant.token.clone(), PathGrantKind::Workspace).is_err());
+        assert!(take_path_grant(&state, grant.token, PathGrantKind::Document).is_ok());
+    }
 }

@@ -21,7 +21,7 @@ export interface RenderCommitMeasurement {
 
 export interface IncrementalCommitOptions {
   mapId: string;
-  sourceRange?: TextSelection;
+  sourceRange?: TextSelection | undefined;
   source: string;
   sourceMap: SourceMap;
   previousSource?: string;
@@ -41,7 +41,7 @@ function blockChildren(host: HTMLElement): HTMLElement[] {
  */
 export function tryIncrementalBlockCommit(
   host: HTMLElement,
-  renderedHtml: string,
+  _renderedHtml: string,
   options: IncrementalCommitOptions,
 ): boolean {
   const failed = (reason: string): false => {

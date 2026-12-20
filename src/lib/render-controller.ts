@@ -12,7 +12,7 @@ export interface RenderControllerOptions {
   getActiveId: () => string | undefined;
   getProfile: () => MarkdownProfile;
   getCompatibilityTarget: () => CompatibilityTarget;
-  getIncrementalCommit: () => { mapId?: string; sourceRange?: TextSelection };
+  getIncrementalCommit: () => { mapId?: string | undefined; sourceRange?: TextSelection | undefined };
   renderSource: (
     source: string,
     profile: MarkdownProfile,

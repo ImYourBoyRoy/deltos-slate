@@ -2,29 +2,13 @@
 // ./scripts/block_drag_browser.mjs
 /** Exercise the rendered block grip with real Chromium mouse input. */
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
-import { createServer } from 'vite';
+import { projectRoot, withViteChromium } from './lib/browser.mjs';
 
-const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 process.chdir(projectRoot);
 
-const server = await createServer({
-  configFile: resolve(projectRoot, 'vite.config.ts'),
-  root: projectRoot,
-  logLevel: 'error',
-  server: { host: '127.0.0.1', port: 0, strictPort: false, open: false },
-});
-let browser;
-
-try {
-  await server.listen();
-  const address = server.httpServer?.address();
-  assert.ok(address && typeof address !== 'string', 'Vite did not expose a local test server');
-  browser = await chromium.launch({ headless: true });
+await withViteChromium(async ({ browser, origin }) => {
   const page = await browser.newPage({ viewport: { width: 1000, height: 720 } });
-  await page.goto(`http://127.0.0.1:${address.port}/scripts/fixtures/block-drag.html`);
+  await page.goto(`${origin}/scripts/fixtures/block-drag.html`);
 
   const handles = page.locator('.block-drag-handle');
   await handles.nth(1).waitFor({ state: 'visible' });
@@ -105,7 +89,4 @@ try {
   console.log('PASS rendered grip hit target and grab cursor');
   console.log('PASS lifted preview tracks the pointer and cleans up on release');
   console.log('PASS real Chromium mouse drag reorders the mapped Markdown source');
-} finally {
-  await browser?.close();
-  await server.close();
-}
+});

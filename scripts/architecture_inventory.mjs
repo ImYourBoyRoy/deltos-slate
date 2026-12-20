@@ -1,8 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
-const rootOverride = process.argv.find((value) => value.startsWith('--root='))?.slice('--root='.length);
+const { values: cli } = parseArgs({
+  args: process.argv.slice(2),
+  options: { root: { type: 'string' }, check: { type: 'boolean', default: false }, debug: { type: 'boolean', default: false } },
+  strict: false,
+});
+const rootOverride = typeof cli.root === 'string' ? cli.root : undefined;
 const root = rootOverride ? path.resolve(rootOverride) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const architecturePath = path.join(root, 'ARCHITECTURE.md');
 const generatedStart = '<!-- BEGIN GENERATED FILE INVENTORY -->';
@@ -36,6 +42,36 @@ const keyFiles = [
 const summaries = new Map(Object.entries({
   'src/App.svelte': 'Stateful shell authority for tabs, modes, selection, lifecycle, commands, conflicts, recovery, and UI orchestration.',
   'src/main.ts': 'Svelte/Tauri application bootstrap and root mount.',
+  'scripts/globals.d.ts': 'Ambient window globals read by browser acceptance scripts for script type-checking.',
+  'src-tauri/src/display_path.rs': 'Human-facing path text: strips Windows verbatim prefixes for UI and shell integrations.',
+  'src-tauri/src/settings.rs': 'Rust-owned settings and recent-documents commands with fixed keys, schemas, size caps, and legacy-store migration.',
+  'src-tauri/src/watch.rs': 'Trailing-edge debouncer that coalesces filesystem watcher event bursts into one action.',
+  'src/components/AppDialogs.svelte': 'Application dialogs (settings, about, conflict, recovery, update) composed from the shared Dialog component.',
+  'src/components/Dialog.svelte': 'Reusable native dialog element with stack-aware Escape, focus restore, and modal inertness.',
+  'src/lib/app-dialogs.svelte.ts': 'Reactive dialog state: which application dialogs are open and the data each needs.',
+  'src/lib/app-dom.ts': 'Single home for shell reads of child DOM state (dirty blocks, map-id lookups, pane roots).',
+  'src/lib/app-platform.ts': 'Platform helpers returning outcomes: external URLs, clipboard, and motion preference.',
+  'src/lib/app-settings.svelte.ts': 'Reactive settings store with change-driven persistence through typed native commands.',
+  'src/lib/app-startup.ts': 'Startup sequencing: parallel native event registration, settings load, and startup path opening.',
+  'src/lib/app-updater.svelte.ts': 'Reactive updater controller wrapping update checks, dismissal, and install progress.',
+  'src/lib/backlinks.svelte.ts': 'Keyed backlinks loader with stale-result protection for the inspector.',
+  'src/lib/command-registry.ts': 'Single command registry feeding the palette, native menu events, and keyboard shortcuts.',
+  'src/lib/deferred-metrics.svelte.ts': 'Debounced document metrics so large edits do not recount on every keystroke.',
+  'src/lib/dialog-stack.svelte.ts': 'Dialog stack that decides which layer Escape and focus restoration apply to.',
+  'src/lib/document-loading-controller.svelte.ts': 'Loading-state controller for document open and render with mount-wait timeout.',
+  'src/lib/document-opener.ts': 'One document-open pipeline with a single history policy for files, links, tree items, and search hits.',
+  'src/lib/document-store.svelte.ts': 'Reactive tab and document store holding raw tab state, active tab, and navigation history.',
+  'src/lib/document-surface.ts': 'Typed model and actions contracts between the shell and DocumentSurface.',
+  'src/lib/find-state.svelte.ts': 'Find-in-document state derived from the authoritative source.',
+  'src/lib/keyed-list.ts': 'Collision-free keyed-each key builder for lists with repeating identities.',
+  'src/lib/markdown-view-attachments.ts': 'Post-mount attachments for the rendered pane: anchors, lazy media, copy buttons, diagrams, delegated links.',
+  'src/lib/markdown-view-rendered-selection.ts': 'Delegated rendered-pane pointer, focus, and selection bridge.',
+  'src/lib/markdown-view-visual-blocks.ts': 'Delegated visual block editing with lazily created per-block draft state.',
+  'src/lib/shell-selection.svelte.ts': 'Cross-pane selection state owned by the shell: source caret, hovered block, selected block.',
+  'src/lib/status-line.svelte.ts': 'Status-line message constants and sticky-message policy.',
+  'src/lib/view-state.svelte.ts': 'Reactive view-mode state with persisted startup preference.',
+  'src/styles/dialog.css': 'Native dialog host styling, backdrop, and top-layer resets.',
+  'src/test-support.ts': 'Test helper that narrows optional fixtures without non-null assertions.',
   'src/styles.css': 'Global style entry point importing the split stylesheet modules.',
   'src/vite-env.d.ts': 'Vite environment and asset type declarations.',
   'src/components/AppToolbar.svelte': 'Top application toolbar, document identity, navigation, and primary actions.',
@@ -188,6 +224,36 @@ const summaries = new Map(Object.entries({
   'scripts/accessibility_audit.mjs': 'Static accessibility and capability audit used by verification.',
   'scripts/align-typescript.mjs': 'Keeps supported TypeScript package lines aligned with the Svelte toolchain.',
   'scripts/app_lifecycle_browser.mjs': 'Runs the real browser lifecycle fixture for recovery, shutdown, preview, and save failure flows.',
+  'scripts/android-versions.mjs': 'Pins the Android Gradle, AGP, Kotlin and AndroidX versions and idempotently patches the generated Android project.',
+  'scripts/fixtures/mobile-landscape-fixture.html': 'Browser entry page for the phone-landscape layout gate.',
+  'scripts/fixtures/mobile-landscape-fixture.ts': 'Simulated-IPC fixture (document, image, recents, welcome mode) for the phone-landscape layout gate.',
+  'scripts/fixtures/mobile-portrait-fixture.html': 'Browser entry page for the phone-portrait layout gate.',
+  'scripts/fixtures/mobile-portrait-fixture.ts': 'Simulated-IPC fixture for the phone-portrait layout gate.',
+  'scripts/mobile_landscape_browser.mjs': 'Playwright gate for the phone-landscape shell: chrome sizes, Split, drawers, insets, rotation round trip and desktop invariance.',
+  'scripts/mobile_portrait_browser.mjs': 'Playwright gate for the phone-portrait shell: overflow, touch targets, single surface, drawers and desktop invariance.',
+  'src-tauri/src/mobile_files.rs': 'Android/iOS storage adapter: bounded import of picked URIs to private working copies, name sanitizing, Save As export and stale-import cleanup.',
+  'src/lib/layout-policy.svelte.ts': 'Reactive layout state that publishes the regular/compact/short layout kind on the document element.',
+  'src/lib/layout-policy.ts': 'Pure rules that classify the viewport as regular, compact (portrait phone) or short (landscape phone).',
+  'src/styles/mobile-landscape.css': 'Phone-landscape shell styles: slim chrome, edge rails, single-row ribbon and compact welcome.',
+  'src/styles/mobile-portrait.css': 'Phone-portrait shell styles: compact toolbar, scrolling tabs, stacked welcome and touch-sized controls.',
+  'src/styles/mobile.css': 'Shared non-desktop shell styles: safe areas, overlay drawers, scrim and touch affordances.',
+  'scripts/fixtures/mobile-document-fixture.html': 'Browser entry page for the phone document-surface gate.',
+  'scripts/fixtures/mobile-document-fixture.ts': 'Simulated-IPC fixture for the phone document-surface gate (reading, welcome, find, edit handles).',
+  'scripts/fixtures/mobile-edit-fixture.html': 'Browser entry page for the phone editing gate.',
+  'scripts/fixtures/mobile-edit-fixture.ts': 'Simulated-IPC fixture for the phone editing gate (formatting bar, sheets, reader focus, media preview).',
+  'scripts/lib/mobile-shell-gate.mjs': 'Shared Playwright helpers for the phone shell gates (viewports, sheets, drawers, overflow metrics).',
+  'scripts/mobile_document_browser.mjs': 'Playwright gate for the phone document surface: reading metrics, welcome, find bar, block handles and desktop invariance.',
+  'scripts/mobile_edit_browser.mjs': 'Playwright gate for the phone editing experience: docked formatting bar, command coverage, sheets, reader focus and media preview.',
+  'src-tauri/src/mobile_intents.rs': 'Android Open-with and Share intake: validates intent batches, imports through mobile_files and queues documents for the webview.',
+  'src/components/BottomSheet.svelte': 'Modal bottom sheet built on Dialog for phone secondary actions.',
+  'src/components/DocumentSwitcherSheet.svelte': 'Phone sheet that lists, switches and closes open documents.',
+  'src/components/Icon.svelte': 'Shared 24px outline icon set rendered as inline SVG.',
+  'src/components/MobileMenuSheet.svelte': 'Phone Menu sheet exposing document, navigation and app actions.',
+  'src/lib/back-guard.ts': 'Holds a history entry while a phone drawer or sheet is open so system Back closes the topmost overlay.',
+  'src/styles/mobile-document.css': 'Phone reading page, welcome, find bar and block-handle styles.',
+  'src/styles/mobile-edit.css': 'Phone formatting bar, sheets, source editor, reader bar and media viewer styles.',
+  'src/styles/mobile-files.css': 'Phone styling for the Recent bottom sheet.',
+  'src/styles/mobile-shell.css': 'Phone app bar, bottom bar, drawers and sheet-list styles.',
   'scripts/architecture_inventory.mjs': 'Generates and checks this architecture file inventory from the current tree.',
   'scripts/architecture_inventory.test.mjs': 'Regression test for architecture inventory line-ending and local-file filtering behavior.',
   'scripts/block_drag_browser.mjs': 'Runs an isolated headless Chromium mouse drag against the rendered block handle.',
@@ -214,10 +280,18 @@ const summaries = new Map(Object.entries({
   'scripts/upgrade-process.mjs': 'Executes one resumable upgrade process step.',
   'scripts/upgrade-snapshot.mjs': 'Creates/restores project metadata snapshots for upgrade rollback.',
   'scripts/update-pnpm.mjs': 'Updates the active pnpm installation and verifies the resolved stable command.',
-  'scripts/update-wcagate.mjs': 'Resolves and pins the current WCAGate upstream main revision for reproducible upgrades.',
+  'scripts/update-wcagate.mjs': 'Keeps WCAGate on github:imyourboyroy/WCAGate with no commit or tag pin so installs follow latest upstream.',
   'scripts/verify_dependencies.mjs': 'Runs the project dependency, security, build, accessibility, and native gates.',
   'scripts/verify-toolchains.mjs': 'Checks Node, pnpm, Rust, Cargo, and required toolchain compatibility.',
   'scripts/visual_acceptance.mjs': 'Runs curated visual-editor unit/integration acceptance suites.',
+  'scripts/lint-scripts.mjs': 'Syntax-checks every project script with node --check without adding a dependency.',
+  'scripts/verify-release-manifest.mjs': 'Verifies release assets and the draft or published updater latest.json, including minisign signatures, before and after publication.',
+  'scripts/lib/browser.mjs': 'Shared Vite dev server plus headless Chromium harness for the browser gates, bound to a free port.',
+  'scripts/lib/process.mjs': 'Shared shell-free process spawning with validated Windows pnpm/npm shim handling.',
+  'scripts/lib/target.mjs': 'Shared Rust target-triple parsing for build staging and native smoke checks.',
+  'scripts/lib/updater-manifest.mjs': 'Pure updater release verification: asset/manifest structure and minisign Ed25519 signature checks.',
+  'scripts/fixtures/media-privacy.html': 'Vite-served page for the remote-media privacy browser gate.',
+  'scripts/fixtures/media-privacy-fixture.ts': 'Mounts MarkdownView with toggleable remote media for the privacy browser gate.',
   'scripts/workflow-comments.mjs': 'Maintains stable comments and metadata in GitHub workflows.',
   'scripts/fixtures/block-drag-fixture.ts': 'Mounts a small mapped MarkdownView fixture and records the source-safe move result.',
   'scripts/fixtures/block-drag.html': 'Vite-served browser fixture page for real mouse-driven block-move verification.',
@@ -258,6 +332,7 @@ function relativePath(filePath) {
 }
 
 function collectFiles(directory) {
+  if (!fs.existsSync(directory)) return [];
   const entries = fs.readdirSync(directory, { withFileTypes: true });
   return entries.flatMap((entry) => {
     const filePath = path.join(directory, entry.name);
@@ -321,6 +396,12 @@ const allPaths = [...new Set([...discovered, ...keyFiles])]
   .filter((filePath) => filePath !== 'ARCHITECTURE.md' && fs.existsSync(path.join(root, filePath)))
   .sort();
 const rows = allPaths.map(metricsFor);
+const missingSummaries = rows.filter((row) => !summaries.has(row.path) && !isTestFile(row.path)).map((row) => row.path);
+if (missingSummaries.length) {
+  // Report every missing entry at once so one pass can add them all.
+  console.error(`Missing architecture summary (add a curated entry to scripts/architecture_inventory.mjs) for:\n${missingSummaries.map((filePath) => `  ${filePath}`).join('\n')}`);
+  process.exit(1);
+}
 const runtimeRows = rows.filter((row) => discoveredPaths.has(row.path)
   && !row.test
   && row.path !== 'scripts/architecture_inventory.mjs');
@@ -339,8 +420,9 @@ const generated = [
   '`pnpm architecture:check`. It intentionally excludes this document itself,',
   'generated output, dependency trees, and build artifacts. Bytes are raw UTF-8',
   'file sizes; lines are logical source lines with a terminal newline excluded.',
-  'Refresh it after source or documentation changes so cold models can trust the',
-  'routing table below.',
+  'The check enforces the file set and each file summary; line and byte counts',
+  'are a snapshot from the last refresh and are not enforced, so editing a file',
+  'does not by itself make the check fail.',
   '',
   `Inventory totals: ${totals(rows)}. Runtime (excluding this generator): ${totals(runtimeRows)}. Tests/benchmarks: ${totals(testRows)}.`,
   '',
@@ -369,8 +451,8 @@ const generated = [
   section('Configuration, workflows, and project documents', configRows, 'These files define toolchains, dependency graphs, packaging, permissions, CI, and the human-facing project contract.'),
   '### Inventory maintenance',
   '',
-  '- Run `pnpm architecture:check` in verification to fail on stale metrics or missing summaries.',
-  '- Run `pnpm architecture:refresh` after adding, removing, renaming, or materially resizing a maintained file.',
+  '- Run `pnpm architecture:check` in verification to fail when a maintained file is missing from, or extra in, this inventory or when a summary drifts.',
+  '- Run `pnpm architecture:refresh` after adding, removing, or renaming a maintained file, or when the recorded line/byte counts should be refreshed.',
   '- Add a curated summary to `scripts/architecture_inventory.mjs` when a new maintained file is introduced; do not accept an opaque fallback summary.',
 ].join('\n');
 
@@ -391,21 +473,47 @@ function replaceGeneratedSection(document) {
 
 const current = fs.readFileSync(architecturePath, 'utf8').replace(/\r\n|\r/g, '\n');
 const next = replaceGeneratedSection(current);
-if (process.argv.includes('--check')) {
-  if (current !== next) {
-    console.error('ARCHITECTURE.md inventory is stale; run pnpm architecture:refresh');
-    if (process.argv.includes('--debug')) {
-      let firstDifference = 0;
-      while (firstDifference < current.length
-        && firstDifference < next.length
-        && current[firstDifference] === next[firstDifference]) firstDifference += 1;
-      console.error(`First difference at byte ${firstDifference}`);
-      console.error(`current: ${JSON.stringify(current.slice(firstDifference, firstDifference + 180))}`);
-      console.error(`next:    ${JSON.stringify(next.slice(firstDifference, firstDifference + 180))}`);
-    }
+
+/**
+ * Compare the recorded inventory with the tree without comparing line or byte
+ * counts: every expected file must be listed exactly once per table with its
+ * curated summary, and nothing stale may remain. Returns failure messages.
+ */
+function inventoryDrift(document, expectedRows) {
+  const start = document.indexOf(generatedStart);
+  const end = document.indexOf(generatedEnd);
+  if (start < 0 || end < start) return ['ARCHITECTURE.md has no generated inventory section'];
+  const recorded = new Map();
+  const summaryConflicts = [];
+  for (const line of document.slice(start, end).split('\n')) {
+    const match = /^\| `([^`]+)` \| [\d,]+ \| [\d,]+ B \| (.*) \|$/.exec(line);
+    if (!match) continue;
+    const [, filePath, summary] = match;
+    if (recorded.has(filePath) && recorded.get(filePath) !== summary) summaryConflicts.push(filePath);
+    recorded.set(filePath, summary);
+  }
+  const failures = [];
+  const expected = new Map(expectedRows.map((row) => [row.path, summaryFor(row.path)]));
+  for (const [filePath, summary] of expected) {
+    if (!recorded.has(filePath)) failures.push(`not listed: ${filePath}`);
+    else if (recorded.get(filePath) !== summary) failures.push(`summary changed: ${filePath}`);
+  }
+  for (const filePath of recorded.keys()) {
+    if (!expected.has(filePath)) failures.push(`stale entry (file no longer maintained): ${filePath}`);
+  }
+  for (const filePath of summaryConflicts) failures.push(`inconsistent summaries across tables: ${filePath}`);
+  return failures;
+}
+
+if (cli.check) {
+  const drift = inventoryDrift(current, rows);
+  if (drift.length) {
+    console.error('ARCHITECTURE.md inventory is out of date; run pnpm architecture:refresh');
+    console.error(drift.join('\n'));
+    if (cli.debug) console.error(`Expected ${rows.length} files; recorded inventory differs as listed above.`);
     process.exitCode = 1;
   } else {
-    console.log(`Architecture inventory is current (${totals(rows)}).`);
+    console.log(`Architecture inventory lists all ${rows.length} maintained files (counts are a refresh-time snapshot, not enforced).`);
   }
 } else {
   fs.writeFileSync(architecturePath, next, 'utf8');

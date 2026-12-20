@@ -1,21 +1,23 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import {
     clampMediaPreviewZoom,
     nextMediaPreviewZoom,
     type MediaPreview as MediaPreviewData,
   } from '../lib/media-preview';
+  import { layout } from '../lib/layout-policy.svelte';
+  import Dialog from './Dialog.svelte';
+  import Icon from './Icon.svelte';
 
-  let { media, onClose } = $props<{
+  let { media, onClose }: {
     media: MediaPreviewData;
     onClose: () => void;
-  }>();
+  } = $props();
 
   let zoom = $state(1);
   let previewLoading = $state(false);
   let previewError = $state(false);
   let previewAttempt = $state(0);
-  let closeButton: HTMLButtonElement | undefined;
+  let closeButton = $state<HTMLButtonElement | undefined>();
   let previousMediaKey = '';
 
   function mediaKey(value: MediaPreviewData): string {
@@ -33,26 +35,22 @@
     zoom = 1;
     previewLoading = media.kind === 'video' || media.kind === 'embed';
     previewError = false;
-    void tick().then(() => closeButton?.focus());
+    closeButton?.focus();
   });
 
-function changeZoom(direction: -1 | 1) {
-  zoom = clampMediaPreviewZoom(nextMediaPreviewZoom(zoom, direction));
-}
+  const mediaTitleText = $derived(media.title ?? (media.kind === 'diagram' ? 'Diagram' : media.kind === 'video' ? 'Video' : media.kind === 'embed' ? 'Video embed' : 'Image'));
+
+  function changeZoom(direction: -1 | 1) {
+    zoom = clampMediaPreviewZoom(nextMediaPreviewZoom(zoom, direction));
+  }
 
   function handleKeydown(event: KeyboardEvent) {
     // Keep the global shell shortcuts from closing or changing the view while
     // the preview owns focus.
     event.stopPropagation();
-    if (event.key === 'Tab') {
-      const dialog = event.currentTarget as HTMLElement;
-      const controls = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex="0"], video, iframe')];
-      const current = controls.indexOf(document.activeElement as HTMLElement);
-      if (controls.length && (current < 0 || (!event.shiftKey && current === controls.length - 1) || (event.shiftKey && current === 0))) {
-        event.preventDefault();
-        controls[event.shiftKey ? controls.length - 1 : 0].focus();
-      }
-    } else if (event.key === 'Escape') {
+    // Focus containment and the inert background come from the native modal
+    // <dialog>; only the preview's own shortcuts are handled here.
+    if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
     } else if (event.key === '+' || event.key === '=') {
@@ -67,8 +65,33 @@ function changeZoom(direction: -1 | 1) {
     }
   }
 
-  function handleBackdropClick(event: MouseEvent) {
-    if (event.target === event.currentTarget) onClose();
+  // Phone: a downward drag on the title bar dismisses the viewer (the close
+  // button and Escape stay the accessible ways out).
+  const DISMISS_DRAG = 72;
+  let dragStartY: number | null = null;
+  let dragOffset = $state(0);
+
+  function dragStart(event: PointerEvent) {
+    if (event.pointerType === 'mouse' || (event.target as HTMLElement | null)?.closest('button')) return;
+    dragStartY = event.clientY;
+    try {
+      (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    } catch {
+      // Not an active pointer (synthetic event): the drag still works without capture.
+    }
+  }
+
+  function dragMove(event: PointerEvent) {
+    if (dragStartY === null) return;
+    dragOffset = Math.max(0, event.clientY - dragStartY);
+  }
+
+  function dragEnd() {
+    if (dragStartY === null) return;
+    const dismiss = dragOffset >= DISMISS_DRAG;
+    dragStartY = null;
+    dragOffset = 0;
+    if (dismiss) onClose();
   }
 
   function zoomStyle() {
@@ -82,23 +105,30 @@ function changeZoom(direction: -1 | 1) {
   }
 </script>
 
-<div class="media-preview-backdrop" role="presentation" onclick={handleBackdropClick}>
-  <div
-    class="media-preview-dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="media-preview-title"
-    tabindex="-1"
-    onclick={(event) => event.stopPropagation()}
-    onkeydown={handleKeydown}
-  >
-    <header class="media-preview-header">
-      <div class="media-preview-heading">
-        <span class="eyebrow">Preview</span>
-        <h2 id="media-preview-title">{media.title ?? (media.kind === 'diagram' ? 'Diagram' : media.kind === 'video' ? 'Video' : media.kind === 'embed' ? 'Video embed' : 'Image')}</h2>
-      </div>
-      <button bind:this={closeButton} class="icon-button media-preview-close" type="button" aria-label="Close preview" title="Close preview (Esc)" onclick={onClose}>×</button>
-    </header>
+<Dialog id="media-preview-dialog" class="media-preview-dialog" labelledby="media-preview-title" {onClose}>
+  <div class="media-preview-body" style="display: contents" role="presentation" onkeydown={handleKeydown}>
+    {#if layout.sidebarsAreDrawers}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <header
+        class="media-preview-header media-preview-header-phone"
+        style:transform={dragOffset ? `translateY(${dragOffset}px)` : undefined}
+        onpointerdown={dragStart}
+        onpointermove={dragMove}
+        onpointerup={dragEnd}
+        onpointercancel={dragEnd}
+      >
+        <button bind:this={closeButton} data-autofocus class="media-preview-close" type="button" aria-label="Close preview" title="Close preview" onclick={onClose}><Icon name="close" size={24} /></button>
+        <h2 id="media-preview-title">{mediaTitleText}</h2>
+      </header>
+    {:else}
+      <header class="media-preview-header">
+        <div class="media-preview-heading">
+          <span class="eyebrow">Preview</span>
+          <h2 id="media-preview-title">{media.title ?? (media.kind === 'diagram' ? 'Diagram' : media.kind === 'video' ? 'Video' : media.kind === 'embed' ? 'Video embed' : 'Image')}</h2>
+        </div>
+        <button bind:this={closeButton} data-autofocus class="icon-button media-preview-close" type="button" aria-label="Close preview" title="Close preview (Esc)" onclick={onClose}>×</button>
+      </header>
+    {/if}
 
     <div class="media-preview-stage" class:is-loading={previewLoading} aria-busy={previewLoading} aria-label={`${media.alt}. Use the zoom controls to change the preview size.`}>
       {#if previewLoading}
@@ -123,13 +153,22 @@ function changeZoom(direction: -1 | 1) {
       {/key}
     </div>
 
-    <footer class="media-preview-controls" aria-label="Preview controls">
-      <button type="button" class="secondary-button" aria-label="Zoom out" title="Zoom out (-)" onclick={() => changeZoom(-1)} disabled={zoom <= 0.5}>−</button>
-      <button type="button" class="media-preview-zoom-level" title="Reset zoom (0)" onclick={() => (zoom = 1)} aria-live="polite">{Math.round(zoom * 100)}%</button>
-      <button type="button" class="secondary-button" aria-label="Zoom in" title="Zoom in (+)" onclick={() => changeZoom(1)} disabled={zoom >= 4}>+</button>
-      <button type="button" class="secondary-button media-preview-reset" onclick={() => (zoom = 1)} disabled={zoom === 1}>Reset</button>
-      {#if media.kind !== 'diagram'}<button type="button" class="secondary-button" onclick={retryPreview}>Reload preview</button>{/if}
-      <span class="media-preview-hint">Scroll to inspect larger previews · Esc to close</span>
-    </footer>
+    {#if layout.sidebarsAreDrawers}
+      <footer class="media-preview-controls media-preview-controls-phone" aria-label="Preview controls">
+        <button type="button" class="media-preview-icon" aria-label="Zoom out" title="Zoom out" onclick={() => changeZoom(-1)} disabled={zoom <= 0.5}><Icon name="minus" size={24} /></button>
+        <button type="button" class="media-preview-zoom-level" aria-label={`Zoom ${Math.round(zoom * 100)}%, reset`} title="Reset zoom" onclick={() => (zoom = 1)} aria-live="polite">{Math.round(zoom * 100)}%</button>
+        <button type="button" class="media-preview-icon" aria-label="Zoom in" title="Zoom in" onclick={() => changeZoom(1)} disabled={zoom >= 4}><Icon name="plus" size={24} /></button>
+        {#if media.kind !== 'diagram'}<button type="button" class="media-preview-icon" aria-label="Reload preview" title="Reload preview" onclick={retryPreview}><Icon name="refresh" size={22} /></button>{/if}
+      </footer>
+    {:else}
+      <footer class="media-preview-controls" aria-label="Preview controls">
+        <button type="button" class="secondary-button" aria-label="Zoom out" title="Zoom out (-)" onclick={() => changeZoom(-1)} disabled={zoom <= 0.5}>−</button>
+        <button type="button" class="media-preview-zoom-level" title="Reset zoom (0)" onclick={() => (zoom = 1)} aria-live="polite">{Math.round(zoom * 100)}%</button>
+        <button type="button" class="secondary-button" aria-label="Zoom in" title="Zoom in (+)" onclick={() => changeZoom(1)} disabled={zoom >= 4}>+</button>
+        <button type="button" class="secondary-button media-preview-reset" onclick={() => (zoom = 1)} disabled={zoom === 1}>Reset</button>
+        {#if media.kind !== 'diagram'}<button type="button" class="secondary-button" onclick={retryPreview}>Reload preview</button>{/if}
+        <span class="media-preview-hint">Scroll to inspect larger previews · Esc to close</span>
+      </footer>
+    {/if}
   </div>
-</div>
+</Dialog>

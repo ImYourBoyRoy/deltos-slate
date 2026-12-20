@@ -8,7 +8,7 @@
  *   pnpm smoke:selection
  */
 
-import { spawnSync } from 'node:child_process';
+import { spawnTool } from './lib/process.mjs';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +38,7 @@ for (const modulePath of requiredModules) {
   if (!existsSync(resolve(projectRoot, modulePath))) failures.push(`missing selection module: ${modulePath}`);
 }
 
-const vitest = spawnSync(process.execPath, [vitestBin, 'run', ...suites], {
+const vitest = spawnTool(process.execPath, [vitestBin, 'run', ...suites], {
   cwd: projectRoot,
   stdio: 'inherit',
 });

@@ -12,7 +12,7 @@ import {
   invalidSourceMap,
   type VisualDraftState,
 } from './document-revision';
-import type { OpenedDocument, RenderedSource, SourceMap } from './types';
+import type { OpenedDocument, RenderedSource } from './types';
 
 export interface DocumentTabRevision extends Pick<
   OpenedDocument,

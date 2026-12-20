@@ -135,7 +135,7 @@ export function decorateBlockInsertionZones(
       zone.dataset.visualDirty = 'true';
       const match = /^\/([a-z-]*)$/i.exec(zone.textContent ?? '');
       if (match) {
-        callbacks.onOpenSlashMenu?.(zone, match[1], { from: offset, to: offset });
+        callbacks.onOpenSlashMenu?.(zone, match[1] ?? '', { from: offset, to: offset });
         return;
       }
       callbacks.onCloseSlashMenu?.(zone);

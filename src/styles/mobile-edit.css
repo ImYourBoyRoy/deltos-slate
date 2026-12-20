@@ -1,0 +1,559 @@
+/*
+ * Editing on phones: <html data-layout="compact"> (portrait) and "short" (landscape).
+ *
+ *   formatting bar   EditorRibbon.svelte renders ONE docked row on phones: 44px icon
+ *                    buttons that scroll horizontally, with "More" and "Save" pinned at
+ *                    the trailing edge. "More" opens a bottom sheet with every other
+ *                    ribbon command (Text / Insert / Layout / Block / Review).
+ *   reader focus     ReaderFullscreenBar.svelte: a 48px app bar of icon buttons.
+ *   media preview    MediaPreview.svelte: a full-screen viewer with a 48px title bar,
+ *                    icon zoom controls and swipe-down-to-dismiss on the title bar.
+ *   source editor    CodeMirror polish (type size, gutter, padding, caret).
+ *
+ * Desktop never matches: every rule is scoped to the two phone layouts. The layered
+ * block comes first; the final block is UNLAYERED on purpose, because
+ * markdown-editor.css, media-preview.css and CodeMirror's own injected theme are
+ * unlayered and would otherwise win regardless of specificity.
+ */
+@layer utilities {
+  :root[data-layout='compact'] { --edit-bar: 48px; }
+  :root[data-layout='short'] { --edit-bar: 44px; }
+
+  /* ---------- Docking: the bar sits directly above the bottom bar ----------
+   * .app-shell is a flex column (toolbar, tabs, [ribbon], workspace-grid, bottom bar).
+   * `order` moves the ribbon below the document, which keeps flexing, without any
+   * change to the markup order. The bottom bar is pinned last. With
+   * interactive-widget=resizes-content the layout viewport shrinks when the soft
+   * keyboard opens, so this column (and the bar at its end) rides on the keyboard and
+   * the document pane is the only thing that gives up height. */
+  :root[data-layout='compact'] .app-shell > .ribbon,
+  :root[data-layout='short'] .app-shell > .ribbon { order: 8; }
+  :root[data-layout='compact'] .app-shell > .bottom-bar,
+  :root[data-layout='short'] .app-shell > .bottom-bar { order: 9; }
+
+  /* ---------- The bar ---------- */
+  :root[data-layout='compact'] .ribbon.ribbon-phone,
+  :root[data-layout='short'] .ribbon.ribbon-phone {
+    flex: 0 0 auto;
+    border-block: 1px solid var(--border);
+    border-block-end: 0;
+    background: var(--panel);
+    box-shadow: none;
+  }
+  :root[data-layout='compact'] .phone-bar,
+  :root[data-layout='short'] .phone-bar {
+    display: flex;
+    align-items: center;
+    height: var(--edit-bar);
+  }
+  :root[data-layout='compact'] .phone-scroll,
+  :root[data-layout='short'] .phone-scroll {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    /* Trailing fade: the clipped last button says "this row scrolls". The padding keeps
+       the final button clear of the fade once scrolled to the end. */
+    padding-inline: 4px 24px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  }
+  :root[data-layout='compact'] .phone-scroll::-webkit-scrollbar,
+  :root[data-layout='short'] .phone-scroll::-webkit-scrollbar { display: none; }
+
+  :root[data-layout='compact'] .phone-pinned,
+  :root[data-layout='short'] .phone-pinned {
+    position: relative;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    padding-inline: 4px;
+  }
+  :root[data-layout='compact'] .phone-pinned::before,
+  :root[data-layout='short'] .phone-pinned::before {
+    content: '';
+    position: absolute;
+    inset-block: 12px;
+    inset-inline-start: 0;
+    width: 1px;
+    background: var(--border);
+  }
+
+  :root[data-layout='compact'] .phone-btn,
+  :root[data-layout='short'] .phone-btn {
+    position: relative;
+    display: grid;
+    flex: 0 0 44px;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    color: var(--text);
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 150ms ease-out, color 150ms ease-out;
+  }
+  :root[data-layout='compact'] .phone-btn:active:not(:disabled),
+  :root[data-layout='short'] .phone-btn:active:not(:disabled) { background: var(--hover); }
+  :root[data-layout='compact'] .phone-btn:disabled,
+  :root[data-layout='short'] .phone-btn:disabled { color: var(--faint); opacity: .45; cursor: default; }
+  :root[data-layout='compact'] .phone-btn.pressed,
+  :root[data-layout='short'] .phone-btn.pressed {
+    color: var(--accent-strong);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+  :root[data-layout='compact'] .phone-btn:focus-visible,
+  :root[data-layout='short'] .phone-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  :root[data-layout='compact'] .phone-divider,
+  :root[data-layout='short'] .phone-divider {
+    flex: 0 0 1px;
+    width: 1px;
+    height: 20px;
+    margin-inline: 4px;
+    background: var(--border);
+  }
+
+  /* Save: neutral until the document has unsaved changes, then it takes the accent. */
+  :root[data-layout='compact'] .phone-save.dirty,
+  :root[data-layout='short'] .phone-save.dirty { color: var(--accent-strong); }
+  :root[data-layout='compact'] .phone-dirty-dot,
+  :root[data-layout='short'] .phone-dirty-dot {
+    position: absolute;
+    inset-block-start: 9px;
+    inset-inline-end: 9px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--panel);
+  }
+
+  /* ---------- Source editor surface (layered part) ---------- */
+  :root[data-layout='compact'] .source-pane,
+  :root[data-layout='short'] .source-pane { background: transparent; }
+
+  /* ---------- "More" and paragraph-style sheets ----------
+   * The sheet body takes focus on open (so TalkBack lands inside it and no close-button
+   * ring shows up under a finger); it is not a control, so it draws no outline. */
+  :root[data-layout='compact'] :is(.edit-sheet, .edit-sheet-list):focus,
+  :root[data-layout='short'] :is(.edit-sheet, .edit-sheet-list):focus { outline: 0; }
+  :root[data-layout='compact'] .edit-sheet section + section,
+  :root[data-layout='short'] .edit-sheet section + section {
+    margin-block-start: 8px;
+    border-block-start: 1px solid var(--border);
+  }
+  :root[data-layout='compact'] .edit-sheet-heading,
+  :root[data-layout='short'] .edit-sheet-heading {
+    margin: 0;
+    padding: 14px 12px 4px;
+    color: var(--muted);
+    font-size: .75rem;
+    font-weight: 600;
+    line-height: 1rem;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  :root[data-layout='compact'] .edit-sheet-note,
+  :root[data-layout='short'] .edit-sheet-note {
+    margin: 4px 12px 0;
+    color: var(--muted);
+    font-size: .875rem;
+    line-height: 1.35;
+  }
+  :root[data-layout='compact'] .edit-sheet-row,
+  :root[data-layout='short'] .edit-sheet-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    min-height: 52px;
+    margin: 0;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    color: var(--text);
+    background: transparent;
+    font: inherit;
+    font-size: 1rem;
+    line-height: 1.375rem;
+    text-align: start;
+    cursor: pointer;
+  }
+  :root[data-layout='compact'] .edit-sheet-row:active:not(:disabled),
+  :root[data-layout='short'] .edit-sheet-row:active:not(:disabled) { background: var(--hover); }
+  :root[data-layout='compact'] .edit-sheet-row:disabled,
+  :root[data-layout='short'] .edit-sheet-row:disabled { opacity: .4; cursor: default; }
+  :root[data-layout='compact'] .edit-sheet-row.pressed,
+  :root[data-layout='short'] .edit-sheet-row.pressed { color: var(--accent-strong); }
+  :root[data-layout='compact'] .edit-sheet-row :is(.icon),
+  :root[data-layout='short'] .edit-sheet-row :is(.icon) { color: var(--muted); }
+  :root[data-layout='compact'] .edit-sheet-row.pressed .icon,
+  :root[data-layout='short'] .edit-sheet-row.pressed .icon { color: var(--accent-strong); }
+  :root[data-layout='compact'] .edit-sheet-label,
+  :root[data-layout='short'] .edit-sheet-label { flex: 1 1 auto; min-width: 0; }
+  :root[data-layout='compact'] .edit-sheet-detail,
+  :root[data-layout='short'] .edit-sheet-detail { flex: 0 0 auto; color: var(--muted); font-size: .875rem; }
+
+  /* Paragraph style: each row previews the style it applies. */
+  :root[data-layout='compact'] .edit-style-row[aria-current='true'],
+  :root[data-layout='short'] .edit-style-row[aria-current='true'] { color: var(--accent-strong); }
+  :root[data-layout='compact'] .edit-style-sample,
+  :root[data-layout='short'] .edit-style-sample { flex: 1 1 auto; min-width: 0; font-weight: 650; line-height: 1.25; }
+  :root[data-layout='compact'] .edit-style-sample[data-level='0'],
+  :root[data-layout='short'] .edit-style-sample[data-level='0'] { font-weight: 400; font-size: 1rem; }
+  :root[data-layout='compact'] .edit-style-sample[data-level='1'],
+  :root[data-layout='short'] .edit-style-sample[data-level='1'] { font-size: 1.5rem; }
+  :root[data-layout='compact'] .edit-style-sample[data-level='2'],
+  :root[data-layout='short'] .edit-style-sample[data-level='2'] { font-size: 1.3125rem; }
+  :root[data-layout='compact'] .edit-style-sample[data-level='3'],
+  :root[data-layout='short'] .edit-style-sample[data-level='3'] { font-size: 1.1875rem; }
+  :root[data-layout='compact'] .edit-style-sample[data-level='4'],
+  :root[data-layout='short'] .edit-style-sample[data-level='4'] { font-size: 1.0625rem; }
+  :root[data-layout='compact'] .edit-style-sample[data-level='5'],
+  :root[data-layout='short'] .edit-style-sample[data-level='5'] { font-size: .9375rem; }
+  :root[data-layout='compact'] .edit-style-sample[data-level='6'],
+  :root[data-layout='short'] .edit-style-sample[data-level='6'] { font-size: .875rem; color: var(--muted); }
+
+  /* ---------- Block group: the contextual property fields inside the sheet ----------
+   * The markup is the desktop Block tab (a shared snippet), restyled as a plain
+   * touch form: text fields full width, plain list-row buttons, one filled action
+   * per field group. */
+  :root[data-layout='compact'] .edit-sheet-block,
+  :root[data-layout='short'] .edit-sheet-block { display: grid; gap: 12px; padding: 4px 4px 8px; }
+  :root[data-layout='compact'] .edit-sheet-block .ribbon-group,
+  :root[data-layout='short'] .edit-sheet-block .ribbon-group {
+    display: grid;
+    gap: 8px;
+    min-height: 0;
+    padding: 0 8px;
+    border: 0;
+  }
+  :root[data-layout='compact'] .edit-sheet-block .ribbon-label,
+  :root[data-layout='short'] .edit-sheet-block .ribbon-label {
+    color: var(--muted);
+    font-size: .75rem;
+    font-weight: 600;
+    line-height: 1rem;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  :root[data-layout='compact'] .edit-sheet-block .ribbon-actions,
+  :root[data-layout='short'] .edit-sheet-block .ribbon-actions { display: grid; gap: 8px; white-space: normal; }
+  :root[data-layout='compact'] .edit-sheet-block :is(input:not([type='checkbox']), select),
+  :root[data-layout='short'] .edit-sheet-block :is(input:not([type='checkbox']), select) {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    color: var(--text);
+    background: var(--panel-2);
+    font-size: 1rem;
+  }
+  :root[data-layout='compact'] .edit-sheet-block :is(input:not([type='checkbox']), select):focus,
+  :root[data-layout='short'] .edit-sheet-block :is(input:not([type='checkbox']), select):focus { border-color: var(--accent); }
+  /* Plain list-row buttons (table row / column operations)... */
+  :root[data-layout='compact'] .edit-sheet-block button,
+  :root[data-layout='short'] .edit-sheet-block button {
+    min-height: 52px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    color: var(--text);
+    background: transparent;
+    font: inherit;
+    font-size: 1rem;
+    text-align: start;
+    cursor: pointer;
+  }
+  :root[data-layout='compact'] .edit-sheet-block button:active:not(:disabled),
+  :root[data-layout='short'] .edit-sheet-block button:active:not(:disabled) { background: var(--hover); }
+  :root[data-layout='compact'] .edit-sheet-block button:disabled,
+  :root[data-layout='short'] .edit-sheet-block button:disabled { opacity: .4; cursor: default; }
+  /* ...but the button that applies a field group is its one filled action. */
+  :root[data-layout='compact'] .edit-sheet-block .ribbon-actions:has(input, select) > button,
+  :root[data-layout='short'] .edit-sheet-block .ribbon-actions:has(input, select) > button {
+    min-height: 48px;
+    justify-content: center;
+    color: var(--panel);
+    background: var(--accent);
+    font-weight: 600;
+    text-align: center;
+  }
+  :root[data-layout='compact'] .edit-sheet-block .ribbon-actions:has(input, select) > button:disabled,
+  :root[data-layout='short'] .edit-sheet-block .ribbon-actions:has(input, select) > button:disabled { opacity: .4; }
+  :root[data-layout='compact'] .edit-sheet-block .ribbon-note,
+  :root[data-layout='short'] .edit-sheet-block .ribbon-note {
+    padding: 0 8px;
+    color: var(--muted);
+    font-size: .875rem;
+    line-height: 1.4;
+    white-space: normal;
+  }
+  :root[data-layout='compact'] .edit-sheet-block .ribbon-actions .ribbon-note,
+  :root[data-layout='short'] .edit-sheet-block .ribbon-actions .ribbon-note { padding: 0; }
+  :root[data-layout='compact'] .edit-sheet-block .block-facts,
+  :root[data-layout='short'] .edit-sheet-block .block-facts {
+    flex-wrap: wrap;
+    color: var(--muted);
+    font-size: .875rem;
+    white-space: normal;
+  }
+  :root[data-layout='compact'] .edit-sheet-block .checkbox-control,
+  :root[data-layout='short'] .edit-sheet-block .checkbox-control {
+    min-height: 48px;
+    gap: 12px;
+    color: var(--text);
+    font-size: 1rem;
+  }
+  :root[data-layout='compact'] .edit-sheet-block .checkbox-control input,
+  :root[data-layout='short'] .edit-sheet-block .checkbox-control input { width: 22px; height: 22px; }
+
+  /* ---------- Insert forms (link, image, table, ...) as a sheet ---------- */
+  :root[data-layout='compact'] .edit-form,
+  :root[data-layout='short'] .edit-form { display: grid; gap: 14px; padding: 4px 12px 12px; }
+  :root[data-layout='compact'] .edit-form label,
+  :root[data-layout='short'] .edit-form label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    color: var(--muted);
+    font-size: .875rem;
+    line-height: 1.25;
+  }
+  :root[data-layout='compact'] .edit-form label > :is(input:not([type='checkbox']), select, textarea),
+  :root[data-layout='short'] .edit-form label > :is(input:not([type='checkbox']), select, textarea) { flex: 1 1 100%; }
+  :root[data-layout='compact'] .edit-form :is(input:not([type='checkbox']), select, textarea),
+  :root[data-layout='short'] .edit-form :is(input:not([type='checkbox']), select, textarea) {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    color: var(--text);
+    background: var(--panel-2);
+    font: inherit;
+    font-size: 1rem;
+  }
+  :root[data-layout='compact'] .edit-form :is(input:not([type='checkbox']), select, textarea):focus,
+  :root[data-layout='short'] .edit-form :is(input:not([type='checkbox']), select, textarea):focus { border-color: var(--accent); outline: 0; }
+  :root[data-layout='compact'] .edit-form label.checkbox,
+  :root[data-layout='short'] .edit-form label.checkbox { min-height: 48px; gap: 12px; color: var(--text); font-size: 1rem; }
+  :root[data-layout='compact'] .edit-form input[type='checkbox'],
+  :root[data-layout='short'] .edit-form input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--accent); }
+  :root[data-layout='compact'] .edit-form-error,
+  :root[data-layout='short'] .edit-form-error { margin: 0; color: var(--danger); font-size: .875rem; }
+  :root[data-layout='compact'] .edit-form-confirm,
+  :root[data-layout='short'] .edit-form-confirm {
+    min-height: 48px;
+    border: 0;
+    border-radius: 12px;
+    color: var(--panel);
+    background: var(--accent);
+    font: inherit;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  :root[data-layout='compact'] .edit-form-confirm:active,
+  :root[data-layout='short'] .edit-form-confirm:active { background: var(--accent-strong); }
+  /* Landscape: two fields per row so the sheet does not outgrow the short screen. */
+  @media (min-width: 640px) {
+    :root[data-layout='short'] .edit-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    :root[data-layout='short'] .edit-form > :is(.edit-form-error, .edit-form-confirm) { grid-column: 1 / -1; }
+  }
+
+  /* ---------- Reader focus: a quiet 48px app bar ---------- */
+  :root[data-layout='compact'] .reader-fullscreen-bar-phone,
+  :root[data-layout='short'] .reader-fullscreen-bar-phone {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0;
+    height: 48px;
+    min-height: 48px;
+    padding: 0 4px;
+    border-block-end: 1px solid var(--border);
+    background: var(--panel);
+  }
+  :root[data-layout='compact'] .reader-fullscreen-bar-phone button,
+  :root[data-layout='short'] .reader-fullscreen-bar-phone button {
+    display: grid;
+    flex: 0 0 48px;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    color: var(--text);
+    background: transparent;
+    cursor: pointer;
+  }
+  :root[data-layout='compact'] .reader-fullscreen-bar-phone button:active,
+  :root[data-layout='short'] .reader-fullscreen-bar-phone button:active { background: var(--hover); }
+  :root[data-layout='compact'] .reader-fullscreen-bar-phone button[aria-pressed='true'],
+  :root[data-layout='short'] .reader-fullscreen-bar-phone button[aria-pressed='true'] { color: var(--accent-strong); }
+  :root[data-layout='compact'] .reader-fullscreen-bar-phone button:focus-visible,
+  :root[data-layout='short'] .reader-fullscreen-bar-phone button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  :root[data-layout='compact'] .reader-fullscreen-doc,
+  :root[data-layout='short'] .reader-fullscreen-doc {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    padding-inline: 4px 8px;
+    color: var(--heading);
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.5rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root[data-layout='compact'] .phone-btn,
+    :root[data-layout='short'] .phone-btn { transition: none; }
+  }
+}
+
+/*
+ * UNLAYERED on purpose (see the header): beats markdown-editor.css, media-preview.css,
+ * dialog.css and the styles CodeMirror injects at runtime.
+ */
+
+/* ---------- Source editor ---------- */
+:root[data-layout='compact'] .cm-editor,
+:root[data-layout='short'] .cm-editor { font-size: .9375rem; line-height: 1.6; }
+:root[data-layout='compact'] .cm-scroller { padding-block: 12px 40px; padding-inline: 16px; }
+:root[data-layout='short'] .cm-scroller { padding-block: 8px 32px; padding-inline: 8px 16px; }
+/* Portrait is narrow: line numbers go, the text gets the full width. Landscape keeps a slim gutter. */
+:root[data-layout='compact'] .cm-gutters { display: none; }
+:root[data-layout='short'] .cm-gutters { min-width: 28px; font-size: .75rem; }
+:root[data-layout='compact'] .cm-content,
+:root[data-layout='short'] .cm-content { overflow-wrap: anywhere; padding: 0; caret-color: var(--accent-strong); }
+:root[data-layout='compact'] .cm-line,
+:root[data-layout='short'] .cm-line { padding: 0 2px; }
+:root[data-layout='compact'] .cm-cursor,
+:root[data-layout='short'] .cm-cursor { border-left-width: 2px; border-left-color: var(--accent-strong); }
+:root[data-layout='compact'] .cm-activeLine,
+:root[data-layout='short'] .cm-activeLine { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+/* A focus ring around the whole editing surface is noise on a touch screen. */
+:root[data-layout='compact'] .cm-content:focus-visible,
+:root[data-layout='short'] .cm-content:focus-visible { outline: 0; }
+
+/* ---------- Media preview: a full-screen viewer ---------- */
+/* A diagram fits the screen (and then zooms) instead of starting wider than the viewport. */
+:root[data-layout='compact'] .media-preview-diagram,
+:root[data-layout='short'] .media-preview-diagram { width: 100%; height: 100%; min-width: 0; }
+:root[data-layout='compact'] .media-preview-diagram svg,
+:root[data-layout='short'] .media-preview-diagram svg { width: 100%; height: 100%; }
+:root[data-layout='compact'] .media-preview-backdrop,
+:root[data-layout='short'] .media-preview-backdrop { padding: 0; }
+:root[data-layout='compact'] dialog.app-dialog.media-preview-dialog,
+:root[data-layout='short'] dialog.app-dialog.media-preview-dialog {
+  width: 100vw;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--app-bg);
+}
+:root[data-layout='compact'] dialog.app-dialog.media-preview-dialog::backdrop,
+:root[data-layout='short'] dialog.app-dialog.media-preview-dialog::backdrop { backdrop-filter: none; }
+:root[data-layout='compact'] .media-preview-header-phone,
+:root[data-layout='short'] .media-preview-header-phone {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  box-sizing: content-box;
+  height: 48px;
+  padding: var(--safe-top, 0px) max(4px, var(--safe-right, 0px)) 0 max(4px, var(--safe-left, 0px));
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  /* The title bar owns a vertical drag (swipe down to dismiss). */
+  touch-action: none;
+}
+:root[data-layout='compact'] .media-preview-header-phone h2,
+:root[data-layout='short'] .media-preview-header-phone h2 {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  padding-inline: 8px 12px;
+  color: var(--heading);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.5rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-layout='compact'] .media-preview-header-phone .media-preview-close,
+:root[data-layout='short'] .media-preview-header-phone .media-preview-close,
+:root[data-layout='compact'] .media-preview-controls-phone :is(.media-preview-icon, .media-preview-zoom-level),
+:root[data-layout='short'] .media-preview-controls-phone :is(.media-preview-icon, .media-preview-zoom-level) {
+  display: grid;
+  flex: 0 0 48px;
+  place-items: center;
+  width: 48px;
+  min-width: 48px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+}
+:root[data-layout='compact'] .media-preview-header-phone .media-preview-close:focus-visible,
+:root[data-layout='short'] .media-preview-header-phone .media-preview-close:focus-visible,
+:root[data-layout='compact'] .media-preview-controls-phone button:focus-visible,
+:root[data-layout='short'] .media-preview-controls-phone button:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+:root[data-layout='compact'] .media-preview-controls-phone .media-preview-zoom-level,
+:root[data-layout='short'] .media-preview-controls-phone .media-preview-zoom-level {
+  flex-basis: 72px;
+  width: 72px;
+  min-width: 72px;
+  font-family: inherit;
+  font-size: .9375rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-layout='compact'] .media-preview-header-phone .media-preview-close:active,
+:root[data-layout='short'] .media-preview-header-phone .media-preview-close:active,
+:root[data-layout='compact'] .media-preview-controls-phone button:active:not(:disabled),
+:root[data-layout='short'] .media-preview-controls-phone button:active:not(:disabled) { background: var(--hover); }
+:root[data-layout='compact'] .media-preview-controls-phone button:disabled,
+:root[data-layout='short'] .media-preview-controls-phone button:disabled { opacity: .35; }
+:root[data-layout='compact'] .media-preview-stage,
+:root[data-layout='short'] .media-preview-stage {
+  padding: 8px max(8px, var(--safe-right, 0px)) 8px max(8px, var(--safe-left, 0px));
+  background: color-mix(in srgb, var(--app-bg) 70%, #000);
+}
+:root[data-layout='compact'] .media-preview-controls-phone,
+:root[data-layout='short'] .media-preview-controls-phone {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px max(8px, var(--safe-right, 0px)) max(2px, var(--safe-bottom, 0px)) max(8px, var(--safe-left, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}

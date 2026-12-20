@@ -27,8 +27,8 @@ export interface VisualDraftState {
   currentRange: TextSelection;
   expectedMarkdown: string;
   /** Source snapshot captured before the first draft keystroke in this block. */
-  historyBefore?: string;
-  historyBeforeSelection?: TextSelection;
+  historyBefore?: string | undefined;
+  historyBeforeSelection?: TextSelection | undefined;
 }
 
 export interface DocumentContentRevision {

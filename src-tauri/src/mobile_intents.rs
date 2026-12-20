@@ -1,0 +1,279 @@
+//! "Open with" and "Share to" on Android.
+//!
+//! Android delivers `ACTION_VIEW` / `ACTION_SEND` intents to `MainActivity`
+//! (a `singleTask` activity, so a running app receives them in `onNewIntent`).
+//! The Kotlin half (`src-tauri/mobile-android/FileIntentPlugin.kt`, copied into
+//! the generated Android project by `scripts/android-versions.mjs`) collects only
+//! the *references* in the intent (`content:` URIs or shared text) and pushes
+//! them over a Tauri `Channel`. This module then, entirely in Rust:
+//!
+//! 1. validates and bounds the batch ([`parse_batch`]),
+//! 2. imports each item into private storage through
+//!    `mobile_files::import_shared_uri` / `import_shared_text` (size ceiling,
+//!    name sanitising, heading-based naming),
+//! 3. hands the private copy to the webview as an ordinary one-use document
+//!    path grant, exactly like a launch argument on desktop.
+//!
+//! The webview never sees the URI and gets no filesystem capability. Delivery
+//! has to cope with a cold start in which the webview is not listening yet, so
+//! imported paths wait in [`IncomingDocuments`] until the frontend has asked for
+//! its startup paths (`startup_paths`); afterwards they are pushed with the
+//! `startup-paths` event the frontend already handles.
+#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+
+use serde::Deserialize;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// Items accepted from one intent (the Kotlin side already caps it too).
+pub(crate) const MAX_BATCH_ITEMS: usize = 5;
+/// Documents waiting for the frontend at cold start.
+const MAX_QUEUED_DOCUMENTS: usize = 16;
+/// Largest shared-text payload accepted from a channel message (bytes).
+const MAX_SHARED_TEXT_BYTES: usize = 4 * 1024 * 1024;
+
+/// One document reference taken from an incoming intent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum IncomingItem {
+    Uri(String),
+    Text(String),
+}
+
+#[derive(Deserialize)]
+struct RawBatch {
+    #[serde(default)]
+    items: Vec<RawItem>,
+}
+
+#[derive(Deserialize)]
+struct RawItem {
+    uri: Option<String>,
+    text: Option<String>,
+}
+
+/// Parse the Kotlin plugin's JSON message. Malformed input yields no items; a
+/// URI must use the `content:` scheme and text must be non-blank and bounded.
+/// At most [`MAX_BATCH_ITEMS`] items are returned.
+pub(crate) fn parse_batch(json: &str) -> Vec<IncomingItem> {
+    let Ok(batch) = serde_json::from_str::<RawBatch>(json) else {
+        return Vec::new();
+    };
+    batch
+        .items
+        .into_iter()
+        .filter_map(|item| match (item.uri, item.text) {
+            (Some(uri), _) if uri.len() <= 4096 && is_content_uri(&uri) => {
+                Some(IncomingItem::Uri(uri))
+            }
+            (None, Some(text))
+                if !text.trim().is_empty() && text.len() <= MAX_SHARED_TEXT_BYTES =>
+            {
+                Some(IncomingItem::Text(text))
+            }
+            _ => None,
+        })
+        .take(MAX_BATCH_ITEMS)
+        .collect()
+}
+
+fn is_content_uri(raw: &str) -> bool {
+    url::Url::parse(raw).is_ok_and(|url| url.scheme() == "content")
+}
+
+#[derive(Default)]
+struct IncomingState {
+    frontend_ready: bool,
+    queued: Vec<PathBuf>,
+}
+
+/// Imported documents waiting for (or being pushed to) the webview.
+#[derive(Default)]
+pub(crate) struct IncomingDocuments(Mutex<IncomingState>);
+
+impl IncomingDocuments {
+    fn state(&self) -> std::sync::MutexGuard<'_, IncomingState> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// An import finished. Returns the path back when the frontend is already
+    /// listening (push it now); otherwise it is queued for `startup_paths`.
+    pub(crate) fn offer(&self, path: PathBuf) -> Option<PathBuf> {
+        let mut state = self.state();
+        if state.frontend_ready {
+            return Some(path);
+        }
+        if state.queued.len() >= MAX_QUEUED_DOCUMENTS {
+            state.queued.remove(0);
+        }
+        state.queued.push(path);
+        None
+    }
+
+    /// The frontend asked for its startup paths: everything queued so far is
+    /// returned, and later imports are pushed by event instead.
+    pub(crate) fn mark_ready_and_take(&self) -> Vec<PathBuf> {
+        let mut state = self.state();
+        state.frontend_ready = true;
+        std::mem::take(&mut state.queued)
+    }
+}
+
+#[cfg(target_os = "android")]
+mod platform {
+    use super::*;
+    use crate::{mobile_files, store};
+    use tauri::{
+        AppHandle, Emitter, Manager,
+        ipc::{Channel, InvokeResponseBody},
+        plugin::{Builder, TauriPlugin},
+    };
+    use tauri_plugin_log::log;
+
+    /// Kotlin class registered through `register_android_plugin` (same package
+    /// as the generated `MainActivity`).
+    const PLUGIN_CLASS: &str = "FileIntentPlugin";
+
+    #[derive(serde::Serialize)]
+    struct EventHandler {
+        handler: Channel,
+    }
+
+    pub(crate) fn init() -> TauriPlugin<tauri::Wry> {
+        Builder::new("file-intents")
+            .setup(|app, api| {
+                let handle = api.register_android_plugin(&app.config().identifier, PLUGIN_CLASS)?;
+                let app = app.clone();
+                let handler = Channel::new(move |body| {
+                    if let InvokeResponseBody::Json(json) = body {
+                        let items = parse_batch(&json);
+                        if !items.is_empty() {
+                            let app = app.clone();
+                            // The channel callback must not block the Android
+                            // main thread; importing reads through it.
+                            std::thread::spawn(move || import_items(&app, items));
+                        }
+                    }
+                    Ok(())
+                });
+                handle.run_mobile_plugin::<()>("setEventHandler", EventHandler { handler })?;
+                Ok(())
+            })
+            .build()
+    }
+
+    fn import_items(app: &AppHandle, items: Vec<IncomingItem>) {
+        for item in items {
+            let imported = match &item {
+                IncomingItem::Uri(uri) => mobile_files::import_shared_uri(app, uri),
+                IncomingItem::Text(text) => mobile_files::import_shared_text(app, text),
+            };
+            match imported {
+                Ok(path) => deliver(app, path),
+                Err(error) => {
+                    log::warn!("could not open the shared document: {error}");
+                    let _ = app.emit("open-with-failed", error.to_string());
+                }
+            }
+        }
+    }
+
+    fn deliver(app: &AppHandle, path: PathBuf) {
+        let Some(incoming) = app.try_state::<IncomingDocuments>() else {
+            return;
+        };
+        let Some(path) = incoming.offer(path) else {
+            return; // queued until the frontend asks for its startup paths
+        };
+        let state = app.state::<store::SharedState>();
+        let grants =
+            store::startup_path_grants(state.inner(), [path.to_string_lossy().into_owned()]);
+        if grants.is_empty() {
+            return;
+        }
+        if let Err(error) = app.emit("startup-paths", grants) {
+            log::warn!("could not deliver the shared document: {error}");
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) use platform::init;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batches_keep_only_content_uris_and_real_text() {
+        let json = r##"{"items":[
+            {"uri":"content://com.android.providers.downloads.documents/document/msf%3A1"},
+            {"uri":"file:///data/data/app/secret.md"},
+            {"uri":"https://example.com/a.md"},
+            {"uri":"not a url"},
+            {"text":"# Title\nbody"},
+            {"text":"   \n"},
+            {},
+            {"uri":"content://a/b","text":"ignored text"}
+        ]}"##;
+        assert_eq!(
+            parse_batch(json),
+            vec![
+                IncomingItem::Uri(
+                    "content://com.android.providers.downloads.documents/document/msf%3A1".into()
+                ),
+                IncomingItem::Text("# Title\nbody".into()),
+                IncomingItem::Uri("content://a/b".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn malformed_or_oversized_batches_are_dropped_or_capped() {
+        assert!(parse_batch("").is_empty());
+        assert!(parse_batch("{").is_empty());
+        assert!(parse_batch(r#"{"items":"x"}"#).is_empty());
+        assert!(parse_batch(r#"{}"#).is_empty());
+        let many = (0..20)
+            .map(|index| format!(r#"{{"uri":"content://h/{index}"}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(
+            parse_batch(&format!(r#"{{"items":[{many}]}}"#)).len(),
+            MAX_BATCH_ITEMS
+        );
+        let long_uri = format!("content://h/{}", "a".repeat(5000));
+        assert!(parse_batch(&format!(r#"{{"items":[{{"uri":"{long_uri}"}}]}}"#)).is_empty());
+        let huge = "x".repeat(MAX_SHARED_TEXT_BYTES + 1);
+        assert!(parse_batch(&format!(r#"{{"items":[{{"text":"{huge}"}}]}}"#)).is_empty());
+    }
+
+    #[test]
+    fn documents_queue_until_the_frontend_is_ready_then_push() {
+        let incoming = IncomingDocuments::default();
+        assert!(incoming.offer(PathBuf::from("a.md")).is_none());
+        assert!(incoming.offer(PathBuf::from("b.md")).is_none());
+        assert_eq!(
+            incoming.mark_ready_and_take(),
+            vec![PathBuf::from("a.md"), PathBuf::from("b.md")]
+        );
+        assert_eq!(
+            incoming.offer(PathBuf::from("c.md")),
+            Some(PathBuf::from("c.md")),
+            "after startup_paths, imports are pushed"
+        );
+        assert!(incoming.mark_ready_and_take().is_empty());
+    }
+
+    #[test]
+    fn the_cold_start_queue_is_bounded_and_drops_the_oldest() {
+        let incoming = IncomingDocuments::default();
+        for index in 0..(MAX_QUEUED_DOCUMENTS + 3) {
+            incoming.offer(PathBuf::from(format!("{index}.md")));
+        }
+        let taken = incoming.mark_ready_and_take();
+        assert_eq!(taken.len(), MAX_QUEUED_DOCUMENTS);
+        assert_eq!(taken[0], PathBuf::from("3.md"));
+    }
+}

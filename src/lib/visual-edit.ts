@@ -17,7 +17,7 @@ export function canEditSimpleVisualBlock(kind: string, originalMarkdown: string)
     : kind === 'task_item'
       ? originalMarkdown.replace(/^\s*(?:[-+*]|\d+[.)])\s+\[[ xX]\]\s+/, '')
       : originalMarkdown;
-  if (/[`*_~\[\]<>]/.test(contentMarkdown)) return false;
+  if (/[`*_~[\]<>]/.test(contentMarkdown)) return false;
   return (kind !== 'list_item' && kind !== 'task_item') || !/\r?\n/.test(originalMarkdown);
 }
 

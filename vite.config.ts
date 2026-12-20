@@ -46,17 +46,17 @@ export default defineConfig(() => ({
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`.
   clearScreen: false,
+
+  build: {
+    // Vite's default "baseline widely available" floor is explicit here so a Vite upgrade cannot
+    // silently raise it; it sits at or below the WebView2 / WKWebView / WebKitGTK versions Tauri 2 requires.
+    target: 'baseline-widely-available',
+  },
   server: {
     port: 1420,
     strictPort: true,
     host: host || false,
-    hmr: host
-      ? {
-          protocol: 'ws',
-          host,
-          port: 1421,
-        }
-      : undefined,
+    ...(host ? { hmr: { protocol: 'ws', host, port: 1421 } } : {}),
     watch: {
       ignored: ['**/src-tauri/**'],
     },

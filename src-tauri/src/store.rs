@@ -17,22 +17,13 @@ pub(crate) use store_paths::*;
 mod store_recovery;
 pub(crate) use store_recovery::*;
 
-#[cfg(test)]
-pub(crate) use crate::asset_ops::{
-    copy_image_source, create_asset_file_exclusive, image_target_byte_range, local_asset_candidate,
-    normalize_asset_folder, normalize_image_extension, write_asset_file,
-};
 use crate::markdown;
-#[cfg(test)]
-use crate::model::MappedSpan;
 use crate::model::{
     ConflictResult, DocumentMeta, OpenedDocument, RecoverySnapshot, SaveResult, WorkspaceInfo,
 };
 use crate::performance;
 use crate::security;
 use crate::source_format::{decode_bytes, encode_source, infer_text_format};
-#[cfg(test)]
-use crate::workspace_scan::build_tree;
 use crate::workspace_scan::stable_id;
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
@@ -43,6 +34,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_log::log;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
@@ -68,19 +60,22 @@ fn save_document_inner(
     expected_revision: String,
     source: String,
 ) -> Result<SaveResult, CommandError> {
-    let record = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
-        .documents
-        .get(&document_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))?;
+    let record = document_record(&state, &document_id)?;
 
     let result = save_record(&record, &expected_revision, &source)?;
     if let Some(workspace_id) = record.workspace_id.as_deref()
         && let Err(error) = queue_workspace_index(&app, state.inner(), workspace_id)
     {
-        let _ = app.emit("workspace-indexed", serde_json::json!({ "workspaceId": workspace_id, "ok": false, "indexing": false, "error": error.to_string() }));
+        log::warn!("workspace re-index after save was not queued: {error}");
+        let payload = serde_json::json!({
+            "workspaceId": workspace_id,
+            "ok": false,
+            "indexing": false,
+            "error": error.to_string(),
+        });
+        if let Err(emit_error) = app.emit("workspace-indexed", payload) {
+            log::warn!("could not emit workspace-indexed: {emit_error}");
+        }
     }
     Ok(result)
 }
@@ -96,14 +91,17 @@ fn save_record(
         ));
     }
 
-    let _write_lock = acquire_write_lock(&record.path)?;
-    let current_bytes = fs::read(&record.path).map_err(|e| CommandError::Message(e.to_string()))?;
+    let _write_lock = acquire_write_lock(&record.path);
+    if let Some(parent) = record.path.parent() {
+        remove_legacy_lock_files(parent);
+    }
+    let current_bytes = fs::read(&record.path)?;
     let current_revision = revision_for(&current_bytes);
     if current_revision != expected_revision {
         let (disk_source, encoding, _bom, line_ending, final_newline, _sequences) =
             decode_bytes(&current_bytes, &record.path)?;
         let disk_meta = DocumentMeta {
-            path: record.path.to_string_lossy().into_owned(),
+            path: crate::display_path::display_string(&record.path),
             file_name: record
                 .path
                 .file_name()
@@ -145,47 +143,22 @@ fn save_record(
 }
 
 #[tauri::command]
-pub fn check_document_revision(
-    state: State<'_, SharedState>,
+pub async fn check_document_revision(
+    app: AppHandle,
     document_id: String,
     expected_revision: String,
 ) -> Result<bool, CommandError> {
-    let record = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
-        .documents
-        .get(&document_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))?;
-    let bytes = fs::read(record.path).map_err(|e| CommandError::Message(e.to_string()))?;
-    Ok(revision_for(&bytes) == expected_revision)
+    run_blocking(move || {
+        let state = app.state::<SharedState>();
+        let record = document_record(state.inner(), &document_id)?;
+        let bytes = fs::read(&record.path)?;
+        Ok(revision_for(&bytes) == expected_revision)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn save_document_as(
-    app: AppHandle,
-    document_id: String,
-    path_grant: String,
-    source: String,
-    profile: Option<String>,
-    compatibility_target: Option<String>,
-) -> Result<OpenedDocument, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        tauri::async_runtime::block_on(save_document_as_inner(
-            app.clone(),
-            app.state::<SharedState>(),
-            document_id,
-            path_grant,
-            source,
-            profile,
-            compatibility_target,
-        ))
-    })
-    .await
-    .map_err(|error| CommandError::Message(format!("save worker failed: {error}")))?
-}
-
-async fn save_document_as_inner(
     app: AppHandle,
     state: State<'_, SharedState>,
     document_id: String,
@@ -196,42 +169,47 @@ async fn save_document_as_inner(
 ) -> Result<OpenedDocument, CommandError> {
     let target = take_path_grant(state.inner(), path_grant, PathGrantKind::Save)?;
     let target_identity = fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
-    let record = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
-        .documents
-        .get(&document_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))?;
+    let record = document_record(state.inner(), &document_id)?;
     if !security::is_markdown(&target) {
-        return Err(CommandError::Message(
+        return Err(CommandError::Invalid(
             "Save As requires a Markdown file path.".into(),
         ));
     }
-    let target_already_open = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
+    let target_already_open = lock_state(&state)
         .documents
         .values()
         .any(|candidate| candidate.id != document_id && candidate.path == target_identity);
     if target_already_open {
-        return Err(CommandError::Message(
+        return Err(CommandError::Invalid(
             "Save As cannot replace a Markdown file that is already open in another tab.".into(),
         ));
     }
-    let _write_lock = acquire_write_lock(&target)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| CommandError::Message(e.to_string()))?;
+    {
+        let target = target.clone();
+        #[cfg(mobile)]
+        let export_app = app.clone();
+        run_blocking(move || {
+            let _write_lock = acquire_write_lock(&target);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let bytes = encode_source(
+                &source,
+                &record.encoding,
+                record.bom,
+                &record.line_ending,
+                record.final_newline,
+                &record.newline_sequences,
+            )?;
+            // Mobile: `target` is a private working copy; also export the same
+            // bytes to the URI the user picked (see mobile_files.rs).
+            #[cfg(mobile)]
+            crate::mobile_files::export_to_destination(&export_app, &target, &bytes)?;
+            atomic_write_locked(&target, &bytes)?;
+            Ok(())
+        })
+        .await?;
     }
-    let bytes = encode_source(
-        &source,
-        &record.encoding,
-        record.bom,
-        &record.line_ending,
-        record.final_newline,
-        &record.newline_sequences,
-    )?;
-    atomic_write_locked(&target, &bytes)?;
     let opened = open_path(
         app.clone(),
         state.clone(),
@@ -273,13 +251,7 @@ fn inspect_document_inner(
     state: State<'_, SharedState>,
     document_id: String,
 ) -> Result<ConflictResult, CommandError> {
-    let record = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
-        .documents
-        .get(&document_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))?;
+    let record = document_record(&state, &document_id)?;
     let current_bytes = fs::read(&record.path).map_err(|e| CommandError::Message(e.to_string()))?;
     let (disk_source, encoding, _bom, line_ending, final_newline, newline_sequences) =
         decode_bytes(&current_bytes, &record.path)?;
@@ -311,19 +283,11 @@ fn adopt_disk_revision_inner(
     state: State<'_, SharedState>,
     document_id: String,
 ) -> Result<SaveResult, CommandError> {
-    let mut record = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
-        .documents
-        .get(&document_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("document is no longer open".into()))?;
+    let mut record = document_record(&state, &document_id)?;
     refresh_record_format(&mut record)?;
     let bytes = fs::read(&record.path).map_err(|e| CommandError::Message(e.to_string()))?;
     let meta = document_meta(&record.path, &bytes, &record, "github")?;
-    state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?
+    lock_state(&state)
         .documents
         .insert(record.id.clone(), record);
     Ok(SaveResult {
@@ -349,21 +313,27 @@ pub(crate) fn lint_context(
 }
 
 fn drop_document(state: &State<'_, SharedState>, document_id: &str) {
-    if let Ok(mut state) = state.lock() {
-        state.watchers.remove(document_id);
-        state.documents.remove(document_id);
-        state
-            .media_grants
-            .retain(|_, grant| grant.document_id != document_id);
-        state.block_render_caches.remove(document_id);
-        let staged = state
-            .staged_assets
-            .extract_if(|_, asset| asset.document_id == document_id)
-            .map(|(_, asset)| asset.path)
-            .collect::<Vec<_>>();
-        drop(state);
-        for path in staged {
-            let _ = fs::remove_file(path);
+    let mut state = lock_state(state);
+    state.watchers.remove(document_id);
+    state.documents.remove(document_id);
+    state
+        .media_grants
+        .retain(|_, grant| grant.document_id != document_id);
+    state.block_render_caches.remove(document_id);
+    state.render_generations.remove(document_id);
+    // A closed document may have been the last reference to an old workspace.
+    prune_workspaces(&mut state);
+    let staged = state
+        .staged_assets
+        .extract_if(|_, asset| asset.document_id == document_id)
+        .map(|(_, asset)| asset.path)
+        .collect::<Vec<_>>();
+    drop(state);
+    for path in staged {
+        if let Err(error) = fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("could not remove staged asset {}: {error}", path.display());
         }
     }
 }
@@ -375,28 +345,91 @@ pub fn revision_for(bytes: &[u8]) -> String {
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
-    let lock = acquire_write_lock(path)?;
-    let result = atomic_write_locked(path, bytes);
-    let _ = lock.unlock();
-    result
+    let _lock = acquire_write_lock(path);
+    atomic_write_locked(path, bytes)
 }
 
-fn acquire_write_lock(path: &Path) -> Result<fs::File> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow!("file has no parent directory"))?;
-    let lock_name = format!(
-        ".markdown-desktop-{}.lock",
-        stable_id(&path.to_string_lossy())
-    );
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(parent.join(lock_name))?;
-    lock.lock()?;
-    Ok(lock)
+/// In-process, per-path write serialisation. Revision check + atomic replace
+/// for one file must not interleave with another writer of the same file in
+/// this process. The lock lives in memory: an on-disk lock file next to the
+/// document would be visible to the user, never cleaned up, and (when named
+/// after an id containing `:`) would create an NTFS alternate data stream.
+struct WriteLock {
+    key: String,
+}
+
+fn write_lock_registry() -> &'static (
+    std::sync::Mutex<std::collections::HashSet<String>>,
+    std::sync::Condvar,
+) {
+    static REGISTRY: std::sync::OnceLock<(
+        std::sync::Mutex<std::collections::HashSet<String>>,
+        std::sync::Condvar,
+    )> = std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        (
+            std::sync::Mutex::new(std::collections::HashSet::new()),
+            std::sync::Condvar::new(),
+        )
+    })
+}
+
+fn acquire_write_lock(path: &Path) -> WriteLock {
+    let key = if cfg!(any(windows, target_os = "macos")) {
+        path.to_string_lossy().to_lowercase()
+    } else {
+        path.to_string_lossy().into_owned()
+    };
+    let (locked, released) = write_lock_registry();
+    let mut held = locked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while held.contains(&key) {
+        held = released
+            .wait(held)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    held.insert(key.clone());
+    WriteLock { key }
+}
+
+impl Drop for WriteLock {
+    fn drop(&mut self) {
+        let (locked, released) = write_lock_registry();
+        locked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.key);
+        released.notify_all();
+    }
+}
+
+/// Earlier versions wrote `.markdown-desktop-<id>.lock` beside each saved
+/// document, where `<id>` contained a colon. On NTFS that created an empty
+/// `.markdown-desktop-id` file with a hidden stream. Remove those leftovers
+/// from the folder being saved into (exact names only, best effort).
+fn remove_legacy_lock_files(parent: &Path) {
+    let stray = parent.join(".markdown-desktop-id");
+    if let Ok(metadata) = fs::symlink_metadata(&stray)
+        && metadata.is_file()
+        && metadata.len() == 0
+        && let Err(error) = fs::remove_file(&stray)
+    {
+        log::debug!(
+            "could not remove legacy lock stub {}: {error}",
+            stray.display()
+        );
+    }
+    #[cfg(not(windows))]
+    if let Ok(entries) = fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(".markdown-desktop-id:") && name.ends_with(".lock") {
+                remove_file_logged(entry.path());
+            }
+        }
+    }
 }
 
 fn atomic_write_locked(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -459,6 +492,9 @@ fn replace_file(temp: tempfile::NamedTempFile, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Quiet period before a burst of change events for one document is reported.
+const DOCUMENT_WATCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
+
 fn watch_document(
     app: &AppHandle,
     state: &State<'_, SharedState>,
@@ -469,38 +505,44 @@ fn watch_document(
     let handle = app.clone();
     let path = record.path.clone();
     let watched_path = path.clone();
+    let sender = crate::watch::debounce("document-watch", DOCUMENT_WATCH_DEBOUNCE, move || {
+        if let Err(error) = handle.emit("document-changed", document_id.clone()) {
+            log::warn!("could not emit document-changed: {error}");
+        }
+        if let Some(workspace_id) = workspace_id.as_deref()
+            && let Some(shared) = handle.try_state::<SharedState>()
+        {
+            let workspace_is_open = lock_state(shared.inner())
+                .workspaces
+                .contains_key(workspace_id);
+            if workspace_is_open
+                && let Err(error) = queue_workspace_index(&handle, shared.inner(), workspace_id)
+            {
+                log::warn!("workspace re-index after external change was not queued: {error}");
+            }
+        }
+    })
+    .map_err(|error| CommandError::Unavailable(error.to_string()))?;
     let mut watcher = RecommendedWatcher::new(
-        move |result: notify::Result<notify::Event>| {
-            if let Ok(event) = result
-                && matches!(
+        move |result: notify::Result<notify::Event>| match result {
+            Ok(event)
+                if matches!(
                     event.kind,
                     EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)
-                )
-                && event.paths.iter().any(|changed| changed == &watched_path)
+                ) && event.paths.iter().any(|changed| changed == &watched_path) =>
             {
-                let _ = handle.emit("document-changed", document_id.clone());
-                if let Some(workspace_id) = workspace_id.as_deref()
-                    && let Some(shared) = handle.try_state::<SharedState>()
-                {
-                    let workspace_is_open = shared
-                        .lock()
-                        .ok()
-                        .is_some_and(|state| state.workspaces.contains_key(workspace_id));
-                    if workspace_is_open {
-                        let _ = queue_workspace_index(&handle, shared.inner(), workspace_id);
-                    }
-                }
+                let _ = sender.try_send(());
             }
+            Ok(_) => {}
+            Err(error) => log::warn!("document watcher error: {error}"),
         },
         Config::default(),
     )
-    .map_err(|e| CommandError::Message(e.to_string()))?;
+    .map_err(|error| CommandError::Unavailable(error.to_string()))?;
     watcher
         .watch(path.parent().unwrap_or(&path), RecursiveMode::NonRecursive)
-        .map_err(|e| CommandError::Message(e.to_string()))?;
-    let mut state = state
-        .lock()
-        .map_err(|_| CommandError::Message("document state is unavailable".into()))?;
+        .map_err(|error| CommandError::Io(error.to_string()))?;
+    let mut state = lock_state(state);
     state.watchers.remove(&record.id);
     state.watchers.insert(record.id.clone(), watcher);
     Ok(())
@@ -554,23 +596,6 @@ mod tests {
         assert!(atomic_write(&path, b"replacement").is_err());
         assert_eq!(fs::read(&path).unwrap(), b"original");
         drop(open);
-    }
-
-    #[test]
-    fn refreshing_workspace_preserves_worker_ownership_and_requests_latest_depth() {
-        let mut workspace = StoredWorkspace {
-            root: PathBuf::from("workspace"),
-            scan_depth: 3,
-            indexing: true,
-            index_dirty: false,
-            index_generation: 7,
-        };
-        workspace.update_scan_depth(5);
-        workspace.update_scan_depth(2);
-        assert!(workspace.indexing);
-        assert!(workspace.index_dirty);
-        assert_eq!(workspace.index_generation, 7);
-        assert_eq!(workspace.scan_depth, 2);
     }
 
     #[test]
@@ -650,419 +675,82 @@ mod tests {
     }
 
     #[test]
-    fn fts_query_quotes_tokens_and_cannot_inject_operators() {
-        let query = fts_match_query("alpha OR beta\"gamma");
-        assert_eq!(query, "\"alpha\" \"OR\" \"beta\"\"gamma\"");
-        assert!(!query.contains(" OR "));
-    }
-
-    #[test]
-    fn path_grants_are_single_use_and_type_bound() {
-        let state = initial_state();
-        let grant = issue_path_grant(
-            &state,
-            PathBuf::from("C:/notes/example.md"),
-            PathGrantKind::Document,
-        )
-        .unwrap();
-        assert!(take_path_grant(&state, grant.token.clone(), PathGrantKind::Save).is_err());
-        assert!(take_path_grant(&state, grant.token.clone(), PathGrantKind::Document).is_ok());
-        assert!(take_path_grant(&state, grant.token, PathGrantKind::Document).is_err());
-    }
-
-    #[test]
-    fn recent_document_validation_keeps_existing_markdown_only_and_bounded() {
-        let dir = tempdir().unwrap();
-        let markdown = dir.path().join("README.md");
-        let text = dir.path().join("notes.txt");
-        fs::write(&markdown, b"# README").unwrap();
-        fs::write(&text, b"not Markdown").unwrap();
-
-        let mut paths = vec![
-            markdown.to_string_lossy().into_owned(),
-            text.to_string_lossy().into_owned(),
-            dir.path().join("missing.md").to_string_lossy().into_owned(),
-        ];
-        paths.extend((0..8).map(|index| format!("{index}.md")));
-
-        let valid = validate_recent_document_paths(paths);
-
-        assert_eq!(
-            valid,
-            vec![
-                markdown
-                    .canonicalize()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            ]
-        );
-    }
-
-    #[test]
-    fn import_reader_rejects_oversized_files_before_loading_them() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("large.html");
-        let file = fs::File::create(&path).unwrap();
-        file.set_len(MAX_IMPORT_BYTES + 1).unwrap();
-
-        let error = read_import_file(path).unwrap_err();
-        assert!(error.to_string().contains("30 MB safety limit"));
-    }
-
-    #[test]
-    fn refresh_record_format_adopts_external_encoding_and_line_endings() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("format.md");
-        fs::write(&path, b"old\n").unwrap();
-        let mut record = build_document_record(&path, None).unwrap();
-        let mut external_bytes = vec![0xFF, 0xFE];
-        for unit in "# title\r\n".encode_utf16() {
-            external_bytes.extend_from_slice(&unit.to_le_bytes());
-        }
-        fs::write(&path, external_bytes).unwrap();
-
-        refresh_record_format(&mut record).unwrap();
-
-        assert_eq!(record.encoding, "UTF-16 LE");
-        assert!(record.bom);
-        assert_eq!(record.line_ending, "CRLF");
-        assert!(record.final_newline);
-    }
-
-    #[test]
-    fn decode_records_cr_only_line_endings_without_rewriting_source() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("classic.md");
-        let bytes = b"# title\rbody";
-        let (source, encoding, bom, line_ending, final_newline, sequences) =
-            decode_bytes(bytes, &path).unwrap();
-
-        assert_eq!(source, "# title\rbody");
-        assert_eq!(encoding, "UTF-8");
-        assert!(!bom);
-        assert_eq!(line_ending, "CR");
-        assert!(!final_newline);
-        assert_eq!(
-            encode_source(
-                &source,
-                &encoding,
-                bom,
-                &line_ending,
-                final_newline,
-                &sequences,
-            )
-            .unwrap(),
-            bytes
-        );
-    }
-
-    #[test]
     fn editor_lf_source_saves_with_recorded_crlf() {
         let encoded = encode_source("# Title\n\nBody", "UTF-8", false, "CRLF", false, &[]).unwrap();
         assert_eq!(encoded, b"# Title\r\n\r\nBody");
     }
 
     #[test]
-    fn untitled_document_loads_empty_source_without_disk_file() {
-        let record = StoredDocument {
-            id: "untitled:test".into(),
-            path: PathBuf::from("C:/AppData/untitled/untitled_test.md"),
-            workspace_id: None,
-            encoding: "UTF-8".into(),
-            bom: false,
-            line_ending: "\n".into(),
-            final_newline: true,
-            newline_sequences: vec!["\n".into()],
-        };
-        let loaded = load_opened_document_with_options(
-            &record,
-            OpenedDocumentLoadOptions {
-                profile: "github",
-                compatibility_target: None,
-                workspace_root: None,
-                include_filesystem_lint: true,
-            },
-        )
-        .unwrap();
-        let opened = loaded.document;
-        assert_eq!(opened.source, "");
-        assert_eq!(opened.title, "Untitled");
-        assert_eq!(opened.meta.file_name, "Untitled.md");
-    }
-
-    #[test]
-    fn recovery_snapshot_round_trips_from_directory() {
+    fn writes_leave_no_lock_files_beside_the_document() {
         let dir = tempdir().unwrap();
-        let snapshot = RecoverySnapshot {
-            document_id: "id:abc".into(),
-            original_path: "C:/notes/a.md".into(),
-            saved_at: 1,
-            source: "# recovered".into(),
-            base_revision: "sha256:x".into(),
-            ..RecoverySnapshot::default()
-        };
-        fs::write(
-            dir.path().join(recovery_file_name(&snapshot.document_id)),
-            serde_json::to_vec(&snapshot).unwrap(),
-        )
-        .unwrap();
-        let loaded = load_recovery_snapshot(dir.path(), "id:abc").unwrap();
-        assert_eq!(loaded.source, "# recovered");
-        assert_eq!(recovery_file_name("id:abc"), "id_abc.json");
+        let path = dir.path().join("note.md");
+        fs::write(&path, b"old").unwrap();
+        atomic_write(&path, b"new").unwrap();
+        let names = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["note.md"]);
     }
 
     #[test]
-    fn recovery_record_preserves_format_and_infers_legacy_metadata() {
-        let snapshot = RecoverySnapshot {
-            document_id: "id:format".into(),
-            original_path: "C:/notes/a.md".into(),
-            saved_at: 1,
-            source: "one\r\ntwo\rthree\n".into(),
-            base_revision: "sha256:x".into(),
-            encoding: Some("UTF-16 LE".into()),
-            bom: Some(true),
-            line_ending: Some("CRLF".into()),
-            final_newline: Some(true),
-            newline_sequences: Some(vec!["CRLF".into(), "CR".into(), "LF".into()]),
-        };
-        let record = recovery_record(&snapshot);
-        assert_eq!(record.encoding, "UTF-16 LE");
-        assert!(record.bom);
-        assert_eq!(record.line_ending, "CRLF");
-        assert!(record.final_newline);
-        assert_eq!(record.newline_sequences, ["CRLF", "CR", "LF"]);
-
-        let legacy = RecoverySnapshot {
-            document_id: "id:legacy".into(),
-            original_path: "C:/notes/legacy.md".into(),
-            saved_at: 1,
-            source: "one\r\ntwo\rthree\n".into(),
-            base_revision: "sha256:y".into(),
-            ..RecoverySnapshot::default()
-        };
-        let legacy_record = recovery_record(&legacy);
-        assert_eq!(legacy_record.encoding, "UTF-8");
-        assert!(!legacy_record.bom);
-        assert_eq!(legacy_record.line_ending, "CRLF");
-        assert!(legacy_record.final_newline);
-        assert_eq!(legacy_record.newline_sequences, ["CRLF", "CR", "LF"]);
-    }
-
-    #[test]
-    fn recovery_path_rejects_traversal_ids() {
+    fn the_write_lock_is_per_path_and_released_on_drop() {
         let dir = tempdir().unwrap();
-        assert!(recovery_path(dir.path(), "..\\outside").is_err());
-        assert!(recovery_path(dir.path(), "../outside").is_err());
+        let first = dir.path().join("a.md");
+        let second = dir.path().join("b.md");
+        let held = acquire_write_lock(&first);
+        // A different path is not blocked while the first is held.
+        drop(acquire_write_lock(&second));
+        let waiter_path = first.clone();
+        let acquired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&acquired);
+        let waiter = std::thread::spawn(move || {
+            let _lock = acquire_write_lock(&waiter_path);
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!acquired.load(std::sync::atomic::Ordering::SeqCst));
+        drop(held);
+        waiter.join().unwrap();
+        assert!(acquired.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[test]
-    fn asset_folder_and_image_validation_are_conservative() {
-        assert_eq!(
-            normalize_asset_folder("docs/media").unwrap(),
-            PathBuf::from("docs/media")
+    fn colon_ids_never_become_file_names_for_locks_or_indexes() {
+        let id = stable_id("C:/work/note.md");
+        assert!(id.contains(':'), "ids keep their wire format");
+        let index = crate::workspace_scan::index_file_name(&id);
+        assert!(
+            !index.contains(':') && index.ends_with(".sqlite3"),
+            "{index}"
         );
-        assert!(normalize_asset_folder("../outside").is_err());
-        assert!(normalize_asset_folder("C:/outside").is_err());
-        assert!(normalize_asset_folder("docs\\media").is_err());
-
-        let png = b"\x89PNG\r\n\x1a\nvalid";
-        assert_eq!(normalize_image_extension(".PNG", png).unwrap(), "png");
-        assert!(normalize_image_extension("svg", b"<svg></svg>").is_err());
-        assert!(normalize_image_extension("png", b"not png").is_err());
+        assert!(!recovery_file_name(&id).contains(':'));
     }
 
     #[test]
-    fn dropped_asset_writes_relative_paths_and_avoids_collisions() {
+    fn legacy_lock_stubs_beside_documents_are_removed_but_real_files_are_kept() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("README.md");
-        fs::write(&path, b"# README").unwrap();
+        fs::write(dir.path().join(".markdown-desktop-id"), b"").unwrap();
+        fs::write(dir.path().join("note.md"), b"keep").unwrap();
+        remove_legacy_lock_files(dir.path());
+        assert!(!dir.path().join(".markdown-desktop-id").exists());
+        assert!(dir.path().join("note.md").exists());
+        // A non-empty file with the legacy name is user data: leave it.
+        fs::write(dir.path().join(".markdown-desktop-id"), b"data").unwrap();
+        remove_legacy_lock_files(dir.path());
+        assert!(dir.path().join(".markdown-desktop-id").exists());
+    }
+
+    #[test]
+    fn save_record_removes_the_legacy_stub_next_to_the_saved_document() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("saved.md");
+        let original = encode_source("a", "UTF-8", false, "LF", false, &[]).unwrap();
+        fs::write(&path, &original).unwrap();
+        fs::write(dir.path().join(".markdown-desktop-id"), b"").unwrap();
         let record = build_document_record(&path, None).unwrap();
-        let png = b"\x89PNG\r\n\x1a\nvalid";
-
-        let first = write_asset_file(&record, "docs/media", "screen shot", "png", png).unwrap();
-        let second = write_asset_file(&record, "docs/media", "screen shot", "png", png).unwrap();
-
-        assert_eq!(first, "docs/media/screen shot.png");
-        assert_eq!(second, "docs/media/screen shot-1.png");
-        assert_eq!(fs::read(dir.path().join(&first)).unwrap(), png);
-        assert_eq!(fs::read(dir.path().join(&second)).unwrap(), png);
-    }
-
-    #[test]
-    fn exclusive_asset_creation_never_replaces_an_existing_file() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("image.png");
-        fs::write(&path, b"original").unwrap();
-
-        let error = create_asset_file_exclusive(&path, b"replacement").unwrap_err();
-
-        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(&path).unwrap(), b"original");
-    }
-
-    #[test]
-    fn staged_asset_cleanup_does_not_require_an_open_document_record() {
-        let dir = tempdir().unwrap();
-        let document_dir = dir.path().join("docs");
-        let asset_dir = document_dir.join("assets");
-        fs::create_dir_all(&asset_dir).unwrap();
-        let path = asset_dir.join("pending.png");
-        fs::write(&path, b"staged").unwrap();
-        let staged = StagedAsset {
-            document_id: "closed-document".into(),
-            document_dir: fs::canonicalize(&document_dir).unwrap(),
-            path: path.clone(),
-        };
-
-        remove_staged_asset_file(&staged).unwrap();
-
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn staged_asset_cleanup_refuses_a_path_outside_the_document_directory() {
-        let dir = tempdir().unwrap();
-        let document_dir = dir.path().join("docs");
-        let outside_dir = dir.path().join("outside");
-        fs::create_dir_all(&document_dir).unwrap();
-        fs::create_dir_all(&outside_dir).unwrap();
-        let path = outside_dir.join("pending.png");
-        fs::write(&path, b"protected").unwrap();
-        let staged = StagedAsset {
-            document_id: "document".into(),
-            document_dir: fs::canonicalize(&document_dir).unwrap(),
-            path: path.clone(),
-        };
-
-        assert!(remove_staged_asset_file(&staged).is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"protected");
-    }
-
-    #[test]
-    fn selected_asset_copy_uses_the_same_validated_pipeline_as_drop_copy() {
-        let dir = tempdir().unwrap();
-        let document = dir.path().join("README.md");
-        let source = dir.path().join("replacement.png");
-        let png = b"\x89PNG\r\n\x1a\nvalid";
-        fs::write(&document, b"# README").unwrap();
-        fs::write(&source, png).unwrap();
-        let record = build_document_record(&document, None).unwrap();
-
-        let (copied, copied_path) = copy_image_source(&record, &source, "assets").unwrap();
-
-        assert_eq!(copied, "assets/replacement.png");
-        assert_eq!(fs::read(copied_path).unwrap(), png);
-    }
-
-    #[test]
-    fn image_target_range_patches_only_the_destination_and_preserves_title() {
-        let source = "![A](C:/tmp/a.png \"title\")";
-        let span = MappedSpan {
-            map_id: "image-1".into(),
-            kind: "image".into(),
-            source_byte_start: 0,
-            source_byte_end: source.len(),
-            attrs: Default::default(),
-        };
-        let range = image_target_byte_range(source, &span, "C:/tmp/a.png").unwrap();
-        let patched = format!(
-            "{}{}{}",
-            &source[..range.0],
-            "assets/a.png",
-            &source[range.1..]
-        );
-        assert_eq!(patched, "![A](assets/a.png \"title\")");
-    }
-
-    #[test]
-    fn generic_local_path_warnings_are_replaced_by_contextual_lint() {
-        let rendered = markdown::render(
-            "![Root](/assets/a.png)\n\n![Drive](C:/assets/b.png)",
-            "github",
-        );
-        let mut issues = rendered.issues;
-
-        remove_generic_local_path_warnings(&mut issues);
-
-        let absolute_targets: Vec<_> = issues
-            .iter()
-            .filter(|issue| issue.code == "path.absolute-local")
-            .filter_map(|issue| issue.map_id.as_deref())
-            .filter_map(|map_id| {
-                rendered
-                    .source_map
-                    .spans
-                    .iter()
-                    .find(|span| span.map_id == map_id)
-            })
-            .filter_map(|span| span.attrs.get("src").or_else(|| span.attrs.get("target")))
-            .filter_map(serde_json::Value::as_str)
-            .collect();
-
-        assert!(absolute_targets.is_empty());
-    }
-
-    #[test]
-    fn local_asset_candidate_allows_parent_links_inside_workspace() {
-        let dir = tempdir().unwrap();
-        let workspace = dir.path().join("workspace");
-        let document_dir = workspace.join("docs");
-        fs::create_dir_all(&document_dir).unwrap();
-        let candidate = local_asset_candidate(&document_dir, Some(&workspace), "../assets/a.png");
-        assert_eq!(candidate, Some(workspace.join("assets/a.png")));
-        assert!(local_asset_candidate(&document_dir, Some(&workspace), "../../a.png").is_none());
-    }
-
-    #[test]
-    fn consolidation_copies_images_and_patches_only_targets() {
-        let dir = tempdir().unwrap();
-        let workspace = dir.path().join("workspace");
-        let document_dir = workspace.join("docs");
-        fs::create_dir_all(workspace.join("assets")).unwrap();
-        fs::create_dir_all(&document_dir).unwrap();
-        let path = document_dir.join("README.md");
-        fs::write(&path, b"placeholder").unwrap();
-        let record = build_document_record(&path, None).unwrap();
-        let png = b"\x89PNG\r\n\x1a\nvalid";
-        fs::write(workspace.join("assets/source.png"), png).unwrap();
-        let source = "before\n![Shot](../assets/source.png \"keep this title\")\nafter";
-
-        let result = consolidate_source_image_references(
-            &record,
-            source,
-            "github",
-            "assets",
-            Some(&workspace),
-        )
-        .unwrap();
-
-        assert_eq!(
-            result.source,
-            "before\n![Shot](assets/source.png \"keep this title\")\nafter"
-        );
-        assert_eq!(result.copied, vec!["assets/source.png"]);
-        assert!(result.missing.is_empty());
-        assert!(result.skipped.is_empty());
-        assert_eq!(
-            fs::read(document_dir.join("assets/source.png")).unwrap(),
-            png
-        );
-    }
-
-    #[test]
-    fn workspace_tree_hides_directories_without_supported_markdown_files() {
-        let dir = tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("notes")).unwrap();
-        fs::create_dir_all(dir.path().join("assets")).unwrap();
-        fs::write(dir.path().join("notes/keep.md"), b"# Keep").unwrap();
-        fs::write(dir.path().join("assets/image.png"), b"not markdown").unwrap();
-
-        let mut count = 0;
-        let mut warnings = Vec::new();
-        let tree = build_tree(dir.path(), dir.path(), 0, 3, &mut count, &mut warnings);
-        assert_eq!(tree.children.len(), 1);
-        assert_eq!(tree.children[0].name, "notes");
-        assert_eq!(tree.children[0].children[0].name, "keep.md");
+        save_record(&record, &revision_for(&original), "b").unwrap();
+        assert!(!dir.path().join(".markdown-desktop-id").exists());
+        assert_eq!(fs::read(&path).unwrap(), b"b");
     }
 }

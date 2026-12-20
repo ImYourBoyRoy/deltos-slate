@@ -16,7 +16,7 @@ const fixture = {
   },
 };
 fixture.saved = fixture.source;
-const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const escapeHtml = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 async function render(source: string): Promise<RenderedSource> {
   const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source)))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
   const spans = [];
@@ -26,7 +26,7 @@ async function render(source: string): Promise<RenderedSource> {
     const heading = text.startsWith('# '); const mapId = `fixture-${from}`;
     const line = source.slice(0, from).split('\n').length;
     spans.push({ mapId, kind: heading ? 'heading' : 'paragraph', sourceByteStart: new TextEncoder().encode(source.slice(0, from)).length, sourceByteEnd: new TextEncoder().encode(source.slice(0, from + text.length)).length, attrs: heading ? { level: 1 } : {} });
-    html.push(`<${heading ? 'h1' : 'p'} data-sourcepos="${line}:1-${line}:${text.length}">${escape(heading ? text.slice(2) : text)}</${heading ? 'h1' : 'p'}>`);
+    html.push(`<${heading ? 'h1' : 'p'} data-sourcepos="${line}:1-${line}:${text.length}">${escapeHtml(heading ? text.slice(2) : text)}</${heading ? 'h1' : 'p'}>`);
   }
   return { html: html.join(''), headings: [{ level: 1, text: 'Review fixture', slug: 'review-fixture' }], links: [], issues: [], sourceMap: { version: 1, sourceHash: `sha256:${hash}`, spans } };
 }

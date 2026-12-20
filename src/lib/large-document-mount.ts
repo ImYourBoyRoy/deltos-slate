@@ -201,9 +201,8 @@ export async function mountRenderedHtml(
   let batchStarted = performance.now();
   let yieldedChunks = 0;
 
-  for (let index = 0; index < fragments.length; index += 1) {
+  for (const [index, fragmentHtml] of fragments.entries()) {
     if (!isCurrent()) return null;
-    const fragmentHtml = fragments[index];
     const template = document.createElement('template');
     template.innerHTML = inertMediaHtml(fragmentHtml);
     batch.append(template.content);

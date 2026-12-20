@@ -3,13 +3,16 @@ all-features = true
 
 [advisories]
 version = 2
+# Scoped to direct dependencies: the only transitive unmaintained crates today
+# are Linux-only zbus_names/zvariant/zvariant_derive pulled in by Tauri itself
+# (RUSTSEC-2026-0370/0371/0372, no fixed release); `cargo audit` still lists them.
 unmaintained = "workspace"
 yanked = "deny"
-unsound = "workspace"
+unsound = "all"
 
 [bans]
 multiple-versions = "warn"
-wildcards = "allow"
+wildcards = "deny"
 highlight = "all"
 
 [licenses]
@@ -20,6 +23,8 @@ allow = [
   "Apache-2.0",
   "BSD-2-Clause",
   "BSD-3-Clause",
+  # Boost Software License 1.0: permissive; pulled in by notify 9 (xxhash-rust).
+  "BSL-1.0",
   "CDLA-Permissive-2.0",
   "CC0-1.0",
   "ISC",

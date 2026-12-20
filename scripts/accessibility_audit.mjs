@@ -1,118 +1,236 @@
 #!/usr/bin/env node
-
+// ./scripts/accessibility_audit.mjs
+/**
+ * Static accessibility audit of the Svelte sources.
+ *
+ * Every `.svelte` file under `src/` is parsed with the real `svelte/compiler`
+ * AST (never regular expressions over markup), so multi-line tags, `=>` inside
+ * event expressions, and nested template blocks are handled by the parser.
+ *
+ * Per-element rules: explicit `<button type>`, `<img>` alt or aria-hidden,
+ * `role="tab"` needs `aria-selected`, and modal `role="dialog"` /
+ * `role="alertdialog"` need `aria-modal` and `tabindex`. A spread attribute
+ * may supply any attribute, so an element with `{...props}` is not flagged.
+ *
+ * Project contracts (keyboard handling, inert hidden source pane, focus-visible
+ * styling) are asserted against the AST/CSS AST as well.
+ *
+ * Exit code: 0 when clean, 1 with one `path:line:column: message` per finding
+ * on stderr. Usage: node scripts/accessibility_audit.mjs
+ */
 import { readdir, readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse, parseCss } from 'svelte/compiler';
 
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const sourceRoot = join(projectRoot, 'src');
-const files = [];
+const MODAL_ROLES = new Set(['dialog', 'alertdialog']);
 
-async function walk(directory) {
+function lineColumn(source, offset) {
+  let line = 1;
+  let lineStart = 0;
+  for (let index = 0; index < offset && index < source.length; index += 1) {
+    if (source[index] === '\n') {
+      line += 1;
+      lineStart = index + 1;
+    }
+  }
+  return `${line}:${offset - lineStart + 1}`;
+}
+
+/** Find a named attribute on an element-like node (directives are ignored). */
+function attribute(node, name) {
+  return node.attributes?.find((candidate) => candidate.type === 'Attribute' && candidate.name === name);
+}
+
+const hasSpread = (node) => node.attributes?.some((candidate) => candidate.type === 'SpreadAttribute') ?? false;
+
+/** The attribute's value when it is a plain string, otherwise `undefined`. */
+function staticValue(attr) {
+  if (!attr) return undefined;
+  if (attr.value === true) return '';
+  const parts = Array.isArray(attr.value) ? attr.value : [attr.value];
+  if (parts.every((part) => part.type === 'Text')) return parts.map((part) => part.data).join('');
+  return undefined;
+}
+
+/** Source text of a single `{expression}` attribute value, trimmed. */
+function expressionText(source, attr) {
+  if (!attr || attr.value === true) return undefined;
+  const parts = Array.isArray(attr.value) ? attr.value : [attr.value];
+  if (parts.length !== 1 || parts[0].type !== 'ExpressionTag') return undefined;
+  return source.slice(parts[0].expression.start, parts[0].expression.end).trim();
+}
+
+function parseSvelte(source, filename) {
+  return parse(source, { modern: true, filename });
+}
+
+/**
+ * Depth-first walk over every AST node (any object with a string `type`).
+ * `svelte/compiler` no longer ships a walker, and the project deliberately
+ * adds no dependency for one; this also visits nodes nested in blocks,
+ * snippets, and expressions, which keeps the audit from missing markup.
+ */
+function walkNodes(root, visit) {
+  const seen = new WeakSet();
+  const step = (value) => {
+    if (!value || typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) step(item);
+      return;
+    }
+    if (typeof value.type === 'string') visit(value);
+    for (const [key, child] of Object.entries(value)) {
+      if (key !== 'metadata') step(child);
+    }
+  };
+  step(root);
+}
+
+const ELEMENT_TYPES = new Set(['RegularElement', 'SvelteElement', 'SvelteWindow', 'SvelteDocument', 'SvelteBody', 'Component']);
+
+/** Run `visit(node)` for every element-like template node in a parsed file. */
+function walkElements(ast, visit) {
+  walkNodes(ast.fragment, (node) => {
+    if (ELEMENT_TYPES.has(node.type)) visit(node);
+  });
+}
+
+/**
+ * Per-element findings for one Svelte source string. Returns
+ * `['path:line:column: message', ...]`.
+ */
+export function auditSvelteSource(source, relativePath) {
+  const failures = [];
+  const report = (node, message) => failures.push(`${relativePath}:${lineColumn(source, node.start)}: ${message}`);
+  let ast;
+  try {
+    ast = parseSvelte(source, relativePath);
+  } catch (error) {
+    return [`${relativePath}: could not be parsed by svelte/compiler: ${error instanceof Error ? error.message : error}`];
+  }
+  walkElements(ast, (node) => {
+    if (node.type !== 'RegularElement') return;
+    const spread = hasSpread(node);
+    if (node.name === 'button' && !attribute(node, 'type') && !spread) {
+      report(node, 'button is missing an explicit type');
+    }
+    if (node.name === 'img' && !attribute(node, 'alt') && !attribute(node, 'aria-hidden') && !spread) {
+      report(node, 'image is missing alt or aria-hidden');
+    }
+    const role = staticValue(attribute(node, 'role'));
+    if (role === 'tab' && !attribute(node, 'aria-selected') && !spread) {
+      report(node, 'tab is missing aria-selected');
+    }
+    if (MODAL_ROLES.has(role) && !spread && (!attribute(node, 'aria-modal') || !attribute(node, 'tabindex'))) {
+      report(node, `${role} is missing modal focus metadata (aria-modal and tabindex)`);
+    }
+  });
+  return failures;
+}
+
+/** True when some element in `ast` satisfies `predicate(node)`. */
+function someElement(ast, predicate) {
+  let found = false;
+  walkElements(ast, (node) => {
+    if (!found && predicate(node)) found = true;
+  });
+  return found;
+}
+
+function hasSelector(cssAst, type, pseudo) {
+  let found = false;
+  walkNodes(cssAst, (node) => {
+    if (node.type !== 'ComplexSelector') return;
+    for (const part of node.children) {
+      const names = part.selectors.map((selector) => `${selector.type}:${selector.name}`);
+      if (names.includes(`TypeSelector:${type}`) && names.includes(`PseudoClassSelector:${pseudo}`)) found = true;
+    }
+  });
+  return found;
+}
+
+/**
+ * Project keyboard/accessibility contracts. `files` maps a project-relative
+ * path to `{ source, ast }` for each parsed Svelte file; `stylesheets` is a list
+ * of `{ path, source }` CSS files.
+ */
+export function auditContracts(files, stylesheets) {
+  const failures = [];
+  const handler = (source, node, eventName, identifier) => expressionText(source, attribute(node, eventName)) === identifier;
+  const anyFile = (predicate) => [...files].some(([path, entry]) => predicate(path, entry));
+  const fileEntry = (suffix) => [...files].find(([path]) => path.replaceAll('\\', '/').endsWith(suffix))?.[1];
+
+  const app = fileEntry('src/App.svelte');
+  if (!app || !someElement(app.ast, (node) => node.type === 'SvelteWindow' && handler(app.source, node, 'onkeydown', 'handleKeydown'))) {
+    failures.push('App.svelte: missing keyboard/accessibility contract <svelte:window onkeydown={handleKeydown}>');
+  }
+  const contextMenu = fileEntry('src/components/ContextMenu.svelte');
+  if (!contextMenu || !someElement(contextMenu.ast, (node) => handler(contextMenu.source, node, 'onkeydown', 'onKeydown'))) {
+    failures.push('ContextMenu.svelte: missing keyboard/accessibility contract onkeydown={onKeydown}');
+  }
+  if (!anyFile((_path, { source, ast }) => someElement(ast, (node) => handler(source, node, 'onkeydown', 'onTablistKeydown')))) {
+    failures.push('Workspace/inspector components: missing keyboard/accessibility contract onkeydown={onTablistKeydown}');
+  }
+  const surface = fileEntry('src/components/DocumentSurface.svelte');
+  const hiddenSourcePane = (source, node) => expressionText(source, attribute(node, 'aria-hidden')) === '!sourceViewVisible'
+    && expressionText(source, attribute(node, 'inert')) === '!sourceViewVisible';
+  if (!surface || !someElement(surface.ast, (node) => hiddenSourcePane(surface.source, node))) {
+    failures.push('DocumentSurface.svelte: missing keyboard/accessibility contract aria-hidden={!sourceViewVisible} inert={!sourceViewVisible}');
+  }
+  const focusStyled = stylesheets.some(({ path, source }) => {
+    try {
+      return hasSelector(parseCss(source), 'button', 'focus-visible');
+    } catch (error) {
+      failures.push(`${path}: could not be parsed as CSS: ${error instanceof Error ? error.message : error}`);
+      return false;
+    }
+  });
+  if (!focusStyled) failures.push('src/styles: missing keyboard/accessibility contract button:focus-visible');
+  return failures;
+}
+
+async function collect(directory, extension, found = []) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const full = join(directory, entry.name);
-    if (entry.isDirectory()) await walk(full);
-    else if (entry.name.endsWith('.svelte')) files.push(full);
+    if (entry.isDirectory()) await collect(full, extension, found);
+    else if (entry.name.endsWith(extension)) found.push(full);
   }
-}
-await walk(sourceRoot);
-
-const failures = [];
-function tagCloseIndex(value) {
-  let quote = '';
-  let braceDepth = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    const character = value[index];
-    if (quote) {
-      if (character === '\\') {
-        index += 1;
-      } else if (character === quote) {
-        quote = '';
-      }
-      continue;
-    }
-    if (character === '"' || character === "'" || character === '`') {
-      quote = character;
-      continue;
-    }
-    if (character === '{') {
-      braceDepth += 1;
-      continue;
-    }
-    if (character === '}') {
-      braceDepth = Math.max(0, braceDepth - 1);
-      continue;
-    }
-    if (character === '>' && braceDepth === 0) return index;
-  }
-  return -1;
+  return found;
 }
 
-function openingTags(source, tagName) {
-  const tags = [];
-  let current = '';
-  const startPattern = tagName ? new RegExp(`<${tagName}\\b`) : /<[A-Za-z][A-Za-z0-9:-]*\\b/;
-  for (const line of source.split(/\r?\n/)) {
-    let remainder = line;
-    while (remainder || current) {
-      if (!current) {
-        const match = startPattern.exec(remainder);
-        if (!match || match.index === undefined) break;
-        current = remainder.slice(match.index);
-      } else {
-        current += `\n${remainder}`;
-      }
-      // Svelte event expressions contain `=>`; do not mistake that arrow for
-      // the end of an HTML opening tag. A real tag close has a `>` not preceded
-      // by `=`.
-      const close = tagCloseIndex(current);
-      if (close < 0) {
-        remainder = '';
-        break;
-      }
-      const end = close + 1;
-      tags.push(current.slice(0, end));
-      remainder = current.slice(end);
-      current = '';
+/** Audit the whole project. Returns `{ failures, fileCount }`. */
+export async function auditProject(root = projectRoot) {
+  const sourceRoot = join(root, 'src');
+  const svelteFiles = (await collect(sourceRoot, '.svelte')).sort();
+  const failures = [];
+  const parsed = new Map();
+  for (const file of svelteFiles) {
+    const source = await readFile(file, 'utf8');
+    const path = relative(root, file).replaceAll('\\', '/');
+    failures.push(...auditSvelteSource(source, path));
+    try {
+      parsed.set(path, { source, ast: parseSvelte(source, path) });
+    } catch {
+      // Already reported by auditSvelteSource.
     }
   }
-  if (current) tags.push(current);
-  return tags;
+  const stylesheets = [];
+  for (const file of (await collect(sourceRoot, '.css')).sort()) {
+    stylesheets.push({ path: relative(root, file).replaceAll('\\', '/'), source: await readFile(file, 'utf8') });
+  }
+  failures.push(...auditContracts(parsed, stylesheets));
+  return { failures, fileCount: svelteFiles.length };
 }
 
-for (const file of files) {
-  const source = await readFile(file, 'utf8');
-  const relative = file.slice(projectRoot.length + 1);
-  // The project uses Svelte expressions such as `onclick={() => ...}` where
-  // `=>` contains a literal `>`; line-based checks avoid treating that as the
-  // end of an HTML tag while still covering the one-line interactive markup.
-  for (const tag of openingTags(source, 'button')) {
-    if (!/\btype\s*=/.test(tag)) failures.push(`${relative}: button is missing an explicit type`);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { failures, fileCount } = await auditProject();
+  if (failures.length) {
+    console.error(failures.join('\n'));
+    console.error(`\nAccessibility source audit failed: ${failures.length} finding(s) in ${fileCount} Svelte files.`);
+    process.exit(1);
   }
-  for (const tag of openingTags(source, 'img')) {
-    if (!/\balt\s*=|aria-hidden\s*=/.test(tag)) failures.push(`${relative}: image is missing alt or aria-hidden`);
-  }
-  for (const tag of openingTags(source, '')) {
-    if (/\brole="tab"/.test(tag) && !/aria-selected\s*=/.test(tag)) failures.push(`${relative}: tab is missing aria-selected`);
-    if (/\brole="dialog"/.test(tag) && (!/aria-modal\s*=/.test(tag) || !/tabindex\s*=/.test(tag))) failures.push(`${relative}: dialog is missing modal focus metadata`);
-  }
+  console.log(`Accessibility source audit passed: ${fileCount} Svelte files checked.`);
 }
-
-const app = await readFile(join(sourceRoot, 'App.svelte'), 'utf8');
-const componentSource = (await Promise.all(files.map((file) => readFile(file, 'utf8')))).join('\n');
-const shellStyles = await readFile(join(sourceRoot, 'styles', 'app-shell.css'), 'utf8');
-for (const [owner, source, required] of [
-  ['App.svelte', app, '<svelte:window onkeydown={handleKeydown}'],
-  ['ContextMenu.svelte', componentSource, 'onkeydown={onKeydown}'],
-  ['Workspace/inspector components', componentSource, 'onkeydown={onTablistKeydown}'],
-  ['DocumentSurface.svelte', componentSource, 'aria-hidden={!sourceViewVisible} inert={!sourceViewVisible}'],
-  ['src/styles/app-shell.css', shellStyles, 'button:focus-visible'],
-]) {
-  if (!source.includes(required)) failures.push(`${owner}: missing keyboard/accessibility contract ${required}`);
-}
-
-if (failures.length) {
-  console.error(failures.join('\n'));
-  process.exit(1);
-}
-console.log(`Accessibility source audit passed: ${files.length} Svelte files checked.`);

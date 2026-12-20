@@ -15,27 +15,52 @@ function isCrlf(lineEnding: EditorLineEnding): boolean {
   return lineEnding === 'CRLF' || lineEnding === '\r\n';
 }
 
+/**
+ * Positions of every CR that belongs to a CRLF pair, ascending. Cached for the
+ * most recent source string so batches of conversions (find highlights, hover,
+ * completions) cost one scan plus a binary search per offset instead of an
+ * O(document) walk each.
+ */
+let indexedSource: string | undefined;
+let indexedCrlfPositions: number[] = [];
+
+function crlfPositions(source: string): number[] {
+  if (indexedSource === source) return indexedCrlfPositions;
+  const positions: number[] = [];
+  let index = source.indexOf('\r\n');
+  while (index >= 0) {
+    positions.push(index);
+    index = source.indexOf('\r\n', index + 2);
+  }
+  indexedSource = source;
+  indexedCrlfPositions = positions;
+  return positions;
+}
+
+/** Number of entries in the ascending `values` that are strictly below `limit`. */
+function countBelow(values: readonly number[], limit: (index: number) => number, bound: number): number {
+  let low = 0;
+  let high = values.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (limit(middle) < bound) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 /** Count how many authored UTF-16 units collapse when mapped into the editor. */
 export function sourceOffsetToEditorOffset(
   source: string,
   sourceOffset: number,
   lineEnding: EditorLineEnding,
 ): number {
-  if (!isCrlf(lineEnding)) {
-    return clampOffset(source.length, sourceOffset);
-  }
   const target = clampOffset(source.length, sourceOffset);
-  let editorOffset = 0;
-  for (let index = 0; index < target; index += 1) {
-    if (source[index] === '\r' && source[index + 1] === '\n') {
-      // The CR is omitted from the editor; the LF still occupies one slot.
-      // If the source caret sits between CR and LF, keep it on the editor newline.
-      if (index + 1 === target) return editorOffset;
-      continue;
-    }
-    editorOffset += 1;
-  }
-  return editorOffset;
+  if (!isCrlf(lineEnding)) return target;
+  // Every CRLF contributes one editor slot (its LF). A caret between CR and LF
+  // lands on that editor newline, which is what discounting the CR yields.
+  const positions = crlfPositions(source);
+  return target - countBelow(positions, (index) => positions[index] ?? 0, target);
 }
 
 /** Expand an editor UTF-16 offset back into authored source coordinates. */
@@ -47,19 +72,15 @@ export function editorOffsetToSourceOffset(
   if (!isCrlf(lineEnding)) {
     return clampOffset(source.length, editorOffset);
   }
-  const target = Math.max(0, editorOffset);
-  let editor = 0;
-  let index = 0;
-  while (index < source.length && editor < target) {
-    if (source[index] === '\r' && source[index + 1] === '\n') {
-      editor += 1;
-      index += 2;
-      continue;
-    }
-    editor += 1;
-    index += 1;
-  }
-  return index;
+  if (Number.isNaN(editorOffset) || editorOffset <= 0) return 0;
+  if (!Number.isFinite(editorOffset)) return source.length;
+  const target = Math.ceil(editorOffset);
+  // A CRLF pair is consumed once its editor position (source position minus
+  // the pairs before it) lies below the target; each consumed pair adds one
+  // authored unit.
+  const positions = crlfPositions(source);
+  const consumed = countBelow(positions, (index) => (positions[index] ?? 0) - index, target);
+  return Math.min(source.length, target + consumed);
 }
 
 export function sourceSelectionToEditorSelection(

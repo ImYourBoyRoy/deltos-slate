@@ -9,8 +9,7 @@ export function paintSelectionRanges(elements: Array<{ element: HTMLElement; sel
   for (const { element, selection } of elements) {
     const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     let offset = 0;
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const length = node.textContent?.length ?? 0;
       // Generated controls remain part of the owner's textContent, so keep
       // them in the coordinate walk even though their labels must not be

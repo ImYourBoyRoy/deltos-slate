@@ -54,9 +54,9 @@ export function createBlockControls(options: BlockControlsOptions): BlockControl
     active: boolean;
     nativeStarted: boolean;
     dropBounds: Array<{ block: HTMLElement; rect: DOMRect }>;
-    preview?: HTMLElement;
-    targetMapId?: string;
-    position?: 'before' | 'after';
+    preview?: HTMLElement | undefined;
+    targetMapId?: string | undefined;
+    position?: 'before' | 'after' | undefined;
   };
   let pointerDrag: PointerDrag | undefined;
   const blocksByMapId = new Map(

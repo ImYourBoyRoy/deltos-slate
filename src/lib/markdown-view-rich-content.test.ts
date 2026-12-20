@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { commitRichContentReplacement, type RichContentContext } from './markdown-view-rich-content';
 

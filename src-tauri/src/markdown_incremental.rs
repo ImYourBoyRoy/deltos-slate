@@ -3,6 +3,7 @@ use comrak::Options;
 use comrak::html::Anchorizer;
 use comrak::nodes::{AstNode, NodeValue};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use url::Url;
 
 use crate::markdown_source_map::{line_starts, node_range};
@@ -69,6 +70,22 @@ pub(crate) fn markdown_sanitizer() -> ammonia::Builder<'static> {
         ],
     );
     sanitizer.add_tag_attributes("source", ["src", "type"]);
+    // Provider embeds are enforced by Ammonia itself while it walks the parsed
+    // DOM, not by scanning the raw markup. Every iframe attribute is judged on
+    // its parsed name and value, so tricks such as `data-src=`, duplicate
+    // attributes, odd quoting, or `>` inside a value cannot sneak a frame
+    // through.
+    sanitizer.attribute_filter(|element, attribute, value| {
+        if element != "iframe" {
+            return Some(Cow::Borrowed(value));
+        }
+        match attribute {
+            "src" => approved_embed_url(value).map(Cow::Owned),
+            "allow" => constrained_iframe_allow(value).map(Cow::Owned),
+            _ => Some(Cow::Borrowed(value)),
+        }
+    });
+    sanitizer.set_tag_attribute_value("iframe", "sandbox", IFRAME_SANDBOX);
     sanitizer.add_tag_attributes(
         "iframe",
         [
@@ -111,77 +128,134 @@ pub(crate) fn markdown_sanitizer() -> ammonia::Builder<'static> {
     sanitizer
 }
 
-fn allowed_embed_url(value: &str) -> bool {
-    let Ok(url) = Url::parse(value.trim()) else {
-        return false;
-    };
-    if url.scheme() != "https" {
-        return false;
+/// Sandbox applied to every surviving iframe. Provider players need script
+/// execution and their own origin; they get no top-navigation, form, modal,
+/// or pointer-lock rights.
+const IFRAME_SANDBOX: &str = "allow-scripts allow-same-origin allow-presentation allow-popups";
+
+/// Permissions-policy features a provider embed may request.
+const ALLOWED_IFRAME_FEATURES: &[&str] = &[
+    "accelerometer",
+    "autoplay",
+    "clipboard-write",
+    "encrypted-media",
+    "fullscreen",
+    "gyroscope",
+    "picture-in-picture",
+    "web-share",
+];
+
+/// Returns the normalised URL when it is an approved provider embed. The
+/// normalised form is what gets emitted, so the value that was checked is the
+/// value the browser sees.
+fn approved_embed_url(value: &str) -> Option<String> {
+    let url = Url::parse(value.trim()).ok()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
     }
-    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let host = url.host_str()?.to_ascii_lowercase();
     let path = url.path();
-    (matches!(
+    let approved = (matches!(
         host.as_str(),
         "www.youtube-nocookie.com" | "www.youtube.com"
     ) && path.starts_with("/embed/"))
         || (host == "player.vimeo.com" && path.starts_with("/video/"))
         || (matches!(host.as_str(), "drive.google.com" | "www.drive.google.com")
             && path.starts_with("/file/")
-            && path.ends_with("/preview"))
+            && path.ends_with("/preview"));
+    approved.then(|| url.to_string())
 }
 
-fn html_attribute(markup: &str, name: &str) -> Option<String> {
-    let lower = markup.to_ascii_lowercase();
-    let needle = format!("{name}=");
-    let start = lower.find(&needle)? + needle.len();
-    let value = markup[start..].trim_start();
-    if let Some(quoted) = value.strip_prefix('"') {
-        return quoted.split('"').next().map(str::to_owned);
-    }
-    if let Some(quoted) = value.strip_prefix('\'') {
-        return quoted.split('\'').next().map(str::to_owned);
-    }
-    Some(value.split([' ', '\t', '\r', '\n', '>']).next()?.to_owned())
+/// Keep only plain, allow-listed feature names from an iframe `allow`
+/// attribute; origins and unknown features are dropped.
+fn constrained_iframe_allow(value: &str) -> Option<String> {
+    let kept = value
+        .split(';')
+        .map(|directive| directive.trim().to_ascii_lowercase())
+        .filter(|directive| ALLOWED_IFRAME_FEATURES.contains(&directive.as_str()))
+        .collect::<Vec<_>>();
+    (!kept.is_empty()).then(|| kept.join("; "))
 }
 
-/// Keep provider embeds narrow even though raw HTML is enabled for other safe
-/// Markdown features. CSP is a second boundary; this output boundary also
-/// keeps exported/sanitized HTML from retaining arbitrary remote frames.
-fn strip_unapproved_iframes(raw: &str) -> String {
-    let lower = raw.to_ascii_lowercase();
-    let mut output = String::with_capacity(raw.len());
+/// Sanitize and then drop every iframe that lost its `src` to the filter.
+fn sanitize_fragment(sanitizer: &ammonia::Builder<'static>, raw: &str) -> String {
+    drop_srcless_iframes(&sanitizer.clean(raw).to_string())
+}
+
+/// Post-process Ammonia's canonical serialisation: every attribute is written
+/// as ` name="value"` with `"` escaped, text is escaped, and tag names are
+/// lowercase. That makes a literal `<iframe` in the output always a real tag,
+/// so a small exact scan is safe here (unlike on untrusted raw input). Frames
+/// without an approved `src` are removed with their content; approved frames
+/// are re-emitted with empty content.
+fn drop_srcless_iframes(clean: &str) -> String {
+    let mut output = String::with_capacity(clean.len());
     let mut cursor = 0;
-    while let Some(relative_start) = lower[cursor..].find("<iframe") {
-        let start = cursor + relative_start;
+    while let Some(relative) = clean[cursor..].find("<iframe") {
+        let start = cursor + relative;
         let after_name = start + "<iframe".len();
-        if !matches!(
-            lower.as_bytes().get(after_name),
-            Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')
-        ) {
+        output.push_str(&clean[cursor..start]);
+        if !matches!(clean.as_bytes().get(after_name), Some(b' ' | b'>')) {
+            output.push_str("<iframe");
             cursor = after_name;
             continue;
         }
-        let Some(relative_end) = lower[after_name..].find('>') else {
-            output.push_str(&raw[cursor..]);
+        let Some((tag_end, has_src)) = scan_canonical_tag(clean, after_name) else {
+            // Malformed: drop the rest rather than guess where the tag ends.
             return output;
         };
-        let tag_end = after_name + relative_end;
-        let tag = &raw[start..=tag_end];
-        output.push_str(&raw[cursor..start]);
-        if html_attribute(tag, "src").is_some_and(|src| allowed_embed_url(&src)) {
-            output.push_str(tag);
-            cursor = tag_end + 1;
-            continue;
-        }
         let content_start = tag_end + 1;
-        if let Some(relative_close) = lower[content_start..].find("</iframe>") {
-            cursor = content_start + relative_close + "</iframe>".len();
-        } else {
-            cursor = content_start;
+        let close = clean[content_start..]
+            .find("</iframe>")
+            .map(|index| content_start + index + "</iframe>".len());
+        if has_src {
+            output.push_str(&clean[start..=tag_end]);
+            output.push_str("</iframe>");
+        }
+        match close {
+            Some(end) => cursor = end,
+            None => return output,
         }
     }
-    output.push_str(&raw[cursor..]);
+    output.push_str(&clean[cursor..]);
     output
+}
+
+/// Walk ` name="value"` pairs from `position` (just after the tag name) and
+/// return the index of the closing `>` plus whether a `src` attribute exists.
+fn scan_canonical_tag(markup: &str, mut position: usize) -> Option<(usize, bool)> {
+    let bytes = markup.as_bytes();
+    let mut has_src = false;
+    loop {
+        match bytes.get(position)? {
+            b'>' => return Some((position, has_src)),
+            b' ' => position += 1,
+            _ => {
+                let name_start = position;
+                while !matches!(bytes.get(position)?, b'=' | b' ' | b'>') {
+                    position += 1;
+                }
+                if &markup[name_start..position] == "src" {
+                    has_src = true;
+                }
+                if bytes[position] == b'=' {
+                    position += 1;
+                    if *bytes.get(position)? != b'"' {
+                        return None;
+                    }
+                    position += 1;
+                    while *bytes.get(position)? != b'"' {
+                        position += 1;
+                    }
+                    position += 1;
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn block_content_hash(
@@ -333,8 +407,7 @@ fn format_and_sanitize_block<'a>(
 ) -> String {
     let mut raw = String::new();
     comrak::format_html(node, options, &mut raw).expect("writing to String cannot fail");
-    let raw = strip_unapproved_iframes(&raw);
-    sanitizer.clean(&raw).to_string()
+    sanitize_fragment(sanitizer, &raw)
 }
 
 fn escaped_html_text(value: &str) -> String {
@@ -373,15 +446,14 @@ fn format_and_sanitize_heading_block<'a>(
     fragment_options.extension.header_id_prefix = None;
     let mut raw = String::new();
     comrak::format_html(node, &fragment_options, &mut raw).expect("writing to String cannot fail");
-    let mut raw = strip_unapproved_iframes(&raw);
     let Some(tag_start) = raw.find("<h") else {
-        return sanitizer.clean(&raw).to_string();
+        return sanitize_fragment(sanitizer, &raw);
     };
     let Some(level) = raw.as_bytes().get(tag_start + 2).copied() else {
-        return sanitizer.clean(&raw).to_string();
+        return sanitize_fragment(sanitizer, &raw);
     };
     if !(b'1'..=b'6').contains(&level) {
-        return sanitizer.clean(&raw).to_string();
+        return sanitize_fragment(sanitizer, &raw);
     }
     let opening_attributes = format!(" id=\"{}{}\"", prefix, id,);
     raw.insert_str(tag_start + 3, &opening_attributes);
@@ -389,14 +461,14 @@ fn format_and_sanitize_heading_block<'a>(
     let level = level as char;
     let closing = format!("</h{level}>");
     let Some(closing_start) = raw.rfind(&closing) else {
-        return sanitizer.clean(&raw).to_string();
+        return sanitize_fragment(sanitizer, &raw);
     };
     let escaped_text = escaped_html_text(&heading_text);
     let anchor = format!(
         "<a href=\"#{href_prefix}{id}\" aria-label=\"Link to heading '{escaped_text}'\" data-heading-content=\"{escaped_text}\" class=\"anchor\"></a>",
     );
     raw.insert_str(closing_start, &anchor);
-    sanitizer.clean(&raw).to_string()
+    sanitize_fragment(sanitizer, &raw)
 }
 
 fn full_document_html<'a>(
@@ -408,8 +480,7 @@ fn full_document_html<'a>(
     let mut raw_html = String::new();
     comrak::format_html(root, options, &mut raw_html).expect("writing to String cannot fail");
     let sanitizer = markdown_sanitizer();
-    let raw_html = strip_unapproved_iframes(&raw_html);
-    let html = sanitizer.clean(&raw_html).to_string();
+    let html = sanitize_fragment(&sanitizer, &raw_html);
     (
         html,
         BlockRenderCache {

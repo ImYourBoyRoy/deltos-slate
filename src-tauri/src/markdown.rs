@@ -1166,6 +1166,80 @@ mod tests {
         assert!(rendered.html.contains("<iframe"));
     }
 
+    fn iframe_html(markup: &str) -> String {
+        render(markup, "github").html
+    }
+
+    #[test]
+    fn iframe_data_src_decoy_cannot_smuggle_an_unapproved_src() {
+        let html = iframe_html(
+            "<iframe data-src=\"https://www.youtube-nocookie.com/embed/abc\" src=\"https://evil.example/x\"></iframe>",
+        );
+        assert!(!html.contains("evil.example"), "{html}");
+        assert!(!html.contains("<iframe"), "{html}");
+        assert!(!html.contains("data-src"), "{html}");
+    }
+
+    #[test]
+    fn iframe_quote_case_and_whitespace_variants_are_rejected() {
+        for payload in [
+            "<IFRAME SRC=\"https://evil.example/x\"></IFRAME>",
+            "<iframe src='https://evil.example/x' title='https://www.youtube.com/embed/ok'></iframe>",
+            "<iframe src=https://evil.example/x></iframe>",
+            "<iframe\n  src\n=\n\"https://evil.example/x\"\n></iframe>",
+            "<iframe\tSrC = 'https://evil.example/x'></iframe>",
+            "<iframe title=\"a>src=https://www.youtube.com/embed/ok\" src=\"https://evil.example/x\"></iframe>",
+            "<iframe src=\"https://www.youtube.com@evil.example/embed/x\"></iframe>",
+            "<iframe src=\"https://www.youtube.com:8443/embed/x\"></iframe>",
+            "<iframe src=\"http://www.youtube.com/embed/x\"></iframe>",
+            "<iframe src=\"https://www.youtube.com.evil.example/embed/x\"></iframe>",
+            "<iframe src=\"https://evil.example/x\" src=\"https://www.youtube.com/embed/ok\"></iframe>",
+            "<iframe srcdoc=\"<script>alert(1)</script>\"></iframe>",
+            "<iframe src=\"javascript:alert(1)\"></iframe>",
+        ] {
+            let html = iframe_html(payload);
+            assert!(!html.contains("evil.example"), "{payload} => {html}");
+            assert!(
+                !html.to_ascii_lowercase().contains("<iframe"),
+                "{payload} => {html}"
+            );
+            assert!(!html.contains("srcdoc"), "{payload} => {html}");
+            assert!(!html.contains("javascript:"), "{payload} => {html}");
+        }
+    }
+
+    #[test]
+    fn approved_iframe_gets_a_forced_sandbox_and_constrained_allow() {
+        let html = iframe_html(
+            "<iframe src=\"https://www.youtube-nocookie.com/embed/abc\" sandbox=\"allow-top-navigation allow-forms\" allow=\"autoplay; camera; microphone *; Fullscreen\" srcdoc=\"x\" allowfullscreen></iframe>",
+        );
+        assert!(html.contains("<iframe"), "{html}");
+        assert!(
+            html.contains("https://www.youtube-nocookie.com/embed/abc"),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "sandbox=\"allow-scripts allow-same-origin allow-presentation allow-popups\""
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("allow-top-navigation"), "{html}");
+        assert!(!html.contains("allow-forms"), "{html}");
+        assert!(html.contains("allow=\"autoplay; fullscreen\""), "{html}");
+        assert!(!html.contains("camera"), "{html}");
+        assert!(!html.contains("srcdoc"), "{html}");
+    }
+
+    #[test]
+    fn approved_iframe_content_is_not_kept() {
+        let html = iframe_html(
+            "<iframe src=\"https://player.vimeo.com/video/1\"><iframe src=\"https://evil.example/\"></iframe>",
+        );
+        assert!(html.contains("player.vimeo.com/video/1"), "{html}");
+        assert!(!html.contains("evil.example"), "{html}");
+    }
+
     #[test]
     fn ammonia_covers_gfm_disallowed_raw_html_tags() {
         // GFM tagfilter blacklist (title, textarea, style, xmp, iframe, noembed,

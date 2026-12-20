@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { attachSourceMapIds } from './source-map';
 import { measureRenderCommitStrategies } from './markdown-view-dom-commit';
+import { defined } from '../test-support';
 import type { SourceMap } from './types';
 
 const runBenchmark = import.meta.env.MARKDOWN_DESKTOP_BENCHMARK === '1';
@@ -17,9 +18,6 @@ function buildLargeDocument(blockCount: number) {
   let byteOffset = 0;
   for (let index = 0; index < blockCount; index += 1) {
     const text = `Paragraph ${index} with enough text to resemble a README section.`;
-    const line = index === 0 ? 1 : index * 2 + 1;
-    const columnEnd = text.length + 1;
-    const sourcepos = `${line}:1-${line}:${columnEnd}`;
     lines.push(text, '');
     spans.push({
       mapId: `p-${index}`,
@@ -31,7 +29,7 @@ function buildLargeDocument(blockCount: number) {
     byteOffset += text.length + 2;
   }
   const source = `${lines.join('\n')}\n`;
-  const html = spans.map((span, index) => {
+  const html = spans.map((_span, index) => {
     const text = `Paragraph ${index} with enough text to resemble a README section.`;
     const line = index === 0 ? 1 : index * 2 + 1;
     const columnEnd = text.length + 1;
@@ -49,7 +47,7 @@ function buildLargeDocument(blockCount: number) {
   it('reports full vs incremental commit cost on a large document', () => {
     const blockCount = 240;
     const { source, html, sourceMap, targetMapId } = buildLargeDocument(blockCount);
-    const [full, incremental] = measureRenderCommitStrategies(
+    const [fullMeasurement, incrementalMeasurement] = measureRenderCommitStrategies(
       html,
       targetMapId,
       source,
@@ -57,6 +55,8 @@ function buildLargeDocument(blockCount: number) {
       attachSourceMapIds,
       8,
     );
+    const full = defined(fullMeasurement, 'full commit measurement');
+    const incremental = defined(incrementalMeasurement, 'incremental commit measurement');
 
     console.log(JSON.stringify({
       blockCount,

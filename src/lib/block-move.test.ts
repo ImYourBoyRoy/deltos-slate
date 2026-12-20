@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { adjacentMappedBlockId, canMoveMappedBlock, deleteMappedBlock, isMovableRootBlockKind, mappedBlockMoveTargets, moveMappedBlock } from './block-move';
 import type { SourceMap } from './types';
 
-function mapFor(source: string, ranges: Array<[string, string, number, number]>): SourceMap {
+function mapFor(_source: string, ranges: Array<[string, string, number, number]>): SourceMap {
   return {
     version: 1,
     sourceHash: 'test-hash',

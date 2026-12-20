@@ -11,7 +11,7 @@ export interface PerformanceMeasure {
   name: string;
   durationMs: number;
   at: number;
-  detail?: Record<string, string | number | boolean | null>;
+  detail?: Record<string, string | number | boolean | null> | undefined;
 }
 
 export interface PerformanceSnapshot {

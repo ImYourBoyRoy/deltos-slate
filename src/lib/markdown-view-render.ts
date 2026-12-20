@@ -6,7 +6,6 @@ import {
 import {
   sourceCaretForVisualText,
   sourceSelectionForVisualText,
-  textOffsetWithin,
 } from './markdown-view-dom';
 import type { TextSelection } from './formatting';
 import type { SourceMap } from './types';

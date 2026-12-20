@@ -25,14 +25,15 @@ export function collectTocHeadings(source: string): TocHeading[] {
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
+    if (line === undefined) break;
     const fence = FENCE_START.exec(line);
     if (fence && !fenceCharacter) {
-      const marker = fence[1];
+      const marker = fence[1] ?? '';
       fenceCharacter = marker[0] as '`' | '~';
       fenceLength = marker.length;
       continue;
     }
-    if (fenceCharacter && fence && fence[1][0] === fenceCharacter && fence[1].length >= fenceLength
+    if (fenceCharacter && fence && fence[1]?.[0] === fenceCharacter && (fence[1]?.length ?? 0) >= fenceLength
       && new RegExp(`^ {0,3}${fenceCharacter}{${fenceLength},}[ \\t]*$`).test(line)) {
       fenceCharacter = undefined;
       fenceLength = 0;
@@ -43,7 +44,7 @@ export function collectTocHeadings(source: string): TocHeading[] {
     const match = ATX_HEADING.exec(line);
     if (match) {
       const text = headingText(match[2] ?? '');
-      if (text) headings.push({ level: match[1].length, text });
+      if (text) headings.push({ level: (match[1] ?? '').length, text });
       continue;
     }
 
@@ -51,7 +52,7 @@ export function collectTocHeadings(source: string): TocHeading[] {
     if (!underline || !isSetextText(line)) continue;
     const text = headingText(line);
     if (text) {
-      headings.push({ level: underline[1][0] === '=' ? 1 : 2, text });
+      headings.push({ level: underline[1]?.[0] === '=' ? 1 : 2, text });
       index += 1;
     }
   }
@@ -127,7 +128,7 @@ function headingText(value: string): string {
     .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
     .replace(/<[^>]+>/gu, '')
-    .replace(/[\*_~`]/gu, '')
+    .replace(/[*_~`]/gu, '')
     .replace(/\s+/gu, ' ')
     .trim();
 }

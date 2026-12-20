@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { escapeHtml, isMarkdownPath, isUntitledDocumentId, joinDocumentPath } from './app-utils';
+import { escapeHtml, isMarkdownPath, isUntitledDocumentId, joinDocumentPath, openWithFailureMessage } from './app-utils';
+
+describe('open-with failure message', () => {
+  it('shows the native message on one bounded line', () => {
+    expect(openWithFailureMessage('Could not import\nnotes.md: file is too large')).toBe('Could not import notes.md: file is too large');
+    expect(openWithFailureMessage('x'.repeat(500))).toHaveLength(200);
+  });
+
+  it('falls back to a generic message for empty or non-string payloads', () => {
+    for (const payload of ['', '   ', null, undefined, 42, { message: 'no' }]) {
+      expect(openWithFailureMessage(payload)).toBe('The shared document could not be opened');
+    }
+  });
+});
 
 describe('application path and export helpers', () => {
   it('recognizes every registered Markdown file association case-insensitively', () => {

@@ -189,8 +189,19 @@ export function adoptDiskRevision(documentId: string) {
   return invoke<SaveResult>('adopt_disk_revision', { documentId });
 }
 
-export function saveClipboardImage(documentId: string, bytes: number[], extension: string, assetFolder: string) {
-  return invoke<StagedAssetResult>('save_clipboard_image', { documentId, bytes, extension, assetFolder: assetFolder });
+/**
+ * Upload a pasted image. The bytes travel as the raw IPC request body (not a
+ * JSON number array); the small text arguments are percent-encoded headers.
+ */
+export function saveClipboardImage(documentId: string, bytes: number[] | Uint8Array, extension: string, assetFolder: string) {
+  const body = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+  return invoke<StagedAssetResult>('save_clipboard_image', body, {
+    headers: {
+      documentId: encodeURIComponent(documentId),
+      extension: encodeURIComponent(extension),
+      assetFolder: encodeURIComponent(assetFolder),
+    },
+  });
 }
 
 export function copyDroppedImage(documentId: string, grantToken: string, assetFolder: string) {
@@ -299,8 +310,30 @@ export function requestOllamaFeedback(
   });
 }
 
-export function readImportGrant(token: string) {
-  return invoke<number[]>('read_import_grant', { token });
+/** Read an imported file as raw bytes (binary IPC response, not a JSON array). */
+export async function readImportGrant(token: string): Promise<Uint8Array> {
+  const buffer = await invoke<ArrayBuffer | number[]>('read_import_grant', { token });
+  return buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : Uint8Array.from(buffer);
+}
+
+/** Read one validated application setting from the native settings store. */
+export function getAppSetting<T = unknown>(key: string) {
+  return invoke<T | null>('get_app_setting', { key });
+}
+
+/** Write one application setting; native code validates the key, schema, and size. */
+export function setAppSetting(key: string, value: unknown) {
+  return invoke<void>('set_app_setting', { key, value });
+}
+
+/** Recent documents are owned by native code; this returns display paths. */
+export function getRecentDocuments() {
+  return invoke<string[]>('get_recent_documents');
+}
+
+/** Reorder or remove recent documents. Native code ignores paths it did not record. */
+export function setRecentDocuments(paths: readonly string[]) {
+  return invoke<string[]>('set_recent_documents', { paths: [...paths] });
 }
 
 export function onAppEvent<T>(name: string, handler: (payload: T) => void): Promise<UnlistenFn> {

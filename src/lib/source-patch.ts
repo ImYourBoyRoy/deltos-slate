@@ -70,7 +70,9 @@ export function applySourcePatches(
   const indexed = patches.map((patch, index) => ({ patch, index }));
   indexed.sort((left, right) => left.patch.from - right.patch.from || left.patch.to - right.patch.to);
   for (let index = 0; index < indexed.length; index += 1) {
-    const current = indexed[index].patch;
+    const entry = indexed[index];
+    if (!entry) return null;
+    const current = entry.patch;
     if (current.baseSourceHash !== currentSourceHash || !isValidSourceRange(source, current.from, current.to)) return null;
     const next = indexed[index + 1]?.patch;
     if (next && current.to > next.from) return null;
@@ -79,7 +81,9 @@ export function applySourcePatches(
   const selections = Array.from({ length: patches.length }, () => ({ from: 0, to: 0 }));
   let nextSource = source;
   for (let index = indexed.length - 1; index >= 0; index -= 1) {
-    const { patch, index: originalIndex } = indexed[index];
+    const entry = indexed[index];
+    if (!entry) continue;
+    const { patch, index: originalIndex } = entry;
     const applied = applySourcePatch(nextSource, currentSourceHash, patch);
     if (!applied) return null;
     nextSource = applied.source;

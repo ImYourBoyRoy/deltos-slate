@@ -9,11 +9,30 @@ export interface RenderedSnapshotCacheLimits {
   maxTotalBytes?: number;
 }
 
+// Rough per-record serialized sizes (characters). The cache only needs a
+// stable, slightly conservative weight to bound memory; serializing every
+// snapshot to measure it re-walked the whole document on each cached render.
+const FIXED_SNAPSHOT_OVERHEAD = 256;
+const SPAN_CHARS = 160;
+const HEADING_CHARS = 96;
+const LINK_CHARS = 160;
+const ISSUE_CHARS = 400;
+
+function estimatedSerializedLength(snapshot: RenderedSnapshot): number {
+  let total = FIXED_SNAPSHOT_OVERHEAD + snapshot.source.length + snapshot.html.length;
+  total += snapshot.sourceMap.spans.length * SPAN_CHARS;
+  total += snapshot.headings.length * HEADING_CHARS;
+  total += snapshot.links.length * LINK_CHARS;
+  total += snapshot.issues.length * ISSUE_CHARS;
+  for (const block of snapshot.blocks ?? []) total += block.html.length + block.mapId.length + 24;
+  return total;
+}
+
 const snapshotWeights = new WeakMap<RenderedSnapshot, number>();
 function snapshotBytes(snapshot: RenderedSnapshot): number {
   let size = snapshotWeights.get(snapshot);
   if (size === undefined) {
-    size = 2 * (snapshot.source.length + JSON.stringify(snapshot).length);
+    size = 2 * (snapshot.source.length + estimatedSerializedLength(snapshot));
     snapshotWeights.set(snapshot, size);
   }
   return size;
@@ -78,6 +97,7 @@ export function renderedSnapshotFor(
   if (!snapshots) return undefined;
   for (let index = snapshots.length - 1; index >= 0; index -= 1) {
     const candidate = snapshots[index];
+    if (candidate === undefined) continue;
     if (candidate.source === source
       && candidate.profile === profile
       && candidate.compatibilityTarget === compatibilityTarget) {

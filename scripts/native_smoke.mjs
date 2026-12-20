@@ -3,40 +3,15 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveTarget } from './lib/target.mjs';
 
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const tauriRoot = join(projectRoot, 'src-tauri');
 const buildArgs = process.argv.slice(2);
-const targetFlagIndex = buildArgs.findIndex((argument) => argument === '--target');
-const targetTriple = targetFlagIndex >= 0
-  ? buildArgs[targetFlagIndex + 1]
-  : buildArgs.find((argument) => argument.startsWith('--target='))?.slice('--target='.length);
-const targetPlatform = targetTriple
-  ? targetTriple.includes('windows')
-    ? 'win32'
-    : targetTriple.includes('apple-darwin')
-      ? 'darwin'
-      : targetTriple.includes('linux')
-        ? 'linux'
-        : undefined
-  : process.platform;
-const targetArchitecture = targetTriple
-  ? targetTriple.startsWith('aarch64-')
-    ? 'arm64'
-    : targetTriple.startsWith('x86_64-')
-      ? 'x64'
-      : targetTriple.startsWith('i686-')
-        ? 'ia32'
-        : process.arch
-  : process.arch;
-if (!targetPlatform || !['win32', 'darwin', 'linux'].includes(targetPlatform)) {
-  throw new Error(`Unsupported Tauri smoke target: ${targetTriple ?? process.platform}`);
-}
-const binaryName = targetPlatform === 'win32' ? 'markdown-desktop.exe' : 'markdown-desktop';
+const { targetTriple, targetPlatform, targetArchitecture, binaryName, platformDirectory } = resolveTarget(buildArgs, { label: 'Tauri smoke' });
 const releaseRoot = targetTriple
   ? join(tauriRoot, 'target', targetTriple, 'release')
   : join(tauriRoot, 'target', 'release');
-const platformDirectory = `${targetPlatform}-${targetArchitecture}`;
 const binary = join(releaseRoot, binaryName);
 const stagedRoot = join(projectRoot, 'Apps', platformDirectory);
 const portableRoot = join(stagedRoot, 'portable');

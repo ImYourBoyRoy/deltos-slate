@@ -3,6 +3,7 @@ import { asOpenTab } from './app-shell';
 import { renderedSelectionForSource, sourceSelectionMapResolution } from './selection-bridge';
 import { buildSourceSelectionIndex } from './source-selection-index';
 import type { SourceMap } from './types';
+import { defined } from '../test-support';
 
 const source = 'alpha\n\nbeta';
 const sourceMap: SourceMap = {
@@ -63,7 +64,7 @@ describe('selection bridge', () => {
       ...tab,
       sourceMap: {
         ...sourceMap,
-        spans: [{ ...sourceMap.spans[0], mapId: 'link', kind: 'link' }],
+        spans: [{ ...defined(sourceMap.spans[0], 'first mapped span'), mapId: 'link', kind: 'link' }],
       },
     });
     const objectIndex = buildSourceSelectionIndex(objectTab.source, objectTab.sourceMap, sourceMap.sourceHash);

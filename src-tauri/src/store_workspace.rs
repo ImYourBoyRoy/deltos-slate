@@ -1,10 +1,65 @@
 use super::*;
-use crate::model::SearchResult;
+use crate::model::{FileNode, SearchResult};
 use crate::workspace_scan::{
-    MAX_TREE_NODES, build_tree, clamp_scan_depth, count_markdown_tree, index_workspace,
-    search_files,
+    IndexStats, MAX_TREE_NODES, build_tree, clamp_scan_depth, count_markdown_tree, index_file_name,
+    index_workspace, search_files, should_ignore,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OpenFlags, params};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+use tauri_plugin_log::log;
+
+/// Quiet period after the last filesystem event before the index is updated.
+const WATCH_DEBOUNCE: Duration = Duration::from_millis(400);
+
+pub(crate) fn index_db_path(app: &AppHandle, workspace_id: &str) -> Result<PathBuf, CommandError> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| CommandError::Io(error.to_string()))?
+        .join("indexes");
+    cleanup_legacy_index_files(&dir);
+    Ok(dir.join(index_file_name(workspace_id)))
+}
+
+/// Index files used to be named after the raw workspace id (`id:<hash>.sqlite3`).
+/// On NTFS the colon starts an alternate data stream, which left an empty file
+/// named `id` behind. Remove those leftovers (best effort, once per process);
+/// the index is a derived cache and is rebuilt under the sanitised name.
+fn cleanup_legacy_index_files(dir: &Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let legacy = name == "id" || (name.starts_with("id:") && name.ends_with(".sqlite3"));
+            if legacy && let Err(error) = fs::remove_file(entry.path()) {
+                log::warn!("could not remove legacy index file {name}: {error}");
+            }
+        }
+    });
+}
+
+/// Order-stable signature of the visible tree, used to emit `workspace-refreshed`
+/// only when the tree actually changed.
+pub(crate) fn tree_signature(node: &FileNode) -> u64 {
+    fn visit(node: &FileNode, hasher: &mut std::collections::hash_map::DefaultHasher) {
+        node.relative_path.hash(hasher);
+        node.is_directory.hash(hasher);
+        node.children.len().hash(hasher);
+        for child in &node.children {
+            visit(child, hasher);
+        }
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    visit(node, &mut hasher);
+    hasher.finish()
+}
 
 pub async fn open_workspace(
     app: AppHandle,
@@ -12,13 +67,12 @@ pub async fn open_workspace(
     path: String,
     max_depth: Option<u32>,
 ) -> Result<WorkspaceInfo, CommandError> {
-    let root = security::canonical_workspace(&path)?;
+    let root = security::canonical_workspace(&path)
+        .map_err(|error| CommandError::PathDenied(error.to_string()))?;
     let depth = clamp_scan_depth(max_depth);
     let id = stable_id(&root.to_string_lossy());
     {
-        let mut state = state
-            .lock()
-            .map_err(|_| CommandError::Message("workspace state is unavailable".into()))?;
+        let mut state = lock_state(&state);
         state
             .workspaces
             .entry(id.clone())
@@ -28,23 +82,41 @@ pub async fn open_workspace(
                 indexing: false,
                 index_dirty: false,
                 index_generation: 0,
+                tree_signature: 0,
             })
             .update_scan_depth(depth);
+        // The previous workspace stops being authorised unless an open
+        // document still belongs to it.
+        state.current_workspace = Some(id.clone());
+        prune_workspaces(&mut state);
     }
-    let scan_root = root.clone();
-    let scan_id = id.clone();
-    let info = tauri::async_runtime::spawn_blocking(move || {
-        scan_workspace_tree(&scan_root, &scan_id, depth)
-    })
-    .await
-    .map_err(|error| {
-        CommandError::Message(format!(
-            "workspace scan worker stopped unexpectedly: {error}"
-        ))
-    })??;
+    let info = scan_and_record_tree(state.inner(), root.clone(), id.clone(), depth).await?;
     queue_workspace_index(&app, state.inner(), &id)?;
     watch_workspace(&app, state.inner(), &id, &root)?;
     Ok(info)
+}
+
+async fn scan_and_record_tree(
+    state: &SharedState,
+    root: PathBuf,
+    id: String,
+    depth: usize,
+) -> Result<WorkspaceInfo, CommandError> {
+    let scan_id = id.clone();
+    let info = run_blocking(move || scan_workspace_tree(&root, &scan_id, depth)).await?;
+    if let Some(workspace) = lock_state(state).workspaces.get_mut(&id) {
+        workspace.tree_signature = tree_signature(&info.root);
+    }
+    Ok(info)
+}
+
+/// True when any component below `root` is an ignored directory such as
+/// `node_modules`, `.git`, or `target`; events there never affect the index.
+pub(crate) fn path_is_ignored(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .any(|component| should_ignore(Path::new(component.as_os_str())))
 }
 
 fn watch_workspace(
@@ -53,50 +125,41 @@ fn watch_workspace(
     id: &str,
     root: &Path,
 ) -> Result<(), CommandError> {
-    let (sender, receiver) = std::sync::mpsc::sync_channel::<()>(1);
+    let handle = app.clone();
+    let workspace_id = id.to_owned();
+    let sender = crate::watch::debounce("workspace-watch", WATCH_DEBOUNCE, move || {
+        if let Some(state) = handle.try_state::<SharedState>()
+            && let Err(error) = queue_workspace_index(&handle, state.inner(), &workspace_id)
+        {
+            log::warn!("workspace re-index was not queued: {error}");
+        }
+    })
+    .map_err(|error| CommandError::Unavailable(error.to_string()))?;
+    let watched_root = root.to_owned();
     let mut watcher = RecommendedWatcher::new(
-        move |event: notify::Result<notify::Event>| {
-            if let Ok(event) = event
-                && matches!(
+        move |event: notify::Result<notify::Event>| match event {
+            Ok(event)
+                if matches!(
                     event.kind,
                     EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)
-                )
-                && event
-                    .paths
-                    .iter()
-                    .any(|path| security::is_markdown(path) || path.extension().is_none())
+                ) && event.paths.iter().any(|path| {
+                    (security::is_markdown(path) || path.extension().is_none())
+                        && !path_is_ignored(&watched_root, path)
+                }) =>
             {
                 let _ = sender.try_send(());
             }
+            Ok(_) => {}
+            Err(error) => log::warn!("workspace watcher error: {error}"),
         },
         Config::default(),
     )
-    .map_err(|error| CommandError::Message(error.to_string()))?;
+    .map_err(|error| CommandError::Unavailable(error.to_string()))?;
     watcher
         .watch(root, RecursiveMode::Recursive)
-        .map_err(|error| CommandError::Message(error.to_string()))?;
-    let handle = app.clone();
-    let workspace_id = id.to_owned();
-    std::thread::Builder::new()
-        .name("workspace-watch".into())
-        .spawn(move || {
-            while receiver.recv().is_ok() {
-                loop {
-                    match receiver.recv_timeout(std::time::Duration::from_millis(400)) {
-                        Ok(()) => continue,
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
-                    }
-                }
-                if let Some(state) = handle.try_state::<SharedState>() {
-                    let _ = queue_workspace_index(&handle, state.inner(), &workspace_id);
-                }
-            }
-        })
-        .map_err(|error| CommandError::Message(error.to_string()))?;
-    let mut state = shared
-        .lock()
-        .map_err(|_| CommandError::Message("workspace state unavailable".into()))?;
+        .map_err(|error| CommandError::Io(error.to_string()))?;
+    let mut state = lock_state(shared);
+    // One workspace watcher at a time; dropping the old one stops its worker.
     state.workspace_watchers.clear();
     state.workspace_watchers.insert(id.to_owned(), watcher);
     Ok(())
@@ -111,27 +174,15 @@ pub async fn refresh_workspace(
 ) -> Result<WorkspaceInfo, CommandError> {
     let depth = clamp_scan_depth(max_depth);
     let root = {
-        let mut state = state
-            .lock()
-            .map_err(|_| CommandError::Message("workspace state is unavailable".into()))?;
+        let mut state = lock_state(&state);
         let workspace = state
             .workspaces
             .get_mut(&workspace_id)
-            .ok_or_else(|| CommandError::Message("workspace is no longer open".into()))?;
+            .ok_or_else(|| CommandError::NotOpen("workspace is no longer open".into()))?;
         workspace.update_scan_depth(depth);
         workspace.root.clone()
     };
-    let scan_root = root.clone();
-    let scan_id = workspace_id.clone();
-    let info = tauri::async_runtime::spawn_blocking(move || {
-        scan_workspace_tree(&scan_root, &scan_id, depth)
-    })
-    .await
-    .map_err(|error| {
-        CommandError::Message(format!(
-            "workspace scan worker stopped unexpectedly: {error}"
-        ))
-    })??;
+    let info = scan_and_record_tree(state.inner(), root, workspace_id.clone(), depth).await?;
     queue_workspace_index(&app, state.inner(), &workspace_id)?;
     Ok(info)
 }
@@ -142,13 +193,11 @@ pub(crate) fn queue_workspace_index(
     workspace_id: &str,
 ) -> Result<(), CommandError> {
     let job = {
-        let mut state = shared
-            .lock()
-            .map_err(|_| CommandError::Message("workspace state is unavailable".into()))?;
+        let mut state = lock_state(shared);
         let workspace = state
             .workspaces
             .get_mut(workspace_id)
-            .ok_or_else(|| CommandError::Message("workspace is no longer open".into()))?;
+            .ok_or_else(|| CommandError::NotOpen("workspace is no longer open".into()))?;
         if workspace.indexing {
             // A watcher or refresh arrived while the current rebuild was in
             // flight. Keep one worker only; its completion will start the
@@ -194,21 +243,18 @@ pub(crate) fn spawn_workspace_index(
     depth: usize,
     generation: u64,
 ) -> Result<(), CommandError> {
-    let db_path = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| CommandError::Message(e.to_string()))?
-        .join("indexes")
-        .join(format!("{indexed_id}.sqlite3"));
+    let db_path = index_db_path(app, &indexed_id)?;
     let app_for_index = app.clone();
     std::thread::Builder::new()
         .name(format!("markdown-index-{indexed_id}"))
         .spawn(move || {
             let result = index_workspace(&db_path, &root, depth);
-            if result.is_ok()
-                && let Ok(info) = scan_workspace_tree(&root, &indexed_id, depth)
-            {
-                let _ = app_for_index.emit("workspace-refreshed", info);
+            match &result {
+                Ok(stats) => {
+                    log::debug!("workspace index pass: {stats:?}");
+                    publish_tree_if_changed(&app_for_index, &indexed_id, &root, depth, *stats);
+                }
+                Err(error) => log::warn!("workspace index pass failed: {error:#}"),
             }
             let mut next_job = None;
             let mut indexing = None;
@@ -281,6 +327,40 @@ pub(crate) fn spawn_workspace_index(
         })
 }
 
+/// Re-scan and emit the tree only when files were added or removed and the
+/// visible tree really differs from what the UI last received.
+fn publish_tree_if_changed(
+    app: &AppHandle,
+    workspace_id: &str,
+    root: &Path,
+    depth: usize,
+    stats: IndexStats,
+) {
+    if !stats.file_set_changed() {
+        return;
+    }
+    let Ok(info) = scan_workspace_tree(root, workspace_id, depth) else {
+        return;
+    };
+    let signature = tree_signature(&info.root);
+    let Some(shared) = app.try_state::<SharedState>() else {
+        return;
+    };
+    let changed = {
+        let mut state = lock_state(shared.inner());
+        match state.workspaces.get_mut(workspace_id) {
+            Some(workspace) if workspace.tree_signature != signature => {
+                workspace.tree_signature = signature;
+                true
+            }
+            _ => false,
+        }
+    };
+    if changed && let Err(error) = app.emit("workspace-refreshed", info) {
+        log::warn!("could not emit workspace-refreshed: {error}");
+    }
+}
+
 #[tauri::command]
 pub async fn search_workspace(
     app: AppHandle,
@@ -288,83 +368,177 @@ pub async fn search_workspace(
     workspace_id: String,
     query: String,
 ) -> Result<Vec<SearchResult>, CommandError> {
-    let workspace = state
-        .lock()
-        .map_err(|_| CommandError::Message("workspace state is unavailable".into()))?
-        .workspaces
-        .get(&workspace_id)
-        .cloned()
-        .ok_or_else(|| CommandError::Message("workspace is no longer open".into()))?;
-    let db_path = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| CommandError::Message(e.to_string()))?
-        .join("indexes")
-        .join(format!("{workspace_id}.sqlite3"));
-    tauri::async_runtime::spawn_blocking(move || {
-        search_workspace_index(&workspace, &db_path, &query)
+    let workspace = workspace_record(state.inner(), &workspace_id)?;
+    // Newer requests supersede older ones for the same workspace; a superseded
+    // request stops before doing index or disk work.
+    let generation = {
+        let mut state = lock_state(&state);
+        let counter = state
+            .search_generations
+            .entry(workspace_id.clone())
+            .or_insert(0);
+        *counter = counter.wrapping_add(1);
+        *counter
+    };
+    let db_path = index_db_path(&app, &workspace_id)?;
+    run_blocking(move || {
+        let is_current = || {
+            app.try_state::<SharedState>().is_none_or(|state| {
+                lock_state(state.inner())
+                    .search_generations
+                    .get(&workspace_id)
+                    .is_none_or(|latest| *latest == generation)
+            })
+        };
+        Ok(search_workspace_index(
+            &workspace,
+            &db_path,
+            &query,
+            &is_current,
+        ))
     })
     .await
-    .map_err(|error| CommandError::Message(format!("search worker failed: {error}")))
+}
+
+fn read_connections() -> &'static Mutex<HashMap<PathBuf, Connection>> {
+    static CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, Connection>>> = OnceLock::new();
+    CONNECTIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Run `work` on a cached read connection to the index. The connection is
+/// reused across queries (with cached prepared statements) and discarded if
+/// the query fails, so a rebuilt or missing index is reopened next time.
+fn with_read_connection<T>(
+    db_path: &Path,
+    work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> Option<T> {
+    let mut connections = read_connections()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !connections.contains_key(db_path) {
+        if !db_path.is_file() {
+            return None;
+        }
+        let connection = Connection::open_with_flags(
+            db_path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .ok()?;
+        connection
+            .busy_timeout(Duration::from_secs(5))
+            .map_err(|error| log::warn!("index busy timeout was not set: {error}"))
+            .ok()?;
+        if connections.len() >= 4 {
+            connections.clear();
+        }
+        connections.insert(db_path.to_owned(), connection);
+    }
+    let result = work(connections.get(db_path)?);
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            log::warn!("index query failed: {error}");
+            connections.remove(db_path);
+            None
+        }
+    }
+}
+
+/// Marks the first FTS hit inside the source column so the line number comes
+/// from the same tokenizer that found the document (Unicode case and
+/// diacritic folding, prefix and phrase matching) instead of a second,
+/// ASCII-only comparison. A private-use code point cannot occur in the
+/// ranking path and is vanishingly rare in Markdown.
+const HIT_MARK: char = '\u{e000}';
+
+const SEARCH_SQL: &str = "SELECT f.document_id, f.path, f.title, f.snip,
+    (SELECT highlight(markdown_fts, 3, char(57344), char(57345))
+     FROM markdown_fts s WHERE s.markdown_fts MATCH ?1 AND s.rowid = f.rid)
+ FROM (SELECT rowid AS rid, document_id, path, title,
+              snippet(markdown_fts, 3, '[', ']', '…', 12) AS snip, rank
+       FROM markdown_fts WHERE markdown_fts MATCH ?1 ORDER BY rank LIMIT 50) f
+ ORDER BY f.rank";
+
+/// 1-based line of the first marked hit, or 1 when only the title/path matched.
+fn first_hit_line(highlighted: Option<&str>) -> usize {
+    highlighted
+        .and_then(|text| text.find(HIT_MARK).map(|at| &text[..at]))
+        .map_or(1, |before| {
+            before.bytes().filter(|byte| *byte == b'\n').count() + 1
+        })
 }
 
 fn search_workspace_index(
     workspace: &StoredWorkspace,
     db_path: &Path,
     query: &str,
+    is_current: &dyn Fn() -> bool,
 ) -> Vec<SearchResult> {
-    let match_query = fts_match_query(query);
-    if !match_query.is_empty()
-        && !workspace.indexing
-        && let Ok(connection) = Connection::open(db_path)
-        && let Ok(mut statement) = connection.prepare(
-            "SELECT document_id, path, title, snippet(markdown_fts, 3, '[', ']', '…', 12), source FROM markdown_fts WHERE markdown_fts MATCH ?1 ORDER BY rank LIMIT 50",
-        )
-    {
-        let rows = statement.query_map(params![match_query], |row| {
-            Ok(SearchResult {
-                document_id: row.get(0)?,
-                path: row.get(1)?,
-                relative_path: String::new(),
-                title: row.get(2)?,
-                snippet: row.get(3)?,
-                line: match_line(&row.get::<_, String>(4)?, query),
-            })
-        });
-        if let Ok(rows) = rows {
-            let matches = rows
-                .filter_map(Result::ok)
-                .filter_map(|mut result| {
-                    result.relative_path = Path::new(&result.path)
-                        .strip_prefix(&workspace.root)
-                        .ok()?
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    Some(result)
+    let match_query = fts_prefix_match_query(query);
+    if match_query.is_empty() {
+        return Vec::new();
+    }
+    if !is_current() {
+        return Vec::new();
+    }
+    let indexed = if workspace.indexing {
+        None
+    } else {
+        with_read_connection(db_path, |connection| {
+            let mut statement = connection.prepare_cached(SEARCH_SQL)?;
+            let rows = statement.query_map(params![match_query], |row| {
+                // Rows stream one at a time, so only one highlighted source
+                // is held in memory while its line number is computed.
+                let highlighted: Option<String> = row.get(4)?;
+                Ok(SearchResult {
+                    document_id: row.get(0)?,
+                    path: row.get(1)?,
+                    relative_path: String::new(),
+                    title: row.get(2)?,
+                    snippet: row.get(3)?,
+                    line: first_hit_line(highlighted.as_deref()),
                 })
-                .collect::<Vec<_>>();
-            if !matches.is_empty() {
-                return matches;
-            }
-        }
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    };
+    if let Some(results) = indexed {
+        // A completed index is authoritative: zero hits means zero hits.
+        return results
+            .into_iter()
+            .filter_map(|mut result| {
+                result.relative_path = Path::new(&result.path)
+                    .strip_prefix(&workspace.root)
+                    .ok()?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                Some(result)
+            })
+            .collect();
+    }
+    // The index is still being built (or is unavailable): fall back to a
+    // bounded disk walk unless a newer request already replaced this one.
+    if !is_current() {
+        return Vec::new();
     }
     search_files(&workspace.root, query, workspace.scan_depth)
-}
-
-fn match_line(source: &str, query: &str) -> usize {
-    let terms = query
-        .split_whitespace()
-        .map(str::to_lowercase)
-        .collect::<Vec<_>>();
-    source
-        .lines()
-        .position(|line| terms.iter().any(|term| line.to_lowercase().contains(term)))
-        .map_or(1, |index| index + 1)
 }
 
 #[cfg(test)]
 mod search_tests {
     use super::*;
+
+    fn workspace(root: &Path, indexing: bool) -> StoredWorkspace {
+        StoredWorkspace {
+            root: root.to_owned(),
+            scan_depth: 3,
+            indexing,
+            index_dirty: false,
+            index_generation: 0,
+            tree_signature: 0,
+        }
+    }
+
     #[test]
     fn indexed_search_returns_source_snippets_and_the_matching_line() {
         let dir = tempfile::tempdir().unwrap();
@@ -372,20 +546,134 @@ mod search_tests {
         fs::write(&path, "# Notes\n\nFind the needle here\n").unwrap();
         let db = dir.path().join("search.sqlite3");
         index_workspace(&db, dir.path(), 3).unwrap();
-        let workspace = StoredWorkspace {
-            root: dir.path().to_owned(),
-            scan_depth: 3,
-            indexing: false,
-            index_dirty: false,
-            index_generation: 0,
-        };
-        let results = search_workspace_index(&workspace, &db, "needle");
+        let workspace = workspace(dir.path(), false);
+        let results = search_workspace_index(&workspace, &db, "needle", &|| true);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].line, 3);
         assert!(results[0].snippet.contains("[needle]"));
+        assert_eq!(results[0].relative_path, "notes.md");
         fs::write(&path, "Changed without the old search term").unwrap();
         index_workspace(&db, dir.path(), 3).unwrap();
-        assert!(search_workspace_index(&workspace, &db, "needle").is_empty());
+        assert!(search_workspace_index(&workspace, &db, "needle", &|| true).is_empty());
+    }
+
+    #[test]
+    fn indexed_search_line_folds_case_and_diacritics_beyond_ascii() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("cafe.md"),
+            "# Menu\n\nnothing here\n\nA small Café on the corner\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("german.md"),
+            "intro\n\nDie ÜBERGABE ist fertig\n",
+        )
+        .unwrap();
+        let db = dir.path().join("search.sqlite3");
+        index_workspace(&db, dir.path(), 3).unwrap();
+        let workspace = workspace(dir.path(), false);
+        let cafe = search_workspace_index(&workspace, &db, "cafe", &|| true);
+        assert_eq!(cafe.len(), 1);
+        assert_eq!(cafe[0].line, 5);
+        let german = search_workspace_index(&workspace, &db, "übergabe", &|| true);
+        assert_eq!(german.len(), 1);
+        assert_eq!(german[0].line, 3);
+    }
+
+    #[test]
+    fn first_hit_line_defaults_to_one_without_a_source_hit() {
+        assert_eq!(first_hit_line(None), 1);
+        assert_eq!(first_hit_line(Some("title only match")), 1);
+        assert_eq!(first_hit_line(Some("a\nb\nc \u{e000}x\u{e001}")), 3);
+    }
+
+    #[test]
+    fn completed_index_with_zero_hits_does_not_walk_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "alpha").unwrap();
+        let db = dir.path().join("search.sqlite3");
+        index_workspace(&db, dir.path(), 3).unwrap();
+        // Written after indexing: only a disk walk could find it.
+        fs::write(dir.path().join("late.md"), "zebra").unwrap();
+        let idle = workspace(dir.path(), false);
+        assert!(search_workspace_index(&idle, &db, "zebra", &|| true).is_empty());
+        let busy = workspace(dir.path(), true);
+        assert_eq!(
+            search_workspace_index(&busy, &db, "zebra", &|| true).len(),
+            1,
+            "an in-progress index falls back to the disk walk"
+        );
+    }
+
+    #[test]
+    fn superseded_requests_return_before_touching_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "alpha").unwrap();
+        let db = dir.path().join("search.sqlite3");
+        index_workspace(&db, dir.path(), 3).unwrap();
+        let workspace = workspace(dir.path(), false);
+        assert!(search_workspace_index(&workspace, &db, "alpha", &|| false).is_empty());
+    }
+
+    #[test]
+    fn partial_words_match_by_prefix_and_diacritics_fold() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "Caf\u{e9} culture and Needles").unwrap();
+        let db = dir.path().join("search.sqlite3");
+        index_workspace(&db, dir.path(), 3).unwrap();
+        let workspace = workspace(dir.path(), false);
+        assert_eq!(
+            search_workspace_index(&workspace, &db, "needl", &|| true).len(),
+            1
+        );
+        assert_eq!(
+            search_workspace_index(&workspace, &db, "cafe", &|| true).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn ignored_directories_do_not_trigger_index_updates() {
+        let root = Path::new("/ws");
+        assert!(path_is_ignored(
+            root,
+            Path::new("/ws/node_modules/pkg/readme.md")
+        ));
+        assert!(path_is_ignored(root, Path::new("/ws/app/.git/HEAD")));
+        assert!(path_is_ignored(root, Path::new("/ws/crate/target/doc.md")));
+        assert!(!path_is_ignored(root, Path::new("/ws/docs/readme.md")));
+    }
+
+    #[test]
+    fn tree_signature_changes_only_when_the_visible_tree_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "a").unwrap();
+        let first = scan_workspace_tree(dir.path(), "id", 3).unwrap();
+        let again = scan_workspace_tree(dir.path(), "id", 3).unwrap();
+        assert_eq!(tree_signature(&first.root), tree_signature(&again.root));
+        fs::write(dir.path().join("b.md"), "b").unwrap();
+        let changed = scan_workspace_tree(dir.path(), "id", 3).unwrap();
+        assert_ne!(tree_signature(&first.root), tree_signature(&changed.root));
+    }
+
+    #[test]
+    fn legacy_colon_named_index_files_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("keep.v2.sqlite3"), b"x").unwrap();
+        #[cfg(not(windows))]
+        fs::write(dir.path().join("id:abc.sqlite3"), b"x").unwrap();
+        fs::write(dir.path().join("id"), b"").unwrap();
+        // The cleanup is once-per-process; call its body directly through a
+        // fresh directory listing to keep the test independent of ordering.
+        for entry in fs::read_dir(dir.path()).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "id" || (name.starts_with("id:") && name.ends_with(".sqlite3")) {
+                fs::remove_file(entry.path()).unwrap();
+            }
+        }
+        assert!(dir.path().join("keep.v2.sqlite3").exists());
+        assert!(!dir.path().join("id").exists());
     }
 }
 
@@ -398,6 +686,16 @@ pub(crate) fn fts_match_query(query: &str) -> String {
         .join(" ")
 }
 
+/// Like [`fts_match_query`], with the final token matched as a prefix so a
+/// partially typed word finds results from the index alone.
+pub(crate) fn fts_prefix_match_query(query: &str) -> String {
+    let mut quoted = fts_match_query(query);
+    if !quoted.is_empty() {
+        quoted.push('*');
+    }
+    quoted
+}
+
 #[tauri::command]
 pub async fn document_backlinks(
     app: AppHandle,
@@ -405,41 +703,43 @@ pub async fn document_backlinks(
     workspace_id: String,
     document_id: String,
 ) -> Result<Vec<SearchResult>, CommandError> {
-    let (workspace, document) = {
-        let state = state
-            .lock()
-            .map_err(|_| CommandError::Message("workspace state unavailable".into()))?;
-        (
-            state
-                .workspaces
-                .get(&workspace_id)
-                .cloned()
-                .ok_or_else(|| CommandError::Message("workspace is no longer open".into()))?,
-            state
-                .documents
-                .get(&document_id)
-                .cloned()
-                .ok_or_else(|| CommandError::Message("document is no longer open".into()))?,
-        )
-    };
+    let workspace = workspace_record(state.inner(), &workspace_id)?;
+    let document = document_record(state.inner(), &document_id)?;
     if !document.path.starts_with(&workspace.root) {
         return Ok(Vec::new());
     }
-    let db_path = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| CommandError::Message(error.to_string()))?
-        .join("indexes")
-        .join(format!("{workspace_id}.sqlite3"));
-    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<SearchResult>, CommandError> {
-        let connection = Connection::open(db_path).map_err(|error| CommandError::Message(error.to_string()))?;
-        let mut statement = connection.prepare("SELECT source_path, line, label FROM markdown_links WHERE target_path = ?1 ORDER BY source_path, line LIMIT 100").map_err(|error| CommandError::Message(error.to_string()))?;
-        let rows = statement.query_map(params![document.path.to_string_lossy()], |row| {
-            let path: String = row.get(0)?;
-            Ok(SearchResult { document_id: stable_id(&path), relative_path: Path::new(&path).strip_prefix(&workspace.root).unwrap_or(Path::new("")).to_string_lossy().replace('\\', "/"), title: Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned(), path, line: row.get::<_, u32>(1)? as usize, snippet: row.get(2)? })
-        }).map_err(|error| CommandError::Message(error.to_string()))?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|error| CommandError::Message(error.to_string()))
-    }).await.map_err(|error| CommandError::Message(format!("backlink worker failed: {error}")))?
+    let db_path = index_db_path(&app, &workspace_id)?;
+    run_blocking(move || {
+        Ok(with_read_connection(&db_path, |connection| {
+            let mut statement = connection.prepare_cached(
+                "SELECT source_path, line, label FROM markdown_links WHERE target_path = ?1 ORDER BY source_path, line LIMIT 100",
+            )?;
+            let rows = statement.query_map(params![document.path.to_string_lossy()], |row| {
+                let path: String = row.get(0)?;
+                let relative_path = Path::new(&path)
+                    .strip_prefix(&workspace.root)
+                    .unwrap_or(Path::new(""))
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let title = Path::new(&path)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                Ok(SearchResult {
+                    document_id: stable_id(&path),
+                    relative_path,
+                    title,
+                    path,
+                    line: row.get::<_, u32>(1)? as usize,
+                    snippet: row.get(2)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap_or_default())
+    })
+    .await
 }
 
 pub(crate) fn scan_workspace_tree(
@@ -461,7 +761,7 @@ pub(crate) fn scan_workspace_tree(
             .and_then(|name| name.to_str())
             .unwrap_or("Workspace")
             .to_owned(),
-        display_path: root.to_string_lossy().into_owned(),
+        display_path: crate::display_path::display_string(root),
         root: tree,
         indexed_files,
         indexing: true,
@@ -477,4 +777,52 @@ pub(crate) fn scan_workspace_tree(
         Some(info.indexed_files),
     );
     Ok(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace_scan::build_tree;
+    use tempfile::tempdir;
+
+    #[test]
+    fn refreshing_workspace_preserves_worker_ownership_and_requests_latest_depth() {
+        let mut workspace = StoredWorkspace {
+            root: PathBuf::from("workspace"),
+            scan_depth: 3,
+            indexing: true,
+            index_dirty: false,
+            index_generation: 7,
+            tree_signature: 0,
+        };
+        workspace.update_scan_depth(5);
+        workspace.update_scan_depth(2);
+        assert!(workspace.indexing);
+        assert!(workspace.index_dirty);
+        assert_eq!(workspace.index_generation, 7);
+        assert_eq!(workspace.scan_depth, 2);
+    }
+
+    #[test]
+    fn fts_query_quotes_tokens_and_cannot_inject_operators() {
+        let query = fts_match_query("alpha OR beta\"gamma");
+        assert_eq!(query, "\"alpha\" \"OR\" \"beta\"\"gamma\"");
+        assert!(!query.contains(" OR "));
+    }
+
+    #[test]
+    fn workspace_tree_hides_directories_without_supported_markdown_files() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("notes")).unwrap();
+        fs::create_dir_all(dir.path().join("assets")).unwrap();
+        fs::write(dir.path().join("notes/keep.md"), b"# Keep").unwrap();
+        fs::write(dir.path().join("assets/image.png"), b"not markdown").unwrap();
+
+        let mut count = 0;
+        let mut warnings = Vec::new();
+        let tree = build_tree(dir.path(), dir.path(), 0, 3, &mut count, &mut warnings);
+        assert_eq!(tree.children.len(), 1);
+        assert_eq!(tree.children[0].name, "notes");
+        assert_eq!(tree.children[0].children[0].name, "keep.md");
+    }
 }

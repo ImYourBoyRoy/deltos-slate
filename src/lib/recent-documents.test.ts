@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_RECENT_DOCUMENTS,
+  isPrivateImportPath,
   normalizeRecentDocumentPaths,
   recentDocumentDirectory,
   recentDocumentName,
+  recentDocumentSummary,
   removeRecentDocumentPath,
   rememberRecentDocument,
 } from './recent-documents';
+import { defined } from '../test-support';
 
 describe('recent Markdown documents', () => {
   it('keeps only valid, unique paths in most-recent-first order', () => {
@@ -21,7 +24,7 @@ describe('recent Markdown documents', () => {
 
   it('moves an opened path to the front and caps the history', () => {
     const paths = Array.from({ length: MAX_RECENT_DOCUMENTS }, (_, index) => `C:/docs/${index}.md`);
-    expect(rememberRecentDocument(paths, paths[3])).toEqual([
+    expect(rememberRecentDocument(paths, defined(paths[3], 'fourth path'))).toEqual([
       paths[3], paths[0], paths[1], paths[2], paths[4],
     ]);
     expect(rememberRecentDocument(paths, 'C:/docs/new.md')).toHaveLength(MAX_RECENT_DOCUMENTS);
@@ -41,5 +44,36 @@ describe('recent Markdown documents', () => {
       '/home/roy/notes.md',
     ]);
     expect(removeRecentDocumentPath(paths, '/missing.md')).toEqual(paths);
+  });
+
+  it('recognises private mobile import copies on every platform separator', () => {
+    const id = '0123456789abcdef0123456789abcdef';
+    expect(isPrivateImportPath(`/data/data/com.markdownnative.desktop/imports/${id}/Notes.md`)).toBe(true);
+    expect(isPrivateImportPath(`C:\\Users\\me\\AppData\\Local\\app\\imports\\${id}\\Notes.md`)).toBe(true);
+    expect(isPrivateImportPath(`imports/${id}/Notes.md`)).toBe(true);
+    expect(isPrivateImportPath(`/data/data/app/imports/${id}`)).toBe(false);
+    expect(isPrivateImportPath(`/data/data/app/imports/${id}/sub/Notes.md`)).toBe(false);
+    expect(isPrivateImportPath(`/data/data/app/imports/${id.toUpperCase()}/Notes.md`)).toBe(false);
+    expect(isPrivateImportPath('/data/data/app/imports/abc/Notes.md')).toBe(false);
+    expect(isPrivateImportPath(`/home/me/myimports/${id}/Notes.md`)).toBe(false);
+    expect(isPrivateImportPath('C:/Docs/README.md')).toBe(false);
+  });
+
+  it('summarises recents without exposing a raw path', () => {
+    const id = 'fedcba9876543210fedcba9876543210';
+    expect(recentDocumentSummary(`/data/data/com.markdownnative.desktop/imports/${id}/Trip plan.md`))
+      .toEqual({ name: 'Trip plan', detail: 'Imported copy' });
+    expect(recentDocumentSummary(`/data/data/app/imports/${id}/Imported document.md`))
+      .toEqual({ name: 'Imported document', detail: 'Imported copy' });
+    expect(recentDocumentSummary('C:\\Docs\\Project\\README.md', 0))
+      .toEqual({ name: 'README', detail: 'Project' });
+    expect(recentDocumentSummary('/home/roy/notes.final.md'))
+      .toEqual({ name: 'notes.final', detail: 'roy' });
+    expect(recentDocumentSummary('/notes.md')).toEqual({ name: 'notes', detail: '' });
+    expect(recentDocumentSummary('C:/notes.md')).toEqual({ name: 'notes', detail: 'C:' });
+    expect(recentDocumentSummary('README')).toEqual({ name: 'README', detail: '' });
+    expect(recentDocumentSummary('.md')).toEqual({ name: '.md', detail: '' });
+    // Literal percent signs in real file names are not URL-decoded.
+    expect(recentDocumentSummary('/home/me/a%20b.md').name).toBe('a%20b');
   });
 });

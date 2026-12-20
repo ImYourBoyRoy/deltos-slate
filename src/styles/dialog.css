@@ -1,0 +1,36 @@
+/*
+ * Native <dialog> host for Dialog.svelte.
+ *
+ * The dialog element is the visible panel: panel classes such as
+ * .settings-modal or .conflict-modal (defined in app-shell.css) supply width,
+ * border, radius and background. The platform centres it in the top layer and
+ * paints ::backdrop, which carries the same scrim the old .modal-backdrop used.
+ * Resets use :where() so panel classes always win on specificity.
+ */
+:where(dialog.app-dialog) {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  max-width: none;
+  max-height: none;
+  color: var(--text, inherit);
+  background: var(--panel, transparent);
+  overflow: auto;
+}
+
+dialog.app-dialog::backdrop {
+  background: rgba(2, 5, 10, .68);
+  backdrop-filter: blur(4px);
+}
+
+dialog.app-dialog:focus { outline: none; }
+
+/* Panels that were laid out inside a 24px-padded, scrollable backdrop. */
+dialog.app-dialog {
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.app-dialog::backdrop { backdrop-filter: none; }
+}

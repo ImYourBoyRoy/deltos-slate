@@ -26,7 +26,7 @@ export type RenderedSnapshot = RenderedSource & {
 };
 
 export type RightPanel = 'outline' | 'links' | 'backlinks' | 'issues' | 'properties';
-export type ContextMenuState = { x: number; y: number; mapId?: string; target?: SourceContextTarget };
+export type ContextMenuState = { x: number; y: number; mapId?: string | undefined; target?: SourceContextTarget | undefined };
 export type RibbonTab = 'Home' | 'Insert' | 'Layout' | 'Block' | 'Review';
 export type AssetDropEvent = { grants: { token: string; name: string }[]; position: { x: number; y: number } };
 export type PendingAssetDrop = {
@@ -51,8 +51,8 @@ export type SourceRenderRequest = {
   skipFilesystemLint: boolean;
   profile: MarkdownProfile;
   target: CompatibilityTarget;
-  mapId?: string;
-  sourceRange?: TextSelection;
+  mapId?: string | undefined;
+  sourceRange?: TextSelection | undefined;
 };
 
 export function asOpenTab(document: OpenedDocument, extras?: Partial<Tab>): Tab {

@@ -6,7 +6,7 @@ keywords = ["markdown", "editor", "viewer", "desktop", "mermaid"]
 authors = ["Roy Dawson IV"]
 license = "MIT"
 edition = "2024"
-rust-version = "1.99.1"
+rust-version = "1.100.1"
 resolver = "3"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -19,39 +19,65 @@ name = "markdown_native_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "^2.7.3", features = [] }
+tauri-build = { version = "^2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "^2.12.4", features = [] }
-tauri-plugin-opener = "^2.7.2"
-serde = { version = "^1.0.229", features = ["derive"] }
-serde_json = "^1.0.154"
-anyhow = "^1.0.104"
-ammonia = "^4.2.3"
+tauri = { version = "^2.13.1", features = [] }
+tauri-plugin-opener = "^2.7.3"
+serde = { version = "^1.0.230", features = ["derive"] }
+serde_json = "^1.0.157"
+anyhow = "^1.0.105"
+ammonia = "^4.2.6"
 # The app uses Comrak as a parser/HTML formatter, not its CLI or syntect
 # adapter. Keep the parser extensions used by the renderer while avoiding
 # unused CLI/highlighting dependencies (including bincode and yaml-rust).
-comrak = { version = "^0.56.0", default-features = false, features = ["attributes", "shortcodes"] }
-encoding_rs = "^0.8.42"
-ignore = "^0.4.33"
+comrak = { version = "^1.4.0", default-features = false, features = ["attributes", "shortcodes"] }
 mime_guess = "^2.0.5"
-notify = "^8.2.0"
+notify = "^9.0.0"
 reqwest = { version = "^0.13.5", default-features = false, features = ["blocking", "rustls"] }
-rusqlite = { version = "^0.40.2", features = ["bundled"] }
-sha2 = "^0.11.1"
+rusqlite = { version = "^0.44.0", features = ["bundled"] }
+sha2 = "^0.11.3"
 tempfile = "^3.27.0"
 thiserror = "^2.0.21"
-url = "^2.5.8"
-walkdir = "^2.5.0"
-tauri-plugin-dialog = "^2.8.3"
-tauri-plugin-log = "^2.10.1"
+url = "^2.5.9"
+walkdir = "^3.1.1"
+tauri-plugin-dialog = "^2.9.0"
+tauri-plugin-log = "^2.10.2"
 tauri-plugin-process = "^2.4.0"
-tauri-plugin-single-instance = "^2.5.4"
-tauri-plugin-store = "^2.5.0"
-tauri-plugin-updater = "^2.14.0"
-tauri-plugin-window-state = "^2.5.0"
 base64 = "^0.23.1"
-uuid = { version = "^1.28.0", features = ["v4"] }
+uuid = { version = "^1.29.3", features = ["v4"] }
+
+# Desktop-only plugins: a phone has one activity per app, no window state,
+# and updates through the store rather than the signed Tauri updater.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "^2.5.5"
+tauri-plugin-updater = "^2.14.1"
+tauri-plugin-window-state = "^2.5.1"
+
+# Mobile-only: lets Rust open Android content URIs / iOS security-scoped URLs
+# returned by the pickers. Already a transitive dependency of the dialog plugin.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-fs = "^2.8.0"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "^0.61.2", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "^0.101.0", features = ["Win32_Storage_FileSystem"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+# spawn_blocking JoinError handling in the command layer depends on unwinding.
+panic = "unwind"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+# Curated, not blanket pedantic: each lint here catches a concrete mistake
+# class for this codebase and passes `clippy -D warnings` as the tree stands.
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+mem_forget = "warn"
+inefficient_to_string = "warn"
+manual_let_else = "warn"

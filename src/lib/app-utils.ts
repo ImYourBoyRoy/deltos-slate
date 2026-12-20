@@ -23,6 +23,15 @@ export function escapeHtml(value: string): string {
   })[character] ?? character);
 }
 
+const OPEN_WITH_FAILED_FALLBACK = 'The shared document could not be opened';
+
+/** Status-line text for the native `open-with-failed` event (payload is a message string). */
+export function openWithFailureMessage(payload: unknown): string {
+  const text = typeof payload === 'string' ? payload.replace(/\s+/g, ' ').trim() : '';
+  if (!text) return OPEN_WITH_FAILED_FALLBACK;
+  return text.length > 200 ? `${text.slice(0, 199)}…` : text;
+}
+
 /** True for in-memory documents that have not been saved to a user path yet. */
 export function isUntitledDocumentId(documentId: string): boolean {
   return documentId.startsWith('untitled:');

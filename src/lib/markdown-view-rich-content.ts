@@ -122,7 +122,7 @@ export async function renderDiagram(
 ) {
   if (!context.isCurrentRender() || !pre.isConnected || !context.host.contains(pre)) return;
   pre.dataset.richContentState = 'loading';
-  const language = className.match(/language-(mermaid|dot|graphviz)/i)?.[1].toLowerCase();
+  const language = className.match(/language-(mermaid|dot|graphviz)/i)?.[1]?.toLowerCase();
   const output = document.createElement('div');
   output.className = 'diagram-output';
   if (pre.dataset.mapId) output.dataset.mapId = pre.dataset.mapId;

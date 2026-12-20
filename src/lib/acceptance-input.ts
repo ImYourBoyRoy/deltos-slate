@@ -42,7 +42,6 @@ async function waitForCommittedPreview(
 export async function probeComposition(deps: InputProbeDeps, probe: string, text: string): Promise<boolean> {
   const element = await waitForProbeParagraph(probe);
   const initialMapId = element.dataset.mapId ?? 'none';
-  const initialText = element.textContent ?? '';
   const sourceBefore = deps.getActiveTab()?.source ?? '';
   await dispatchImeSequence(element, text);
   const sourceAfterDispatch = deps.getActiveTab()?.source ?? '';
@@ -75,7 +74,8 @@ export async function probeSplitInputLatency(deps: InputProbeDeps, probe: string
     element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'x' }));
     deps.commitVisualDraft();
     if (!await waitForCommittedPreview(deps, text, 1)) {
-      throw new Error(`Split edit ${i + 1} did not settle`);
+      const tab = deps.getActiveTab();
+      throw new Error(`Split edit ${i + 1} did not settle: sourceHasText=${Boolean(tab?.source.includes(text))} renderedSourceMatches=${tab?.renderedSource === tab?.source} mapVersion=${tab?.sourceMap.version ?? 'none'} hasHash=${Boolean(tab?.sourceMap.sourceHash)} renderedHasText=${Boolean(deps.getRenderedPane()?.textContent?.includes(text))} elementConnected=${element.isConnected} status=${JSON.stringify(deps.getStatusMessage?.() ?? '')}`);
     }
     total += performance.now() - start;
   }

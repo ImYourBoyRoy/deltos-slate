@@ -6,6 +6,7 @@ import {
   restoreRenderedSnapshot,
 } from './rendered-snapshot-cache';
 import type { RenderedSource, SourceMap } from './types';
+import { defined } from '../test-support';
 
 const sourceMap: SourceMap = {
   version: 1,
@@ -89,8 +90,9 @@ describe('rendered snapshot cache', () => {
     const snapshot = { ...rendered, source: 'old', profile: 'github' as const, compatibilityTarget: 'githubReadme' as const };
 
     const restored = restoreRenderedSnapshot([tab, other], 'tab', snapshot);
-    expect(restored[0].renderedSource).toBe('old');
-    expect(restored[0].renderedRevision).toBe(restored[0].contentRevision);
+    const restoredTab = defined(restored[0], 'restored tab');
+    expect(restoredTab.renderedSource).toBe('old');
+    expect(restoredTab.renderedRevision).toBe(restoredTab.contentRevision);
     expect(restored[1]).toBe(other);
   });
 });

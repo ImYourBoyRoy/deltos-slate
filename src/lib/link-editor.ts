@@ -78,11 +78,12 @@ export function parseLinkObject(source: string, selection: TextSelection): LinkO
   if (html) return html;
   const match = /^\[([\s\S]*?)\]\((<[^>\r\n]+>|[^\s)\r\n]+)(?:\s+("[^"\r\n]*"|'[^'\r\n]*'))?\)$/.exec(raw);
   if (match) {
-    const destination = match[2].startsWith('<') && match[2].endsWith('>')
-      ? match[2].slice(1, -1)
-      : match[2];
+    const rawDestination = match[2] ?? '';
+    const destination = rawDestination.startsWith('<') && rawDestination.endsWith('>')
+      ? rawDestination.slice(1, -1)
+      : rawDestination;
     return {
-      label: decodeLabel(match[1]),
+      label: decodeLabel(match[1] ?? ''),
       url: destination,
       title: match[3] ? decodeTitle(match[3].slice(1, -1)) : '',
     };

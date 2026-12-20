@@ -12,6 +12,7 @@ use serde::Serialize;
 const PRODUCT_NAME: &str = "Markdown Desktop";
 #[cfg(target_os = "macos")]
 const BUNDLE_ID: &str = "com.markdownnative.desktop";
+#[cfg(desktop)]
 const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdown"];
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,8 +27,18 @@ pub struct DefaultAppAction {
     pub applied_locally: bool,
 }
 
+/// Shells out to `reg`/`cmd` (Windows), `lsregister` (macOS), or `xdg-mime`
+/// (Linux), so it runs on a blocking worker, never on the main thread.
 #[tauri::command]
-pub fn request_default_markdown_app(confirmed: bool) -> Result<DefaultAppAction, String> {
+pub async fn request_default_markdown_app(
+    confirmed: bool,
+) -> Result<DefaultAppAction, crate::store::CommandError> {
+    tauri::async_runtime::spawn_blocking(move || apply_default_markdown_app(confirmed))
+        .await?
+        .map_err(crate::store::CommandError::Message)
+}
+
+fn apply_default_markdown_app(confirmed: bool) -> Result<DefaultAppAction, String> {
     if !confirmed {
         return Err(
             "Confirm that you want Markdown Desktop to become the default Markdown app.".into(),
@@ -101,6 +112,7 @@ fn encode_settings_query_value(value: &str) -> String {
     out
 }
 
+#[cfg(desktop)]
 fn markdown_extension_list() -> String {
     MARKDOWN_EXTENSIONS
         .iter()
@@ -405,7 +417,7 @@ mod tests {
 
     #[test]
     fn rejects_unconfirmed_requests() {
-        let error = request_default_markdown_app(false).expect_err("must require confirmation");
+        let error = apply_default_markdown_app(false).expect_err("must require confirmation");
         assert!(error.to_ascii_lowercase().contains("confirm"));
     }
 

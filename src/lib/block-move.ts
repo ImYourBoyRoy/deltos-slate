@@ -94,6 +94,17 @@ function rootBlocks(source: string, sourceMap: SourceMap, selectionIndex?: Sourc
   return roots;
 }
 
+function gapsBetweenBlocks(source: string, blocks: readonly RootBlock[]): string[] {
+  const gaps: string[] = [];
+  for (let index = 0; index + 1 < blocks.length; index += 1) {
+    const block = blocks[index];
+    const next = blocks[index + 1];
+    if (block === undefined || next === undefined) break;
+    gaps.push(source.slice(block.to, next.from));
+  }
+  return gaps;
+}
+
 function selectionForMovedBlock(
   source: string,
   rangeStart: number,
@@ -103,9 +114,11 @@ function selectionForMovedBlock(
 ): TextSelection {
   let cursor = rangeStart;
   for (let index = 0; index < blocks.length; index += 1) {
-    if (index === movedIndex) return { from: cursor, to: cursor + blocks[index].length };
-    cursor += blocks[index].length;
-    if (index < gaps.length) cursor += gaps[index].length;
+    const block = blocks[index];
+    if (block === undefined) break;
+    if (index === movedIndex) return { from: cursor, to: cursor + block.length };
+    cursor += block.length;
+    if (index < gaps.length) cursor += gaps[index]?.length ?? 0;
   }
   return { from: rangeStart, to: rangeStart + source.length };
 }
@@ -139,7 +152,7 @@ export function moveMappedBlock(
   const targetIndex = blocks.findIndex((block) => block.mapId === targetMapId);
   if (movingIndex < 0 || targetIndex < 0 || movingIndex === targetIndex) return null;
 
-  const gaps = blocks.slice(0, -1).map((block, index) => source.slice(block.to, blocks[index + 1].from));
+  const gaps = gapsBetweenBlocks(source, blocks);
   // Only the gaps crossed by this particular move need to be whitespace.
   // Opaque content elsewhere in the document must not disable a safe local
   // reorder (for example, moving a heading after its adjacent paragraph while
@@ -147,18 +160,22 @@ export function moveMappedBlock(
   if (!crossedGapsAreWhitespace(gaps, movingIndex, targetIndex)) return null;
 
   const order = blocks.map((_, index) => index);
-  const [moving] = order.splice(movingIndex, 1);
+  const moving = order.splice(movingIndex, 1)[0];
+  if (moving === undefined) return null;
   const adjustedTargetIndex = order.indexOf(targetIndex);
   const insertionIndex = position === 'before' ? adjustedTargetIndex : adjustedTargetIndex + 1;
   order.splice(insertionIndex, 0, moving);
   if (order.every((value, index) => value === index)) return null;
 
-  const rangeStart = blocks[0].from;
-  const rangeEnd = blocks[blocks.length - 1].to;
+  const firstBlock = blocks[0];
+  const lastBlock = blocks[blocks.length - 1];
+  if (firstBlock === undefined || lastBlock === undefined) return null;
+  const rangeStart = firstBlock.from;
+  const rangeEnd = lastBlock.to;
   const originalTexts = blocks.map((block) => source.slice(block.from, block.to));
-  const reorderedTexts = order.map((index) => originalTexts[index]);
+  const reorderedTexts = order.map((index) => originalTexts[index] ?? '');
   const replacement = reorderedTexts.reduce((result, block, index) =>
-    result + block + (index < gaps.length ? gaps[index] : ''), '');
+    result + block + (gaps[index] ?? ''), '');
   const movedIndexAfter = order.indexOf(moving);
   const selection = selectionForMovedBlock(
     replacement,
@@ -193,6 +210,7 @@ export function deleteMappedBlock(
   if (index < 0) return null;
 
   const block = blocks[index];
+  if (block === undefined) return null;
   let from = block.from;
   let to = block.to;
   const next = blocks[index + 1];
@@ -231,7 +249,7 @@ export function canMoveMappedBlock(
   const movingIndex = blocks.findIndex((block) => block.mapId === movingMapId);
   const targetIndex = blocks.findIndex((block) => block.mapId === targetMapId);
   if (movingIndex < 0 || targetIndex < 0 || movingIndex === targetIndex) return false;
-  const gaps = blocks.slice(0, -1).map((block, index) => source.slice(block.to, blocks[index + 1].from));
+  const gaps = gapsBetweenBlocks(source, blocks);
   // Match moveMappedBlock's source-safety rule without constructing the
   // reordered document just to answer a ribbon enabled/disabled question.
   return crossedGapsAreWhitespace(gaps, movingIndex, targetIndex)
@@ -266,7 +284,7 @@ export function mappedBlockMoveTargets(
   const blocks = rootBlocks(source, sourceMap, selectionIndex);
   const index = blocks.findIndex((block) => block.mapId === mapId);
   if (index < 0) return { up: null, down: null };
-  const gaps = blocks.slice(0, -1).map((block, gapIndex) => source.slice(block.to, blocks[gapIndex + 1].from));
+  const gaps = gapsBetweenBlocks(source, blocks);
   const upTarget = index > 0 ? index - 1 : -1;
   const downTarget = index + 1 < blocks.length ? index + 1 : -1;
   return {

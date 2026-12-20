@@ -1,20 +1,29 @@
 #!/usr/bin/env node
 
-import { spawnSync } from 'node:child_process';
+import { spawnTool } from './lib/process.mjs';
 
+// Mirrors the verification gates from AGENTS.md that run headlessly on a
+// hosted runner. `smoke:visual` and `smoke:selection` are curated subsets of
+// the full Vitest run, so `pnpm test` already covers them. Packaged-binary,
+// installer, and signing gates need a built app and run in the native-smoke
+// and release jobs instead.
+/** @type {Array<[string, string[]]>} */
 const commands = [
   ['pnpm', ['check:toolchains']],
-  ['pnpm', ['test:upgrade']],
+  ['pnpm', ['lint:scripts']],
+  ['pnpm', ['test:scripts']],
   ['pnpm', ['architecture:check']],
-  ['pnpm', ['test:architecture']],
   ['pnpm', ['exec', 'playwright', 'install', 'chromium']],
   ['pnpm', ['peers', 'check']],
   ['pnpm', ['check']],
+  ['pnpm', ['check:scripts']],
+  ['pnpm', ['lint']],
   ['pnpm', ['test']],
   ['pnpm', ['build']],
   ['pnpm', ['smoke:renderers']],
   ['pnpm', ['smoke:media-privacy']],
   ['pnpm', ['smoke:lifecycle']],
+  ['pnpm', ['smoke:block-drag']],
   ['pnpm', ['accessibility:audit']],
   ['pnpm', ['wcagate:verify']],
   ['pnpm', ['audit:updater']],
@@ -27,17 +36,10 @@ const commands = [
   ['cargo', ['deny', 'check']],
 ];
 
-function spawnCommand(command, args, options) {
-  if (process.platform === 'win32' && command === 'pnpm') {
-    return spawnSync('cmd.exe', ['/d', '/s', '/c', `pnpm ${args.join(' ')}`], options);
-  }
-  return spawnSync(command, args, options);
-}
-
 for (const [command, args] of commands) {
   console.log(`\n> ${command} ${args.join(' ')}`);
   const cargoAuditCommand = command === 'cargo' && (args[0] === 'audit' || args[0] === 'deny');
-  const result = spawnCommand(command, args, { stdio: 'inherit', cwd: cargoAuditCommand ? 'src-tauri' : '.', windowsHide: true });
+  const result = spawnTool(command, args, { stdio: 'inherit', cwd: cargoAuditCommand ? 'src-tauri' : '.' });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
 }

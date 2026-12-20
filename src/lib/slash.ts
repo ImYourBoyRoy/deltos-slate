@@ -113,23 +113,48 @@ export function filterSlashCommands(query: string, profile: MarkdownProfile = 'g
   });
 }
 
-/** Return whether a source prefix is currently inside a fenced code block. */
-export function sourceTextIsInsideFence(prefix: string): boolean {
+/**
+ * Return whether the position `end` (default: the end of `text`) is inside a
+ * fenced code block. Pass the full source and an offset to avoid copying the
+ * prefix. Fence state is inherently cumulative, so this still has to see every
+ * earlier fence marker, but it skips everything before the first marker and
+ * never allocates a line array.
+ */
+export function sourceTextIsInsideFence(text: string, end: number = text.length): boolean {
+  const limit = Math.max(0, Math.min(end, text.length));
+  const backtickAt = text.indexOf('```');
+  const tildeAt = text.indexOf('~~~');
+  const first = backtickAt < 0 ? tildeAt : tildeAt < 0 ? backtickAt : Math.min(backtickAt, tildeAt);
+  if (first < 0 || first >= limit) return false;
+
+  let cursor = first;
+  while (cursor > 0 && text.charCodeAt(cursor - 1) !== 10 && text.charCodeAt(cursor - 1) !== 13) cursor -= 1;
+
   let fenceCharacter: '`' | '~' | undefined;
   let fenceLength = 0;
-  for (const line of prefix.split(/\r\n|\r|\n/)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (!marker) continue;
-    const character = marker[1][0] as '`' | '~';
-    if (!fenceCharacter) {
-      fenceCharacter = character;
-      fenceLength = marker[1].length;
-    } else if (character === fenceCharacter
-      && marker[1].length >= fenceLength
-      && /^[ \t]*$/.test(marker[2])) {
-      fenceCharacter = undefined;
-      fenceLength = 0;
+  while (cursor <= limit) {
+    let lineEnd = cursor;
+    while (lineEnd < limit) {
+      const code = text.charCodeAt(lineEnd);
+      if (code === 10 || code === 13) break;
+      lineEnd += 1;
     }
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text.slice(cursor, lineEnd));
+    if (marker) {
+      const markerRun = marker[1] ?? '';
+      const character = markerRun[0] as '`' | '~';
+      if (!fenceCharacter) {
+        fenceCharacter = character;
+        fenceLength = markerRun.length;
+      } else if (character === fenceCharacter
+        && markerRun.length >= fenceLength
+        && /^[ \t]*$/.test(marker[2] ?? '')) {
+        fenceCharacter = undefined;
+        fenceLength = 0;
+      }
+    }
+    if (lineEnd >= limit) break;
+    cursor = lineEnd + (text.charCodeAt(lineEnd) === 13 && text.charCodeAt(lineEnd + 1) === 10 && lineEnd + 1 < limit ? 2 : 1);
   }
   return Boolean(fenceCharacter);
 }

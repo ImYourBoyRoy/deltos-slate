@@ -8,18 +8,18 @@ export type TableEditAction = 'add-row' | 'delete-row' | 'move-row-up' | 'move-r
 
 export interface TableEditOptions {
   /** Zero-based body-row index. Defaults to the last body row for row actions. */
-  rowIndex?: number;
+  rowIndex?: number | undefined;
   /** Zero-based column index. Defaults to the last column for column actions. */
-  columnIndex?: number;
+  columnIndex?: number | undefined;
 }
 
 export interface TableSelectionContext {
   table: MappedSpan;
   tableSelection: TextSelection;
-  rowIndex?: number;
-  columnIndex?: number;
+  rowIndex?: number | undefined;
+  columnIndex?: number | undefined;
   bodyRowCount: number;
-  columnCount?: number;
+  columnCount?: number | undefined;
 }
 
 /**
@@ -131,7 +131,7 @@ export function tableColumnCountFromMap(
 function escapeTableCellText(value: string): string {
   return value
     .replace(/\r\n?|\n/g, ' ')
-    .replace(/[\\`*_\[\]<>~&|]/g, '\\$&');
+    .replace(/[\\`*_[\]<>~&|]/g, '\\$&');
 }
 
 function tableCellContentBounds(originalMarkdown: string): { from: number; to: number } | null {
@@ -151,7 +151,7 @@ export function canEditTableCell(originalMarkdown: string, visibleText: string):
   const bounds = tableCellContentBounds(originalMarkdown);
   return Boolean(bounds
     && originalMarkdown.slice(bounds.from, bounds.to) === visibleText
-    && !/[\r\n`*_\[\]<>~&|\\]/.test(visibleText));
+    && !/[\r\n`*_[\]<>~&|\\]/.test(visibleText));
 }
 
 /** Replace only the visible content of one mapped GFM table cell. */
@@ -164,7 +164,7 @@ export function editGfmTableCell(
   const original = source.slice(selection.from, selection.to);
   const bounds = tableCellContentBounds(original);
   if (!bounds || !canEditTableCell(original, original.slice(bounds.from, bounds.to))) return null;
-  if (/\r|\n|[`*_\[\]<>~&|\\]/.test(visualText)) return null;
+  if (/\r|\n|[`*_[\]<>~&|\\]/.test(visualText)) return null;
   const replacement = escapeTableCellText(visualText);
   const next = `${source.slice(0, selection.from + bounds.from)}${replacement}${source.slice(selection.from + bounds.to)}`;
   return {
@@ -242,8 +242,11 @@ function parseGfmTable(raw: string): GfmTable | null {
   if (trailingLineEnding) lines.pop();
   if (lines.length < 2) return null;
 
-  const header = splitTableRow(lines[0]);
-  const separator = splitTableRow(lines[1]);
+  const headerLine = lines[0];
+  const separatorLine = lines[1];
+  if (headerLine === undefined || separatorLine === undefined) return null;
+  const header = splitTableRow(headerLine);
+  const separator = splitTableRow(separatorLine);
   if (!header.length || separator.length !== header.length) return null;
   const alignments = separator.map(alignmentToken);
   if (alignments.some((value): value is null => value === null)) return null;
@@ -263,12 +266,20 @@ function renderGfmTable(table: GfmTable): string {
   const width = table.header.length;
   const rows = [table.header, ...table.body].map((row) => Array.from({ length: width }, (_, index) => row[index] ?? ' '));
   const lines = [
-    `| ${rows[0].join(' | ')} |`,
+    `| ${(rows[0] ?? []).join(' | ')} |`,
     `| ${table.alignments.join(' | ')} |`,
     ...rows.slice(1).map((row) => `| ${row.join(' | ')} |`),
   ];
   const normalized = lines.join('\n') + (table.trailingLineEnding ? '\n' : '');
   return table.lineEnding === '\n' ? normalized : normalized.replaceAll('\n', table.lineEnding);
+}
+
+function swapItems<T>(items: T[], left: number, right: number): void {
+  const leftItem = items[left];
+  const rightItem = items[right];
+  if (leftItem === undefined || rightItem === undefined) return;
+  items[left] = rightItem;
+  items[right] = leftItem;
 }
 
 function clampIndex(value: number | undefined, length: number, fallback: number): number {
@@ -295,7 +306,7 @@ export function editGfmTable(
       if (table.body.length) table.body.splice(index, 1);
     } else if (table.body.length > 1) {
       const target = action === 'move-row-up' ? index - 1 : index + 1;
-      if (target >= 0 && target < table.body.length) [table.body[index], table.body[target]] = [table.body[target], table.body[index]];
+      if (target >= 0 && target < table.body.length) swapItems(table.body, index, target);
     }
   } else {
     const index = clampIndex(options.columnIndex, table.header.length, table.header.length - 1);
@@ -313,9 +324,9 @@ export function editGfmTable(
     } else if (action === 'move-column-left' || action === 'move-column-right') {
       const target = action === 'move-column-left' ? index - 1 : index + 1;
       if (target >= 0 && target < table.header.length) {
-        [table.header[index], table.header[target]] = [table.header[target], table.header[index]];
-        [table.alignments[index], table.alignments[target]] = [table.alignments[target], table.alignments[index]];
-        table.body.forEach((row) => [row[index], row[target]] = [row[target], row[index]]);
+        swapItems(table.header, index, target);
+        swapItems(table.alignments, index, target);
+        table.body.forEach((row) => swapItems(row, index, target));
       }
     }
   }

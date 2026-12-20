@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, openSync, closeSync, unlinkSync, renameSync, lstatSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseUpgradeArgs, upgradePlan } from './upgrade-plan.mjs';
 import { runCommand } from './upgrade-process.mjs';
 import { captureSnapshot, restoreSnapshot, writeJson } from './upgrade-snapshot.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+// MARKDOWN_DESKTOP_UPGRADE_ROOT lets tests exercise lock/restore handling in a
+// scratch project; normal runs always use this repository.
+const root = process.env.MARKDOWN_DESKTOP_UPGRADE_ROOT
+  ? resolve(process.env.MARKDOWN_DESKTOP_UPGRADE_ROOT)
+  : fileURLToPath(new URL('..', import.meta.url));
 const backupRoot = join(root, '.upgrade-backups');
 const workflowDirectory = join(root, '.github/workflows');
 const workflows = existsSync(workflowDirectory)
@@ -25,7 +29,7 @@ function saveReport() {
 try {
   const options = parseUpgradeArgs(process.argv.slice(2));
   if (options.help) {
-    console.log('Usage: pnpm full:upgrade [--dry-run | --help | --restore run-ID]\nUpdates pnpm, stable Rust/Cargo, Cargo audit/edit tools, JS/Rust dependencies and CI actions.\nPreserves project caches. Takes a manifest/lockfile snapshot before upgrades.\nRuns security, tests, accessibility and native packaging; failures exit nonzero.\nNode stays on the project-required 26.x line and must be installed separately.\nRestore affects project metadata only; global tools/build outputs are not rolled back.');
+    console.log('Usage: pnpm full:upgrade [--dry-run | --help | --restore run-ID]\nUpdates pnpm, stable Rust/Cargo, Cargo audit/edit tools, JS/Rust dependencies and CI actions.\nPreserves project caches. Takes a manifest/lockfile snapshot before upgrades.\nRuns security, tests, accessibility and native packaging; failures exit nonzero.\nNode stays on >=26 and must be installed separately.\nRestore affects project metadata only; global tools/build outputs are not rolled back.');
   } else if (options.restore) {
     if (existsSync(lock)) throw new Error('An upgrade is already running; wait for it to finish before restoring a snapshot.');
     if (!existsSync(backupRoot)) throw new Error(`No upgrade snapshots found under ${backupRoot}`);
@@ -37,7 +41,7 @@ try {
     console.log('No commands run and no files changed. Snapshot first, then:');
     for (const [command, args] of upgradePlan()) console.log(`${command} ${args.join(' ')}`);
   } else {
-    if (Number(process.versions.node.split('.')[0]) !== 26) throw new Error('Install Node 26.x before upgrading.');
+    if (Number(process.versions.node.split('.')[0]) < 26) throw new Error('Install Node >=26 before upgrading.');
     // This repository has Git-sourced packages, not Git submodules. Refuse a
     // newly introduced checkout boundary instead of resetting nested worktrees.
     if (existsSync(join(root, '.gitmodules'))) throw new Error('Git submodules detected: update/review their revisions separately before using this workflow. Git-sourced pnpm dependencies are supported.');

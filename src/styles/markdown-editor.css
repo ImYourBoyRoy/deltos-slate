@@ -1,12 +1,29 @@
+/*
+ * CodeMirror / source-editor styling. Intentionally UNLAYERED: CodeMirror injects
+ * its own unlayered theme rules at runtime, and layered CSS would lose to every one
+ * of them regardless of specificity.
+ */
 .editor-host { height: 100%; min-height: 0; }
-.cm-editor { height: 100%; background: transparent; color: var(--text); font: 14px/1.65 var(--font-mono); }
-.cm-scroller { overflow: auto; padding: 20px 18px 80px; }
+.cm-editor { height: 100%; background: transparent; color: var(--text); font: .875rem/1.65 var(--font-mono); }
+.cm-scroller { overflow: auto; padding-block: 20px 80px; padding-inline: 18px; }
 .cm-gutters { background: transparent; color: var(--muted); border: 0; min-width: 38px; }
 .cm-activeLine, .cm-activeLineGutter { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+/* !important is required: CodeMirror's selection layer rules are more specific than any class selector here. */
 .cm-selectionBackground, .cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 34%, transparent) !important; }
 .cm-content { caret-color: var(--accent-strong); }
 .cm-content:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.cm-cursor { border-left-color: var(--accent-strong); }
+.cm-cursor { border-left-color: var(--accent-strong); } /* CodeMirror draws its cursor with border-left; keep it physical. */
 .cm-find-match { background: color-mix(in srgb, var(--accent) 18%, transparent); border-bottom: 2px dashed color-mix(in srgb, var(--accent) 74%, transparent); }
 .cm-find-match-active { background: color-mix(in srgb, var(--warning, #f0b429) 58%, transparent); border-bottom: 2px solid var(--warning, #f0b429); }
 .cm-map-hover { background: color-mix(in srgb, var(--accent) 14%, transparent); border-bottom: 2px dotted color-mix(in srgb, var(--accent-strong) 78%, transparent); }
+
+@media (forced-colors: active) {
+  /* Forced colors erases background tints, so selection and find markers use system colours
+     and keep a non-colour cue (dashed vs solid underline, thicker active marker). */
+  .cm-selectionBackground, .cm-focused .cm-selectionBackground { forced-color-adjust: none; background: color-mix(in srgb, Highlight 45%, transparent) !important; }
+  .cm-content:focus-visible { outline-color: Highlight; }
+  .cm-find-match { border-bottom: 2px dashed CanvasText; }
+  .cm-find-match-active { forced-color-adjust: none; background: color-mix(in srgb, Highlight 55%, transparent); border-bottom: 3px solid Highlight; }
+  .cm-map-hover { border-bottom: 2px dotted CanvasText; }
+  .cm-activeLine { outline: 1px solid GrayText; outline-offset: -1px; }
+}

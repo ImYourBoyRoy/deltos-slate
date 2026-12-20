@@ -2,6 +2,7 @@ mod acceptance;
 mod asset_ops;
 mod assistant;
 mod default_app;
+mod display_path;
 mod document_lint;
 #[cfg(test)]
 mod github_host_oracle;
@@ -9,19 +10,33 @@ mod markdown;
 mod markdown_incremental;
 mod markdown_source_map;
 mod media_stream;
+mod mobile_files;
+mod mobile_intents;
 mod model;
 mod performance;
 #[cfg(test)]
 mod phase0_benchmark;
 mod reference_validation;
 mod security;
+mod settings;
 mod source_format;
 mod store;
+mod watch;
 mod workspace_scan;
 
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(desktop)]
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_log::log;
+
+/// Event delivery can fail while a window is closing; record it instead of
+/// silently discarding the error.
+fn log_result<T>(result: tauri::Result<T>, what: &str) {
+    if let Err(error) = result {
+        log::warn!("{what} failed: {error}");
+    }
+}
 
 #[derive(Default)]
 struct ShutdownApproval(AtomicBool);
@@ -52,10 +67,31 @@ struct AssetDropPayload {
 }
 
 #[tauri::command]
-fn startup_paths(state: State<'_, store::SharedState>) -> Vec<store::PathGrant> {
-    store::startup_path_grants(state.inner(), std::env::args().skip(1))
+async fn startup_paths(app: AppHandle) -> Result<Vec<store::PathGrant>, store::CommandError> {
+    // Canonicalising launch arguments can touch slow (network) paths.
+    store::run_blocking(move || {
+        let state = app.state::<store::SharedState>();
+        #[allow(unused_mut)] // only mobile appends documents delivered by "Open with"
+        let mut paths: Vec<String> = std::env::args().skip(1).collect();
+        // Documents another app opened or shared into the app before the
+        // webview was listening (mobile only). From here on they are pushed by
+        // the `startup-paths` event instead.
+        #[cfg(mobile)]
+        if let Some(incoming) = app.try_state::<mobile_intents::IncomingDocuments>() {
+            paths.extend(
+                incoming
+                    .mark_ready_and_take()
+                    .into_iter()
+                    .map(|path| path.to_string_lossy().into_owned()),
+            );
+        }
+        Ok(store::startup_path_grants(state.inner(), paths))
+    })
+    .await
 }
 
+/// The native menu bar exists only on desktop; phones use the in-app toolbar.
+#[cfg(desktop)]
 fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let file = SubmenuBuilder::new(app, "File")
         .item(&MenuItemBuilder::with_id("new-document", "New Document").build(app)?)
@@ -117,30 +153,61 @@ fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        // The single-instance plugin must be initialized before later plugins.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let paths = argv
-                .into_iter()
-                .filter(|arg| !arg.starts_with('-'))
-                .collect::<Vec<_>>();
-            let state = app.state::<store::SharedState>();
-            let grants = store::startup_path_grants(state.inner(), paths);
-            let _ = app.emit("startup-paths", grants);
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
-        }))
+    let builder = tauri::Builder::default();
+    // The single-instance plugin must be initialized before later plugins.
+    // Desktop only: a phone has exactly one activity per app.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        let paths = argv
+            .into_iter()
+            .filter(|arg| !arg.starts_with('-'))
+            .collect::<Vec<_>>();
+        let state = app.state::<store::SharedState>();
+        let grants = store::startup_path_grants(state.inner(), paths);
+        log_result(app.emit("startup-paths", grants), "emit startup-paths");
+        if let Some(window) = app.get_webview_window("main") {
+            log_result(window.show(), "show window");
+            log_result(window.set_focus(), "focus window");
+        }
+    }));
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_process::init());
+    // Mobile pickers return content URIs; the fs plugin is registered only so
+    // its Rust API can open them through the Android plugin (see
+    // mobile_files.rs). No `fs:*` permission is granted to the webview.
+    #[cfg(mobile)]
+    let builder = builder
+        .plugin(tauri_plugin_fs::init())
+        .manage(mobile_files::PendingExports::default())
+        .manage(mobile_intents::IncomingDocuments::default());
+    // "Open with" / "Share to": the Kotlin half forwards intent references,
+    // Rust imports them (see mobile_intents.rs).
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(mobile_intents::init());
+    // The signed Tauri updater and window-state restoration are desktop
+    // features; mobile updates come from the store.
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_window_state::Builder::default().build());
+    #[cfg(desktop)]
+    let builder = builder.on_menu_event(|app, event| {
+        if event.id().as_ref() == "quit" {
+            log_result(app.emit("shutdown-request", ()), "emit shutdown-request");
+        } else {
+            log_result(
+                app.emit("menu-action", event.id().as_ref()),
+                "emit menu-action",
+            );
+        }
+    });
+    builder
         .manage(store::initial_state())
         .manage(ShutdownApproval::default())
+        .manage(settings::SettingsStore::default())
         .register_asynchronous_uri_scheme_protocol(
             "markdown-media",
             |context, request, responder| {
@@ -155,7 +222,7 @@ pub fn run() {
                 && !window.state::<ShutdownApproval>().0.load(Ordering::SeqCst)
             {
                 api.prevent_close();
-                let _ = window.emit("shutdown-request", ());
+                log_result(window.emit("shutdown-request", ()), "emit shutdown-request");
             }
         })
         .on_webview_event(|webview, event| {
@@ -164,28 +231,27 @@ pub fn run() {
             {
                 let state = webview.state::<store::SharedState>();
                 let grants = store::issue_asset_drop_grants(state.inner(), paths.clone());
-                let _ = webview.emit(
-                    "asset-drop",
-                    AssetDropPayload {
-                        grants,
-                        position: AssetDropPosition {
-                            x: position.x,
-                            y: position.y,
+                log_result(
+                    webview.emit(
+                        "asset-drop",
+                        AssetDropPayload {
+                            grants,
+                            position: AssetDropPosition {
+                                x: position.x,
+                                y: position.y,
+                            },
                         },
-                    },
+                    ),
+                    "emit asset-drop",
                 );
             }
         })
         .setup(|app| {
+            #[cfg(desktop)]
             app.set_menu(build_menu(app.handle())?)?;
+            #[cfg(mobile)]
+            mobile_files::spawn_stale_import_cleanup(app.handle().clone());
             Ok(())
-        })
-        .on_menu_event(|app, event| {
-            if event.id().as_ref() == "quit" {
-                let _ = app.emit("shutdown-request", ());
-            } else {
-                let _ = app.emit("menu-action", event.id().as_ref());
-            }
         })
         .invoke_handler(tauri::generate_handler![
             startup_paths,
@@ -198,6 +264,10 @@ pub fn run() {
             assistant::assistant_ollama_test_model,
             assistant::assistant_ollama_feedback,
             default_app::request_default_markdown_app,
+            settings::get_app_setting,
+            settings::set_app_setting,
+            settings::get_recent_documents,
+            settings::set_recent_documents,
             store::pick_markdown_path,
             store::pick_workspace_path,
             store::pick_import_path,
@@ -251,7 +321,7 @@ pub fn run() {
                 && !app.state::<ShutdownApproval>().0.load(Ordering::SeqCst)
             {
                 api.prevent_exit();
-                let _ = app.emit("shutdown-request", ());
+                log_result(app.emit("shutdown-request", ()), "emit shutdown-request");
             }
         });
 }

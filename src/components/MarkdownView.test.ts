@@ -1,8 +1,8 @@
-// @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import MarkdownView from './MarkdownView.svelte';
 import type { SourceMap } from '../lib/types';
+import { defined } from '../test-support';
 
 describe('MarkdownView visual editing', () => {
   afterEach(() => {
@@ -76,6 +76,8 @@ describe('MarkdownView visual editing', () => {
     });
     expect(onMapReady).toHaveBeenCalledTimes(1);
 
+    // Block draft state is created lazily on first interaction, as in real use.
+    await fireEvent.focusIn(paragraph);
     paragraph.innerHTML = '/';
     await fireEvent.input(paragraph);
     const menu = screen.getByRole('listbox', { name: 'Markdown slash commands' });
@@ -181,6 +183,8 @@ describe('MarkdownView visual editing', () => {
       if (!element) throw new Error('editable paragraph not mounted');
       return element;
     });
+    // Block draft state is created lazily on first interaction, as in real use.
+    await fireEvent.focusIn(paragraph);
     paragraph.innerHTML = '/';
     await fireEvent.input(paragraph);
     await fireEvent.click(document.getElementById('slash-command-table')!);
@@ -281,6 +285,36 @@ describe('MarkdownView visual editing', () => {
       if (!element) throw new Error('editable paragraph not mounted');
       return element;
     });
+    // Block draft state is created lazily on first interaction, as in real use.
+    await fireEvent.focusIn(paragraph);
+    paragraph.textContent = 'Read updated';
+    await fireEvent.input(paragraph);
+    await fireEvent.blur(paragraph);
+
+    expect(onBlockEdit).toHaveBeenCalledWith('paragraph', 'Read updated', 'Read **updated**');
+  });
+
+  it('captures the edit baseline on beforeinput when no focus event was seen', async () => {
+    const fixture = paragraphFixture();
+    const onBlockEdit = vi.fn(() => true);
+    const { container } = render(MarkdownView, {
+      props: {
+        html: fixture.html,
+        source: fixture.source,
+        sourceMap: fixture.sourceMap,
+        editable: true,
+        onBlockEdit,
+      },
+    });
+    const paragraph = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>('[data-visual-editable="true"]');
+      if (!element) throw new Error('editable paragraph not mounted');
+      return element;
+    });
+    // No focusin/pointerdown/keydown: the block may already hold focus when its
+    // draft state does not exist yet (for example after a render reset).
+    const before = new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: 'x' });
+    expect(paragraph.dispatchEvent(before)).toBe(true);
     paragraph.textContent = 'Read updated';
     await fireEvent.input(paragraph);
     await fireEvent.blur(paragraph);
@@ -653,7 +687,8 @@ describe('MarkdownView visual editing', () => {
       if (elements.length !== 2) throw new Error('paragraphs not mounted');
       return elements;
     });
-    const secondText = paragraphs[1].firstChild;
+    const secondParagraph = defined(paragraphs[1], 'second paragraph');
+    const secondText = secondParagraph.firstChild;
     if (!(secondText instanceof Text)) throw new Error('second paragraph text not mounted');
     const selection = window.getSelection();
     const range = document.createRange();
@@ -662,7 +697,7 @@ describe('MarkdownView visual editing', () => {
     selection?.removeAllRanges();
     selection?.addRange(range);
 
-    await fireEvent.keyDown(paragraphs[1], { key: 'Backspace' });
+    await fireEvent.keyDown(secondParagraph, { key: 'Backspace' });
 
     expect(onVisualStructureEdit).toHaveBeenCalledWith({
       from: 0,
@@ -702,6 +737,8 @@ describe('MarkdownView visual editing', () => {
       if (element.dataset.visualEditable !== 'true') throw new Error('leaf list item is not editable');
       return element;
     });
+    // Block draft state is created lazily on first interaction, as in real use.
+    await fireEvent.focusIn(item);
     item.textContent = 'updated';
     await fireEvent.input(item);
     await fireEvent.blur(item);
@@ -803,6 +840,8 @@ describe('MarkdownView visual editing', () => {
       if (!element) throw new Error('editable paragraph not mounted');
       return element;
     });
+    // Block draft state is created lazily on first interaction, as in real use.
+    await fireEvent.focusIn(paragraph);
     const strong = paragraph.querySelector('strong');
     if (!strong) throw new Error('strong mark not mounted');
     strong.textContent = 'updated';
@@ -830,6 +869,8 @@ describe('MarkdownView visual editing', () => {
       if (!element) throw new Error('editable paragraph not mounted');
       return element;
     });
+    // Block draft state is created lazily on first interaction, as in real use.
+    await fireEvent.focusIn(paragraph);
     paragraph.textContent = 'Read composing';
     await fireEvent.compositionStart(paragraph);
     expect(paragraph.dataset.visualComposing).toBe('true');
@@ -872,6 +913,8 @@ describe('MarkdownView visual editing', () => {
       if (!element) throw new Error('editable paragraph not mounted');
       return element;
     });
+    // Block draft state is created lazily on first interaction, as in real use.
+    await fireEvent.focusIn(paragraph);
     paragraph.textContent = '日本語入力テスト';
     await fireEvent.compositionStart(paragraph);
     await fireEvent.input(paragraph);
@@ -1007,6 +1050,8 @@ describe('MarkdownView visual editing', () => {
       if (!element) throw new Error('editable paragraph not mounted');
       return element;
     });
+    // Block draft state is created lazily on first interaction, as in real use.
+    await fireEvent.focusIn(paragraph);
     paragraph.textContent = 'Rejected edit';
     await fireEvent.blur(paragraph);
 
@@ -1312,8 +1357,8 @@ describe('MarkdownView visual editing', () => {
       if (elements.length !== 2) throw new Error('mapped paragraphs not mounted');
       return elements;
     });
-    const firstText = paragraphs[0].firstChild;
-    const secondText = paragraphs[1].firstChild;
+    const firstText = defined(paragraphs[0], 'first paragraph').firstChild;
+    const secondText = defined(paragraphs[1], 'second paragraph').firstChild;
     if (!(firstText instanceof Text) || !(secondText instanceof Text)) throw new Error('paragraph text not mounted');
     const selection = window.getSelection();
     const range = document.createRange();
@@ -1637,7 +1682,7 @@ describe('MarkdownView visual editing', () => {
     const dataTransfer = { effectAllowed: '', dropEffect: '', setData: vi.fn() };
     const dragStart = new Event('dragstart', { bubbles: true, cancelable: true });
     Object.defineProperty(dragStart, 'dataTransfer', { value: dataTransfer });
-    handles[0].dispatchEvent(dragStart);
+    defined(handles[0], 'first block handle').dispatchEvent(dragStart);
     const target = container.querySelector<HTMLElement>('[data-map-id="second"]');
     if (!target) throw new Error('target block not mounted');
     const dragOver = new Event('dragover', { bubbles: true, cancelable: true });
@@ -1741,7 +1786,7 @@ describe('MarkdownView visual editing', () => {
       expect(preview?.querySelector('[data-map-id], [data-map-kind], [contenteditable]')).toBeNull();
       expect(firstBlock.classList.contains('block-dragging')).toBe(true);
       expect(preview?.style.transform).toBe(
-        `translate3d(${200 - (10 - firstBlockRect.left)}px, ${150 - (10 - firstBlockRect.top)}px, 0) scale(1.015)`,
+        `translate3d(${200 - (10 - firstBlockRect.left)}px, ${150 - (10 - firstBlockRect.top)}px, 0px) scale(1.015)`,
       );
       await fireEvent.pointerUp(target, {
         isPrimary: true,
@@ -1902,7 +1947,7 @@ describe('MarkdownView visual editing', () => {
     const dataTransfer = { effectAllowed: '', dropEffect: '', setData: vi.fn() };
     const dragStart = new Event('dragstart', { bubbles: true, cancelable: true });
     Object.defineProperty(dragStart, 'dataTransfer', { value: dataTransfer });
-    handles[0].dispatchEvent(dragStart);
+    defined(handles[0], 'first block handle').dispatchEvent(dragStart);
 
     const target = container.querySelector<HTMLElement>('[data-map-id="second"]');
     if (!target) throw new Error('target block not mounted');
@@ -2042,5 +2087,75 @@ describe('MarkdownView visual editing', () => {
     expect(listSelection).toEqual({ from: listAt, to: listRange[1] });
     expect(source.slice(listSelection!.from, listSelection!.to).startsWith('- **Rendered')).toBe(true);
     expect(source.slice(listSelection!.from, listSelection!.to).includes('<table>')).toBe(false);
+  });
+});
+
+describe('MarkdownView busy state and delegated listeners', () => {
+  const source = 'Read **this**';
+  const sourceMap: SourceMap = {
+    version: 1,
+    sourceHash: 'sha256:busy',
+    spans: [{ mapId: 'paragraph', kind: 'paragraph', sourceByteStart: 0, sourceByteEnd: source.length, attrs: {} }],
+  };
+  const html = '<p data-sourcepos="1:1-1:13">Read <strong>this</strong></p>';
+
+  it('does not announce or block the preview during a routine re-render', async () => {
+    const { container, rerender } = render(MarkdownView, { props: { html, source, sourceMap } });
+    const view = container.querySelector<HTMLElement>('.markdown-view')!;
+    await waitFor(() => expect(view.querySelector('p')).toBeTruthy());
+    await rerender({ rendering: true });
+    expect(view.hasAttribute('inert')).toBe(false);
+    expect(view.getAttribute('aria-busy')).toBe('false');
+    expect(container.querySelector('.rendered-mount-status')).toBeNull();
+    await rerender({ rendering: false });
+    expect(container.querySelector('.rendered-mount-status')).toBeNull();
+  });
+
+  it('announces and blocks the preview only once a render is genuinely slow', async () => {
+    const { container, rerender } = render(MarkdownView, { props: { html, source, sourceMap } });
+    const view = container.querySelector<HTMLElement>('.markdown-view')!;
+    await waitFor(() => expect(view.querySelector('p')).toBeTruthy());
+    await rerender({ rendering: true });
+    await waitFor(() => expect(container.querySelector('.rendered-mount-status')).toBeTruthy(), { timeout: 3000 });
+    expect(view.hasAttribute('inert') || (view as HTMLElement & { inert?: boolean }).inert === true).toBe(true);
+    expect(view.getAttribute('aria-busy')).toBe('true');
+    await rerender({ rendering: false });
+    await waitFor(() => expect(container.querySelector('.rendered-mount-status')).toBeNull());
+    expect(view.hasAttribute('inert') || (view as HTMLElement & { inert?: boolean }).inert === true).toBe(false);
+  });
+
+  it('handles several editable blocks through the host without per-block setup', async () => {
+    const twoSource = 'One\n\nTwo';
+    const twoMap: SourceMap = {
+      version: 1,
+      sourceHash: 'sha256:two',
+      spans: [
+        { mapId: 'a', kind: 'paragraph', sourceByteStart: 0, sourceByteEnd: 3, attrs: {} },
+        { mapId: 'b', kind: 'paragraph', sourceByteStart: 5, sourceByteEnd: 8, attrs: {} },
+      ],
+    };
+    const onBlockEdit = vi.fn(() => true);
+    const { container } = render(MarkdownView, {
+      props: {
+        html: '<p data-sourcepos="1:1-1:3">One</p><p data-sourcepos="3:1-3:3">Two</p>',
+        source: twoSource,
+        sourceMap: twoMap,
+        editable: true,
+        onBlockEdit,
+      },
+    });
+    const blocks = await waitFor(() => {
+      const found = [...container.querySelectorAll<HTMLElement>('[data-visual-editable="true"]')];
+      if (found.length !== 2) throw new Error('blocks not mounted');
+      return found;
+    });
+    const secondBlock = defined(blocks[1], 'second block');
+    await fireEvent.focusIn(secondBlock);
+    secondBlock.textContent = 'Two more';
+    await fireEvent.input(secondBlock);
+    await fireEvent.blur(secondBlock);
+    expect(onBlockEdit).toHaveBeenCalledTimes(1);
+    expect(onBlockEdit).toHaveBeenCalledWith('b', 'Two more', 'Two more');
+    expect(defined(blocks[0], 'first block').textContent).toBe('One');
   });
 });

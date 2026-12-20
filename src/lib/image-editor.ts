@@ -85,12 +85,13 @@ function updateHtmlAttribute(
 function parseMarkdownImage(raw: string): ImageObjectValues | null {
   const match = /^!\[([\s\S]*?)\]\((<[^>\r\n]+>|[^\s)\r\n]+)(?:\s+("[^"\r\n]*"|'[^'\r\n]*'))?\)$/.exec(raw);
   if (!match) return null;
-  const destination = match[2].startsWith('<') && match[2].endsWith('>')
-    ? match[2].slice(1, -1)
-    : match[2];
+  const [, rawAlt = '', rawDestination = ''] = match;
+  const destination = rawDestination.startsWith('<') && rawDestination.endsWith('>')
+    ? rawDestination.slice(1, -1)
+    : rawDestination;
   const title = match[3]?.slice(1, -1) ?? '';
   return {
-    alt: match[1].replaceAll('\\[', '[').replaceAll('\\]', ']').trim(),
+    alt: rawAlt.replaceAll('\\[', '[').replaceAll('\\]', ']').trim(),
     url: destination,
     title,
     width: '',

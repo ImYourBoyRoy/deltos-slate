@@ -185,7 +185,7 @@ fn map_kind(value: &NodeValue) -> Option<&'static str> {
         }
         NodeValue::Paragraph => Some("paragraph"),
         NodeValue::Heading(_) => Some("heading"),
-        NodeValue::ThematicBreak => Some("thematic_break"),
+        NodeValue::ThematicBreak(_) => Some("thematic_break"),
         NodeValue::FootnoteDefinition(_) => Some("footnote_definition"),
         NodeValue::Table(_) => Some("table"),
         NodeValue::TableRow(_) => Some("table_row"),
@@ -196,9 +196,9 @@ fn map_kind(value: &NodeValue) -> Option<&'static str> {
         NodeValue::LineBreak => Some("line_break"),
         NodeValue::Code(_) => Some("inline_code"),
         NodeValue::HtmlInline(_) => Some("html_inline"),
-        NodeValue::Emph => Some("emphasis"),
-        NodeValue::Strong => Some("strong"),
-        NodeValue::Strikethrough => Some("strikethrough"),
+        NodeValue::Emph(_) => Some("emphasis"),
+        NodeValue::Strong(_) => Some("strong"),
+        NodeValue::Strikethrough(_) => Some("strikethrough"),
         NodeValue::Highlight => Some("highlight"),
         NodeValue::Insert | NodeValue::Underline => Some("underline"),
         NodeValue::Superscript => Some("superscript"),
@@ -261,8 +261,8 @@ fn map_attrs<'a>(
             attrs.insert("columns".into(), Value::from(table.num_columns));
             attrs.insert("rows".into(), Value::from(table.num_rows));
         }
-        NodeValue::TableRow(header) => {
-            attrs.insert("header".into(), Value::from(*header));
+        NodeValue::TableRow(row) => {
+            attrs.insert("header".into(), Value::from(row.header));
         }
         NodeValue::TaskItem(task) => {
             attrs.insert("checked".into(), Value::from(task.symbol.is_some()));
@@ -300,6 +300,8 @@ fn alert_type_name(alert_type: AlertType) -> &'static str {
         AlertType::Important => "important",
         AlertType::Warning => "warning",
         AlertType::Caution => "caution",
+        // `AlertType` is non-exhaustive; an unknown kind degrades to a note.
+        _ => "note",
     }
 }
 

@@ -1,0 +1,768 @@
+/*
+ * Phone document surface: welcome, find bar, status rows and the reading page.
+ * Applies only under <html data-layout="compact|short"> (portrait and landscape
+ * phones); desktop never matches. DocumentSurface.svelte renders phone-specific
+ * markup for the welcome screen, the find bar and the compatibility row, and
+ * drops the desktop document header (its actions live in the Menu sheet).
+ *
+ * The rendered document styles in markdown-view.css stay the desktop source of
+ * truth; this file only overrides them for phones, from the top `utilities`
+ * layer, so nothing here needs !important except the block-handle position
+ * (the controls are positioned by script with inline styles).
+ */
+@layer utilities {
+  :root[data-layout='compact'],
+  :root[data-layout='short'] {
+    --doc-gutter: clamp(16px, 5vw, 20px);
+    /* Space the visual-edit block controls own at the start of the page. */
+    --doc-handle-gutter: 48px;
+  }
+
+  /* =====================================================================
+   * Welcome
+   * ===================================================================== */
+  :root[data-layout='compact'] .welcome-phone,
+  :root[data-layout='short'] .welcome-phone {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    width: 100%;
+    margin: 0;
+    padding: 0 var(--doc-gutter) 24px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  :root[data-layout='compact'] .welcome-phone-hero,
+  :root[data-layout='short'] .welcome-phone-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: clamp(32px, 9vh, 80px) 0 28px;
+    text-align: center;
+  }
+  :root[data-layout='compact'] .welcome-phone .welcome-logo,
+  :root[data-layout='short'] .welcome-phone .welcome-logo {
+    width: 64px;
+    height: 64px;
+    margin: 0 0 16px;
+    border-radius: 14px;
+  }
+  :root[data-layout='compact'] .welcome-phone h1,
+  :root[data-layout='short'] .welcome-phone h1 {
+    margin: 0 0 24px;
+    color: var(--heading);
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 2rem;
+    letter-spacing: 0;
+  }
+  :root[data-layout='compact'] .welcome-phone .primary-button,
+  :root[data-layout='short'] .welcome-phone .primary-button {
+    width: 100%;
+    max-width: 320px;
+    min-height: 52px;
+    padding: 0 24px;
+    border: 0;
+    border-radius: 12px;
+    color: var(--app-bg);
+    background: var(--accent);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.375rem;
+    transition: filter 150ms ease-out;
+  }
+  :root[data-layout='compact'] .welcome-phone .primary-button:active,
+  :root[data-layout='short'] .welcome-phone .primary-button:active {
+    background: var(--accent);
+    filter: brightness(.88);
+  }
+
+  :root[data-layout='compact'] .welcome-phone .welcome-recent,
+  :root[data-layout='short'] .welcome-phone .welcome-recent {
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+  }
+  :root[data-layout='compact'] .welcome-phone .welcome-recent h2,
+  :root[data-layout='short'] .welcome-phone .welcome-recent h2 {
+    margin: 0;
+    padding: 8px 4px;
+    color: var(--muted);
+    font-size: .75rem;
+    font-weight: 600;
+    line-height: 1rem;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  :root[data-layout='compact'] .welcome-phone .welcome-recent-list,
+  :root[data-layout='short'] .welcome-phone .welcome-recent-list { gap: 0; }
+  :root[data-layout='compact'] .welcome-phone .welcome-recent-list button,
+  :root[data-layout='short'] .welcome-phone .welcome-recent-list button {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 56px;
+    padding: 8px 4px;
+    border: 0;
+    border-radius: 12px;
+    color: var(--text);
+    background: transparent;
+    transition: background-color 150ms ease-out;
+  }
+  :root[data-layout='compact'] .welcome-phone .welcome-recent-list button:active,
+  :root[data-layout='short'] .welcome-phone .welcome-recent-list button:active { background: var(--hover); }
+  :root[data-layout='compact'] .welcome-phone .welcome-recent-list .icon,
+  :root[data-layout='short'] .welcome-phone .welcome-recent-list .icon { color: var(--muted); }
+  :root[data-layout='compact'] .welcome-recent-text,
+  :root[data-layout='short'] .welcome-recent-text {
+    display: grid;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  :root[data-layout='compact'] .welcome-phone .welcome-recent-list strong,
+  :root[data-layout='short'] .welcome-phone .welcome-recent-list strong {
+    overflow: hidden;
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.375rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :root[data-layout='compact'] .welcome-phone .welcome-recent-list small,
+  :root[data-layout='short'] .welcome-phone .welcome-recent-list small {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: .875rem;
+    line-height: 1.25rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :root[data-layout='compact'] .welcome-empty,
+  :root[data-layout='short'] .welcome-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 0;
+    color: var(--muted);
+    text-align: center;
+  }
+  :root[data-layout='compact'] .welcome-empty p,
+  :root[data-layout='short'] .welcome-empty p {
+    margin: 12px 0 0;
+    font-size: .875rem;
+    line-height: 1.25rem;
+  }
+
+  /* Landscape: the call to action on the left, recent documents on the right. */
+  @media (min-width: 640px) {
+    :root[data-layout='short'] .welcome-phone {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-content: safe center;
+      padding-block: 16px;
+    }
+    :root[data-layout='short'] .welcome-phone:has(.welcome-recent) {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+      column-gap: 24px;
+      align-items: center;
+    }
+    :root[data-layout='short'] .welcome-phone-hero { padding-block: 8px; }
+    :root[data-layout='short'] .welcome-phone .welcome-logo { width: 48px; height: 48px; margin-block-end: 8px; }
+    :root[data-layout='short'] .welcome-phone h1 { margin-block-end: 16px; }
+    :root[data-layout='short'] .welcome-phone .primary-button { min-height: 48px; }
+    :root[data-layout='short'] .welcome-phone .welcome-recent { margin: 0; }
+  }
+
+  /* =====================================================================
+   * Find bar: one row; replace sits behind a toggle
+   * ===================================================================== */
+  :root[data-layout='compact'] .find-bar-phone,
+  :root[data-layout='short'] .find-bar-phone {
+    display: flex;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0;
+    padding: 4px 4px 4px 12px;
+    background: var(--panel);
+  }
+  :root[data-layout='compact'] .find-bar-phone .find-row,
+  :root[data-layout='short'] .find-bar-phone .find-row {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    min-width: 0;
+  }
+  :root[data-layout='compact'] .find-bar-phone .find-field,
+  :root[data-layout='short'] .find-bar-phone .find-field {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 44px;
+    margin-inline-end: 4px;
+    padding-inline: 12px;
+    border-radius: 12px;
+    color: var(--muted);
+    background: var(--app-bg);
+  }
+  :root[data-layout='compact'] .find-bar-phone .find-field:focus-within,
+  :root[data-layout='short'] .find-bar-phone .find-field:focus-within {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  :root[data-layout='compact'] .find-bar-phone .find-field > input,
+  :root[data-layout='short'] .find-bar-phone .find-field > input {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    color: var(--text);
+    background: transparent;
+    outline: 0;
+    font-size: 1rem;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  :root[data-layout='compact'] .find-bar-phone .find-field > input::-webkit-search-cancel-button,
+  :root[data-layout='short'] .find-bar-phone .find-field > input::-webkit-search-cancel-button { display: none; }
+  :root[data-layout='compact'] .find-bar-phone .find-count,
+  :root[data-layout='short'] .find-bar-phone .find-count {
+    flex: 0 0 auto;
+    min-width: 0;
+    color: var(--muted);
+    font: .8125rem/1.25rem var(--font-sans);
+    font-variant-numeric: tabular-nums;
+  }
+  :root[data-layout='compact'] .find-bar-phone .find-icon,
+  :root[data-layout='short'] .find-bar-phone .find-icon {
+    display: grid;
+    flex: 0 0 auto;
+    place-items: center;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    color: var(--text);
+    background: transparent;
+    transition: background-color 150ms ease-out;
+  }
+  :root[data-layout='compact'] .find-bar-phone .find-icon:active:not(:disabled),
+  :root[data-layout='short'] .find-bar-phone .find-icon:active:not(:disabled) { background: var(--hover); }
+  :root[data-layout='compact'] .find-bar-phone .find-icon:disabled,
+  :root[data-layout='short'] .find-bar-phone .find-icon:disabled { opacity: .38; }
+  :root[data-layout='compact'] .find-bar-phone .find-icon[aria-expanded='true'],
+  :root[data-layout='short'] .find-bar-phone .find-icon[aria-expanded='true'] { color: var(--accent-strong); }
+  :root[data-layout='compact'] .find-bar-phone .icon-flip,
+  :root[data-layout='short'] .find-bar-phone .icon-flip { display: grid; transform: rotate(180deg); }
+  :root[data-layout='compact'] .find-bar-phone .find-replace-row,
+  :root[data-layout='short'] .find-bar-phone .find-replace-row { padding-block-start: 4px; padding-inline-end: 8px; gap: 8px; }
+  :root[data-layout='compact'] .find-bar-phone .find-replace-row > input,
+  :root[data-layout='short'] .find-bar-phone .find-replace-row > input {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    color: var(--text);
+    background: var(--app-bg);
+    outline: 0;
+    font-size: 1rem;
+  }
+  :root[data-layout='compact'] .find-bar-phone .find-replace-row > input:focus-visible,
+  :root[data-layout='short'] .find-bar-phone .find-replace-row > input:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  :root[data-layout='compact'] .find-bar-phone .find-text-button,
+  :root[data-layout='short'] .find-bar-phone .find-text-button {
+    flex: 0 0 auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 12px;
+    color: var(--accent-strong);
+    background: transparent;
+    font-size: .875rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  :root[data-layout='compact'] .find-bar-phone .find-text-button:active:not(:disabled),
+  :root[data-layout='short'] .find-bar-phone .find-text-button:active:not(:disabled) { background: var(--hover); }
+  :root[data-layout='compact'] .find-bar-phone .find-text-button:disabled,
+  :root[data-layout='short'] .find-bar-phone .find-text-button:disabled { color: var(--muted); opacity: .6; }
+  :root[data-layout='compact'] .find-bar-phone .find-option,
+  :root[data-layout='short'] .find-bar-phone .find-option {
+    min-height: 44px;
+    gap: 12px;
+    color: var(--muted);
+    font-size: .875rem;
+  }
+  :root[data-layout='compact'] .find-bar-phone .find-option input,
+  :root[data-layout='short'] .find-bar-phone .find-option input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+
+  /* =====================================================================
+   * Status rows above the page: preview error, compatibility problem
+   * ===================================================================== */
+  :root[data-layout='compact'] .preview-retry,
+  :root[data-layout='short'] .preview-retry {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 48px;
+    padding: 4px 4px 4px var(--doc-gutter);
+    border-block-end: 1px solid var(--border);
+    color: var(--text);
+    background: color-mix(in srgb, var(--danger) 12%, var(--panel));
+    font-size: .875rem;
+    line-height: 1.25rem;
+  }
+  :root[data-layout='compact'] .preview-retry > span,
+  :root[data-layout='short'] .preview-retry > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  :root[data-layout='compact'] .preview-retry button,
+  :root[data-layout='short'] .preview-retry button {
+    flex: 0 0 auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    color: var(--accent-strong);
+    background: transparent;
+    font-size: .875rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  :root[data-layout='compact'] .preview-retry button:active,
+  :root[data-layout='short'] .preview-retry button:active { background: var(--hover); }
+
+  :root[data-layout='compact'] .document-issues,
+  :root[data-layout='short'] .document-issues {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px 0 var(--doc-gutter);
+    border: 0;
+    border-block-end: 1px solid var(--border);
+    border-radius: 0;
+    color: var(--muted);
+    background: var(--panel);
+    font-size: .875rem;
+    line-height: 1.25rem;
+    text-align: start;
+  }
+  :root[data-layout='compact'] .document-issues > span,
+  :root[data-layout='short'] .document-issues > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :root[data-layout='compact'] .document-issues > .icon:first-child,
+  :root[data-layout='short'] .document-issues > .icon:first-child { color: var(--gold); }
+  :root[data-layout='compact'] .document-issues-error > .icon:first-child,
+  :root[data-layout='short'] .document-issues-error > .icon:first-child { color: var(--danger); }
+  :root[data-layout='compact'] .document-issues:active,
+  :root[data-layout='short'] .document-issues:active { background: var(--hover); }
+
+  /* =====================================================================
+   * Reading page
+   * ===================================================================== */
+  :root[data-layout='compact'] .document-views,
+  :root[data-layout='short'] .document-views { overscroll-behavior: contain; }
+
+  :root[data-layout='compact'] .markdown-view,
+  :root[data-layout='short'] .markdown-view {
+    /* ch follows this font size, so the measure below is real characters. */
+    max-width: calc(70ch + 2 * var(--doc-gutter));
+    padding: 20px var(--doc-gutter) 96px;
+    font-size: 1.0625rem;
+    line-height: 1.6;
+    overflow-wrap: break-word;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  :root[data-layout='short'] .markdown-view { padding-block-end: 72px; }
+  @media (max-width: 374px) {
+    :root[data-layout='compact'] .markdown-view { font-size: 1rem; }
+  }
+  /* Split view: each pane is already half the screen; use all of it. */
+  :root[data-layout='short'] .document-views.split .markdown-view { max-width: none; padding-inline: 16px; }
+  /* Landscape: padding the sides of a wide screen is the reader's job, not a column. */
+  :root[data-layout='short'] .document-views:not(.split) .markdown-view {
+    padding-inline: max(var(--doc-gutter), var(--safe-left, 0px)) max(var(--doc-gutter), var(--safe-right, 0px));
+  }
+
+  :root[data-layout='compact'] .markdown-view > :first-child,
+  :root[data-layout='short'] .markdown-view > :first-child { margin-block-start: 0; }
+
+  :root[data-layout='compact'] .markdown-view :is(p, li),
+  :root[data-layout='short'] .markdown-view :is(p, li) { font-size: 1em; line-height: 1.6; }
+  :root[data-layout='compact'] .markdown-view p,
+  :root[data-layout='short'] .markdown-view p { margin-block: 0 1em; }
+
+  /* Headings: a real hierarchy, tight above their own text, loose above the section. */
+  :root[data-layout='compact'] .markdown-view :is(h1, h2, h3, h4, h5, h6),
+  :root[data-layout='short'] .markdown-view :is(h1, h2, h3, h4, h5, h6) {
+    margin-block: 1.6em .5em;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: 0;
+    overflow-wrap: break-word;
+    scroll-margin-top: 16px;
+  }
+  :root[data-layout='compact'] .markdown-view h1,
+  :root[data-layout='short'] .markdown-view h1 { margin-block: 0 .6em; font-size: 1.75rem; line-height: 1.2; letter-spacing: -.015em; }
+  :root[data-layout='compact'] .markdown-view h2,
+  :root[data-layout='short'] .markdown-view h2 { margin-block: 1.75em .5em; font-size: 1.375rem; line-height: 1.3; letter-spacing: -.01em; }
+  :root[data-layout='compact'] .markdown-view h3,
+  :root[data-layout='short'] .markdown-view h3 { font-size: 1.1875rem; line-height: 1.35; font-weight: 650; }
+  :root[data-layout='compact'] .markdown-view h4,
+  :root[data-layout='short'] .markdown-view h4 { font-size: 1.0625rem; line-height: 1.4; font-weight: 650; }
+  :root[data-layout='compact'] .markdown-view :is(h5, h6),
+  :root[data-layout='short'] .markdown-view :is(h5, h6) { font-size: .9375rem; line-height: 1.4; font-weight: 650; }
+  :root[data-layout='compact'] .markdown-view h6,
+  :root[data-layout='short'] .markdown-view h6 { color: var(--muted); }
+  :root[data-layout='compact'] .markdown-view :is(h1, h2, h3, h4, h5, h6) + :is(h2, h3, h4, h5, h6),
+  :root[data-layout='short'] .markdown-view :is(h1, h2, h3, h4, h5, h6) + :is(h2, h3, h4, h5, h6) { margin-block-start: 1em; }
+
+  /* Lists */
+  :root[data-layout='compact'] .markdown-view :is(ul, ol),
+  :root[data-layout='short'] .markdown-view :is(ul, ol) { margin-block: 0 1em; padding-inline-start: 1.5em; }
+  :root[data-layout='compact'] .markdown-view li,
+  :root[data-layout='short'] .markdown-view li { margin-block: .25em; padding-inline-start: .125em; }
+  :root[data-layout='compact'] .markdown-view li > :is(ul, ol),
+  :root[data-layout='short'] .markdown-view li > :is(ul, ol) { margin-block: .25em 0; }
+  :root[data-layout='compact'] .markdown-view li > p,
+  :root[data-layout='short'] .markdown-view li > p { margin-block: 0 .5em; }
+  :root[data-layout='compact'] .markdown-view li::marker,
+  :root[data-layout='short'] .markdown-view li::marker { color: var(--muted); }
+  /* Task lists: the checkbox replaces the bullet. */
+  :root[data-layout='compact'] .markdown-view ul:has(> li > input[type='checkbox']),
+  :root[data-layout='short'] .markdown-view ul:has(> li > input[type='checkbox']) { padding-inline-start: .25em; list-style: none; }
+  :root[data-layout='compact'] .markdown-view li:has(> input[type='checkbox']),
+  :root[data-layout='short'] .markdown-view li:has(> input[type='checkbox']) { list-style: none; }
+  :root[data-layout='compact'] .markdown-view li > input[type='checkbox'],
+  :root[data-layout='short'] .markdown-view li > input[type='checkbox'] {
+    width: 1.125rem;
+    height: 1.125rem;
+    margin: 0 .5em 0 0;
+    vertical-align: -.2em;
+    accent-color: var(--accent);
+  }
+
+  /* Quotes: a quiet rule, not a tinted card. */
+  :root[data-layout='compact'] .markdown-view blockquote,
+  :root[data-layout='short'] .markdown-view blockquote {
+    margin: 1.25em 0;
+    padding: .125em 0 .125em 1em;
+    border-inline-start: 3px solid color-mix(in srgb, var(--muted) 55%, transparent);
+    border-radius: 0;
+    color: var(--muted);
+    background: transparent;
+  }
+  :root[data-layout='compact'] .markdown-view blockquote > :last-child,
+  :root[data-layout='short'] .markdown-view blockquote > :last-child { margin-block-end: 0; }
+  :root[data-layout='compact'] .markdown-view blockquote > :first-child,
+  :root[data-layout='short'] .markdown-view blockquote > :first-child { margin-block-start: 0; }
+
+  /* Links: underlined text in the link colour, no border trick. */
+  :root[data-layout='compact'] .markdown-view a,
+  :root[data-layout='short'] .markdown-view a {
+    border-block-end: 0;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: .18em;
+    text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
+    overflow-wrap: anywhere;
+  }
+  :root[data-layout='compact'] .markdown-view a:has(> img),
+  :root[data-layout='short'] .markdown-view a:has(> img) { text-decoration: none; }
+
+  :root[data-layout='compact'] .markdown-view hr,
+  :root[data-layout='short'] .markdown-view hr { margin-block: 2em; }
+
+  /* Code: inline stays in the text colour; blocks scroll inside themselves. */
+  :root[data-layout='compact'] .markdown-view code,
+  :root[data-layout='short'] .markdown-view code { font-size: .875em; line-height: 1.55; }
+  :root[data-layout='compact'] .markdown-view :not(pre) > code,
+  :root[data-layout='short'] .markdown-view :not(pre) > code {
+    padding: .125em .375em;
+    border-radius: 6px;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  :root[data-layout='compact'] .markdown-view pre,
+  :root[data-layout='short'] .markdown-view pre {
+    max-width: 100%;
+    margin-block: 1.25em;
+    padding: 14px 16px;
+    overflow: auto;
+    border: 0;
+    border-radius: 12px;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  :root[data-layout='compact'] .markdown-view pre code,
+  :root[data-layout='short'] .markdown-view pre code { font-size: .8125rem; white-space: pre; overflow-wrap: normal; }
+  /* Fenced blocks: a 44px header row (language, reveal in source, copy). */
+  :root[data-layout='compact'] .markdown-view .fence-shell,
+  :root[data-layout='short'] .markdown-view .fence-shell {
+    position: relative;
+    max-width: 100%;
+    margin-block: 1.25em;
+    overflow: hidden;
+    border-radius: 12px;
+    background: var(--code-bg);
+  }
+  :root[data-layout='compact'] .markdown-view .fence-shell pre,
+  :root[data-layout='short'] .markdown-view .fence-shell pre {
+    position: static;
+    margin: 0;
+    padding-block: 4px 16px;
+    border-radius: 0;
+  }
+  :root[data-layout='compact'] .markdown-view .fence-chrome,
+  :root[data-layout='short'] .markdown-view .fence-chrome {
+    min-height: 44px;
+    padding: 0 56px 0 16px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  :root[data-layout='compact'] .markdown-view .fence-language,
+  :root[data-layout='short'] .markdown-view .fence-language {
+    color: var(--muted);
+    font: 500 .75rem/1rem var(--font-sans);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  /* The reveal-in-source control becomes an icon; its aria-label is unchanged. */
+  :root[data-layout='compact'] .markdown-view .fence-source-button,
+  :root[data-layout='short'] .markdown-view .fence-source-button {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    color: var(--muted);
+    background: transparent;
+    font-size: 0;
+  }
+  :root[data-layout='compact'] .markdown-view .fence-source-button::before,
+  :root[data-layout='short'] .markdown-view .fence-source-button::before {
+    content: '';
+    position: absolute;
+    inset: 11px;
+    background: currentColor;
+    -webkit-mask: var(--doc-icon-source) center / contain no-repeat;
+    mask: var(--doc-icon-source) center / contain no-repeat;
+  }
+  :root[data-layout='compact'] .markdown-view :is(.fence-source-button, .copy-code):active,
+  :root[data-layout='short'] .markdown-view :is(.fence-source-button, .copy-code):active { background: var(--hover); }
+  :root[data-layout='compact'] .markdown-view .copy-code,
+  :root[data-layout='short'] .markdown-view .copy-code {
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    width: 56px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    color: var(--muted);
+    background: transparent;
+    font-size: .8125rem;
+    font-weight: 500;
+  }
+  /* A bare <pre> (no fence header): keep the copy button clear of the code. */
+  :root[data-layout='compact'] .markdown-view pre:not(.fence-shell pre),
+  :root[data-layout='short'] .markdown-view pre:not(.fence-shell pre) { padding-block-start: 44px; }
+  :root[data-layout='compact'] .markdown-view pre:not(.fence-shell pre) .copy-code,
+  :root[data-layout='short'] .markdown-view pre:not(.fence-shell pre) .copy-code { inset-inline-end: 4px; border-radius: 12px; }
+  :root[data-layout='compact'] .markdown-view :is(.diagram-output, .math-output),
+  :root[data-layout='short'] .markdown-view :is(.diagram-output, .math-output) { max-width: 100%; border-radius: 12px; }
+
+  /* Tables scroll inside their own block with hairline rows. */
+  :root[data-layout='compact'] .markdown-view table,
+  :root[data-layout='short'] .markdown-view table {
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    margin-block: 1.25em;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: .9375rem;
+    line-height: 1.45;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  :root[data-layout='compact'] .markdown-view :is(th, td),
+  :root[data-layout='short'] .markdown-view :is(th, td) {
+    min-width: 7.5rem;
+    padding: 10px 14px;
+    border: 0;
+    border-block-end: 1px solid var(--border);
+    vertical-align: top;
+  }
+  :root[data-layout='compact'] .markdown-view :is(th, td):first-child,
+  :root[data-layout='short'] .markdown-view :is(th, td):first-child { padding-inline-start: 0; }
+  :root[data-layout='compact'] .markdown-view th,
+  :root[data-layout='short'] .markdown-view th {
+    border-block-end-color: color-mix(in srgb, var(--muted) 55%, transparent);
+    color: var(--heading);
+    background: transparent;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+
+  /* Media */
+  :root[data-layout='compact'] .markdown-view :is(img, video, iframe, svg),
+  :root[data-layout='short'] .markdown-view :is(img, video, iframe, svg) { max-width: 100%; }
+  :root[data-layout='compact'] .markdown-view :is(img, video),
+  :root[data-layout='short'] .markdown-view :is(img, video) { height: auto; }
+  :root[data-layout='compact'] .markdown-view :is(video, iframe),
+  :root[data-layout='short'] .markdown-view :is(video, iframe) { margin-block: 1.25em; border-radius: 12px; }
+  :root[data-layout='compact'] .markdown-view iframe,
+  :root[data-layout='short'] .markdown-view iframe { min-height: 180px; }
+
+  /* =====================================================================
+   * Visual-edit block controls
+   *
+   * Script positions each .block-handle (drag grip + delete) just left of its
+   * block, anchored to the first line. On a phone they live in a dedicated
+   * gutter, stack vertically in 44px hit areas, and appear only for the block
+   * that is focused or selected, so the page reads as plain text otherwise.
+   * ===================================================================== */
+  :root[data-layout='compact'] .markdown-view:has(> .block-handle-layer),
+  :root[data-layout='short'] .document-views:not(.split) .markdown-view:has(> .block-handle-layer) {
+    padding-inline-start: var(--doc-handle-gutter);
+  }
+  :root[data-layout='short'] .document-views.split .markdown-view:has(> .block-handle-layer) { padding-inline-start: var(--doc-handle-gutter); }
+  :root[data-layout='compact'] .block-handle,
+  :root[data-layout='short'] .block-handle {
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    box-shadow: none;
+    opacity: 0;
+    transform: none;
+    transition: opacity 160ms ease-out;
+  }
+  :root[data-layout='compact'] .block-handle :is(.block-drag-handle, .block-delete-button),
+  :root[data-layout='short'] .block-handle :is(.block-drag-handle, .block-delete-button) {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 12px;
+    pointer-events: none;
+    transform: none;
+  }
+  :root[data-layout='compact'] .block-handle:is(.is-active, .is-selected, :focus-within),
+  :root[data-layout='short'] .block-handle:is(.is-active, .is-selected, :focus-within) {
+    opacity: 1;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  :root[data-layout='compact'] .block-handle:is(.is-active, .is-selected, :focus-within) :is(.block-drag-handle, .block-delete-button),
+  :root[data-layout='short'] .block-handle:is(.is-active, .is-selected, :focus-within) :is(.block-drag-handle, .block-delete-button) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  :root[data-layout='compact'] .block-handle .block-drag-handle,
+  :root[data-layout='short'] .block-handle .block-drag-handle { color: var(--muted); }
+  :root[data-layout='compact'] .block-handle:is(.is-selected, :focus-within) .block-drag-handle,
+  :root[data-layout='short'] .block-handle:is(.is-selected, :focus-within) .block-drag-handle { color: var(--accent-strong); }
+  :root[data-layout='compact'] .block-handle :is(.block-drag-handle, .block-delete-button):active,
+  :root[data-layout='short'] .block-handle :is(.block-drag-handle, .block-delete-button):active { background: var(--hover); }
+  /* The delete control is an icon, not a text glyph (its aria-label is unchanged). */
+  :root[data-layout='compact'] .block-handle .block-delete-button,
+  :root[data-layout='short'] .block-handle .block-delete-button {
+    position: relative;
+    color: var(--muted);
+    background: transparent;
+    font-size: 0;
+  }
+  :root[data-layout='compact'] .block-handle .block-delete-button::before,
+  :root[data-layout='short'] .block-handle .block-delete-button::before {
+    content: '';
+    position: absolute;
+    inset: 11px;
+    background: currentColor;
+    -webkit-mask: var(--doc-icon-trash) center / contain no-repeat;
+    mask: var(--doc-icon-trash) center / contain no-repeat;
+  }
+  :root[data-layout='compact'] .block-handle .block-delete-button:active,
+  :root[data-layout='short'] .block-handle .block-delete-button:active { color: var(--danger); }
+
+  /* Between blocks, the insertion zones are a hover affordance. On a phone they
+     would double the paragraph gap; they collapse until focused. */
+  :root[data-layout='compact'] .markdown-view .block-insertion-zone,
+  :root[data-layout='short'] .markdown-view .block-insertion-zone {
+    min-height: 0;
+    margin: 0;
+    border-width: 0;
+  }
+  :root[data-layout='compact'] .markdown-view .block-insertion-zone:focus,
+  :root[data-layout='compact'] .markdown-view .block-insertion-zone:focus-within,
+  :root[data-layout='short'] .markdown-view .block-insertion-zone:focus,
+  :root[data-layout='short'] .markdown-view .block-insertion-zone:focus-within { min-height: 44px; border-width: 1px; }
+
+  /* The selected block is marked by a soft tint, not a double outline. */
+  :root[data-layout='compact'] .markdown-view .map-selected,
+  :root[data-layout='short'] .markdown-view .map-selected {
+    outline: 0;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    box-shadow: none;
+  }
+  :root[data-layout='compact'] .markdown-view .map-source-selected,
+  :root[data-layout='short'] .markdown-view .map-source-selected { outline: 0; box-shadow: none; }
+  :root[data-layout='compact'] .markdown-view .source-selection-range,
+  :root[data-layout='short'] .markdown-view .source-selection-range {
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--accent) 26%, transparent);
+    box-shadow: none;
+  }
+
+  /* Outline icons shared with Icon.svelte (CSS masks need a data URI). */
+  :root[data-layout='compact'],
+  :root[data-layout='short'] {
+    --doc-icon-trash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.5 11v5M13.5 11v5'/%3E%3C/svg%3E");
+    --doc-icon-source: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 7l-5 5 5 5M15 7l5 5-5 5'/%3E%3C/svg%3E");
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root[data-layout='compact'] :is(.block-handle, .primary-button, .find-icon, .welcome-recent-list button),
+    :root[data-layout='short'] :is(.block-handle, .primary-button, .find-icon, .welcome-recent-list button) { transition: none; }
+  }
+  /* Task items become editable blocks without their <input>, so draw the box from
+     the data the renderer already puts on each item. */
+  :root:is([data-layout='compact'], [data-layout='short']) .markdown-view li[data-map-kind='task_item'] {
+    position: relative; list-style: none; padding-inline-start: 1.9em; margin-inline-start: -1.25em;
+  }
+  :root:is([data-layout='compact'], [data-layout='short']) .markdown-view li[data-map-kind='task_item']::before {
+    content: ''; position: absolute; inset-inline-start: 0; top: .36em; width: 1.1em; height: 1.1em; box-sizing: border-box;
+    border: 1.75px solid var(--muted); border-radius: .3em; background: transparent;
+  }
+  :root:is([data-layout='compact'], [data-layout='short']) .markdown-view li[data-map-kind='task_item'][data-map-tooltip$=' complete']::before {
+    border-color: var(--accent); background: var(--accent) center / 80% no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 12.5l4.2 4.2L18.5 7.5'/%3E%3C/svg%3E");
+  }
+  :root:is([data-layout='compact'], [data-layout='short']) .markdown-view li[data-map-kind='task_item'][data-map-tooltip$='unchecked']::before {
+    border-color: var(--muted); background: transparent;
+  }
+}

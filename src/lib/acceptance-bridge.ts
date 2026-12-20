@@ -30,7 +30,7 @@ export interface AcceptanceStepResult {
   name: string;
   pass: boolean;
   detail: string;
-  durationMs?: number;
+  durationMs?: number | undefined;
 }
 
 export interface AcceptanceReport {
@@ -59,20 +59,20 @@ export interface AcceptanceRunnerContext {
   getFindSummary(): string | undefined;
   simulateIme(mapId: string, composedText: string): Promise<boolean>;
   measureSplitTypingLatency(characters?: number): Promise<number>;
-  waitForVisualParagraph?(probe: string, timeoutMs?: number): Promise<void>;
-  waitForRenderedDiagram?(language: 'mermaid' | 'graphviz', timeoutMs?: number): Promise<boolean>;
-  closeFind?(): Promise<void>;
-  selectRenderedHtmlBadge?(): Promise<boolean>;
-  selectSourceHtmlBadge?(): Promise<boolean>;
-  selectRenderedTextProbe?(): Promise<boolean>;
-  selectSourceTextProbe?(): Promise<boolean>;
-  selectRenderedCrossBlockTextProbe?(): Promise<boolean>;
-  dragRenderedBlock?(): Promise<boolean>;
-  deleteRenderedBlock?(): Promise<boolean>;
-  getEditorSelection?(): { from: number; to: number };
-  readSplitPaneScroll?(): { source: number; rendered: number };
-  isRenderedBadgeHighlighted?(): boolean;
-  splitTypingLatencyBudgetMs?: number;
+  waitForVisualParagraph?: ((probe: string, timeoutMs?: number) => Promise<void>) | undefined;
+  waitForRenderedDiagram?: ((language: 'mermaid' | 'graphviz', timeoutMs?: number) => Promise<boolean>) | undefined;
+  closeFind?: (() => Promise<void>) | undefined;
+  selectRenderedHtmlBadge?: (() => Promise<boolean>) | undefined;
+  selectSourceHtmlBadge?: (() => Promise<boolean>) | undefined;
+  selectRenderedTextProbe?: (() => Promise<boolean>) | undefined;
+  selectSourceTextProbe?: (() => Promise<boolean>) | undefined;
+  selectRenderedCrossBlockTextProbe?: (() => Promise<boolean>) | undefined;
+  dragRenderedBlock?: (() => Promise<boolean>) | undefined;
+  deleteRenderedBlock?: (() => Promise<boolean>) | undefined;
+  getEditorSelection?: (() => { from: number; to: number }) | undefined;
+  readSplitPaneScroll?: (() => { source: number; rendered: number }) | undefined;
+  isRenderedBadgeHighlighted?: (() => boolean) | undefined;
+  splitTypingLatencyBudgetMs?: number | undefined;
 }
 
 function normalizeAcceptanceSource(value: string): string {
@@ -118,7 +118,6 @@ export async function runAcceptanceSuite(ctx: AcceptanceRunnerContext): Promise<
       ));
     }
 
-    const beforeEdit = tab.source;
     const typed = await ctx.typeInVisualParagraph('probe', `${ACCEPTANCE_VISUAL_PROBE} edited`);
     await ctx.flushVisualDraft();
     const afterEdit = ctx.getActiveTab();

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { handleVisualEditingKeydown } from './markdown-view-visual-editing';
 import type { SourceMap } from './types';

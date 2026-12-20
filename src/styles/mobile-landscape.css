@@ -1,0 +1,66 @@
+/*
+ * Phone landscape shell: <html data-layout="short">
+ * (touch, at most 600 CSS px tall, wider than tall; see src/lib/layout-policy.ts).
+ *
+ * Vertical space is the scarce resource, so the chrome is slimmed. The app bar,
+ * bottom bar, sheets and drawers (mobile-shell.css) are 48px; the document
+ * header is one row and the editor ribbon a single row.
+ *
+ * Shared rules (safe-area padding, drawers, scrim, hidden desktop hints) are in
+ * mobile.css. Everything layered is in `utilities` and scoped to `short`, so the
+ * desktop (`regular`) shell is untouched. The final block is deliberately
+ * UNLAYERED: media-preview.css, markdown-editor.css and the dialog panels are
+ * unlayered, and unlayered rules beat any layer regardless of specificity.
+ * Left/right insets (display cutout, gesture bar) are already applied as padding
+ * on .app-shell by mobile.css, so nothing here may be positioned outside it.
+ */
+@layer utilities {
+  /* Split: two equal panes side by side, each its own scroll region. */
+  :root[data-layout='short'] .document-views.split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  :root[data-layout='short'] .document-views.split .rendered-pane,
+  :root[data-layout='short'] .document-views.split .source-pane {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  :root[data-layout='short'] .document-views.split .markdown-view { padding-inline: 14px; }
+
+  /* The title row duplicates the focus bar; the exit control lives in the bar. */
+  :root[data-layout='short'] .reader-fullscreen .document-header,
+  :root[data-layout='short'] .reader-fullscreen .preview-retry:not([role='alert']) { display: none; }
+  :root[data-layout='short'] .reader-fullscreen .markdown-view { padding-block-start: 12px; }
+
+  /* ---- Misc transient chrome ---------------------------------------------- */
+  :root[data-layout='short'] .workspace-loading { top: 56px; }
+  :root[data-layout='short'] .document-loading-overlay { padding: 12px; }
+  :root[data-layout='short'] .document-loading-card { padding: 14px; gap: 10px; }
+  :root[data-layout='short'] .palette-list button { min-height: 44px; }
+  :root[data-layout='short'] .context-menu { max-height: calc(100dvh - 16px); }
+}
+
+/*
+ * UNLAYERED on purpose (see the header comment): beats the unlayered
+ * media-preview.css, markdown-editor.css, dialog.css and modal panel rules.
+ */
+
+/* Native <dialog> panels (settings, palette, recents, conflict, about). */
+:root[data-layout='short'] dialog.app-dialog {
+  max-width: calc(100vw - 24px - var(--safe-left, 0px) - var(--safe-right, 0px));
+  max-height: calc(100dvh - 16px);
+}
+:root[data-layout='short'] :is(.palette, .settings-modal, .conflict-modal, .about-modal, .recent-modal) {
+  width: min(600px, calc(100vw - 24px - var(--safe-left, 0px) - var(--safe-right, 0px)));
+  max-height: calc(100dvh - 16px);
+}
+:root[data-layout='short'] dialog.app-dialog .icon-button { width: 44px; height: 44px; }
+:root[data-layout='short'] .settings-grid :is(select, input) { min-height: 44px; }
+:root[data-layout='short'] .settings-modal { padding: 14px 18px; }
+:root[data-layout='short'] .conflict-modal { padding: 16px 20px; }
+:root[data-layout='short'] .about-modal { padding: 18px 20px; }
+:root[data-layout='short'] .modal-backdrop {
+  padding: 8px max(12px, var(--safe-right, 0px)) 8px max(12px, var(--safe-left, 0px));
+}
+:root[data-layout='short'] .palette { display: flex; flex-direction: column; max-height: calc(100dvh - 16px); }
+:root[data-layout='short'] .palette-list { flex: 1 1 auto; min-height: 0; max-height: none; }
+:root[data-layout='short'] .recent-list { max-height: calc(100dvh - 150px); }

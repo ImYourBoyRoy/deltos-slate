@@ -1,0 +1,85 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BACK_GUARD_STATE, BackGuard, type BackGuardHost } from './back-guard';
+
+function fakeHost() {
+  let listener: (() => void) | undefined;
+  const timers: Array<() => void> = [];
+  const host: BackGuardHost = {
+    history: { pushState: vi.fn(), back: vi.fn() },
+    addEventListener: (_type, next) => { listener = next; },
+    removeEventListener: () => { listener = undefined; },
+    setTimeout: (handler) => timers.push(handler),
+    clearTimeout: (handle) => { timers[handle - 1] = () => undefined; },
+  };
+  return {
+    host,
+    pop: () => listener?.(),
+    flush: () => { while (timers.length) timers.shift()?.(); },
+  };
+}
+
+describe('BackGuard', () => {
+  let open = false;
+  const closeTop = vi.fn(() => { open = false; });
+  beforeEach(() => { open = false; closeTop.mockClear(); });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('pushes one history entry while an overlay is open and not again for every sync', () => {
+    const { host } = fakeHost();
+    const guard = new BackGuard(host, closeTop, () => open);
+    open = true;
+    guard.sync(true);
+    guard.sync(true);
+    expect(host.history.pushState).toHaveBeenCalledTimes(1);
+    expect(host.history.pushState).toHaveBeenCalledWith(BACK_GUARD_STATE, '');
+    expect(guard.entryPushed).toBe(true);
+  });
+
+  it('closes the top overlay when Back pops the entry', () => {
+    const { host, pop, flush } = fakeHost();
+    const guard = new BackGuard(host, closeTop, () => open);
+    open = true;
+    guard.sync(true);
+    pop();
+    expect(closeTop).toHaveBeenCalledTimes(1);
+    expect(guard.entryPushed).toBe(false);
+    guard.sync(false);
+    flush();
+    expect(host.history.back).not.toHaveBeenCalled();
+  });
+
+  it('pushes a fresh entry when another layer is still open after Back', () => {
+    const { host, pop, flush } = fakeHost();
+    let layers = 2;
+    const guard = new BackGuard(host, () => { layers -= 1; }, () => layers > 0);
+    guard.sync(true);
+    pop();
+    flush();
+    expect(layers).toBe(1);
+    expect(host.history.pushState).toHaveBeenCalledTimes(2);
+  });
+
+  it('pops the unused entry when the overlay is closed another way, ignoring the resulting popstate', () => {
+    const { host, pop, flush } = fakeHost();
+    const guard = new BackGuard(host, closeTop, () => open);
+    open = true;
+    guard.sync(true);
+    open = false;
+    guard.sync(false);
+    flush();
+    expect(host.history.back).toHaveBeenCalledTimes(1);
+    pop();
+    expect(closeTop).not.toHaveBeenCalled();
+  });
+
+  it('keeps the entry when one overlay hands over to the next in the same turn', () => {
+    const { host, flush } = fakeHost();
+    const guard = new BackGuard(host, closeTop, () => open);
+    guard.sync(true);
+    guard.sync(false);
+    guard.sync(true);
+    flush();
+    expect(host.history.back).not.toHaveBeenCalled();
+    expect(host.history.pushState).toHaveBeenCalledTimes(1);
+  });
+});

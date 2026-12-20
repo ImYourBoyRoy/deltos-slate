@@ -6,7 +6,7 @@
  * Each probe emits one `PHASE0_*` JSON record; the combined object printed at
  * the end can be redirected into a local, ignored report by the operator.
  */
-import { spawnSync } from 'node:child_process';
+import { spawnTool } from './lib/process.mjs';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,7 @@ const records = {};
 const failures = [];
 
 function run(name, command, args, env = {}) {
-  const result = spawnSync(command, args, {
+  const result = spawnTool(command, args, {
     cwd: projectRoot,
     env: { ...process.env, ...env },
     encoding: 'utf8',
