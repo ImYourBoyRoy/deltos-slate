@@ -39,3 +39,48 @@ export function splitAllowedFor(kind: LayoutKind): boolean {
 export function sidebarsAreDrawersFor(kind: LayoutKind): boolean {
   return kind !== 'regular';
 }
+
+/** Where an opened document starts. The product is reader-first, so reading is the default. */
+export type OpenDocumentsIn = 'reading' | 'editing';
+
+export function normalizeOpenDocumentsIn(value: unknown): OpenDocumentsIn {
+  return value === 'editing' ? 'editing' : 'reading';
+}
+
+/**
+ * Whether opening a document starts in visual editing. Every layout opens to the rendered reader
+ * unless the user chose "Editing view" in Settings, and even then only a roomy window with a
+ * physical keyboard does: a phone never raises the soft keyboard over a document the user only
+ * wants to read. Editing is one click (or Ctrl+E) away.
+ */
+export function editsOnOpenFor(kind: LayoutKind, openIn: OpenDocumentsIn = 'reading'): boolean {
+  return openIn === 'editing' && kind === 'regular';
+}
+
+/** Below this the visual viewport is just a URL bar or rounding, not a soft keyboard. */
+export const KEYBOARD_MIN_INSET = 120;
+
+export interface VisualViewportMetrics {
+  /** `window.innerHeight`: the layout viewport. */
+  layoutHeight: number;
+  /** `visualViewport.height`. */
+  visualHeight: number;
+  /** `visualViewport.offsetTop`. */
+  offsetTop: number;
+  /** `visualViewport.scale` (1 unless pinch-zoomed). */
+  scale: number;
+}
+
+/**
+ * Height of the on-screen keyboard that covers the page, in CSS px (0 when none).
+ *
+ * Android WebView honours `interactive-widget=resizes-content` only when the host
+ * window itself resizes; an edge-to-edge activity does not, so the layout viewport
+ * stays full height while the *visual* viewport shrinks. Where the layout viewport
+ * does shrink, both heights match and this is 0, so the two behaviours never add up.
+ */
+export function keyboardInsetFor({ layoutHeight, visualHeight, offsetTop, scale }: VisualViewportMetrics): number {
+  if (!(scale <= 1.01)) return 0; // pinch zoom also shrinks the visual viewport
+  const inset = Math.round(layoutHeight - visualHeight - offsetTop);
+  return inset >= KEYBOARD_MIN_INSET ? inset : 0;
+}

@@ -1,6 +1,6 @@
 use super::*;
 use crate::asset_ops::validated_dropped_image;
-use crate::model::{OpenedDocument, WorkspaceInfo};
+use crate::model::WorkspaceInfo;
 use crate::security;
 use std::collections::HashMap;
 use std::fs;
@@ -148,6 +148,33 @@ pub(crate) fn peek_path_grant(
     Ok(entry.path.clone())
 }
 
+/// GTK and some portals return exactly what was typed, so "notes" would be
+/// rejected as a non-Markdown path. A name without any extension gets `.md`;
+/// a name the user gave an extension is left alone and validated as before.
+pub(crate) fn with_default_markdown_extension(mut path: PathBuf) -> PathBuf {
+    if path.extension().is_none() && path.file_name().is_some() {
+        path.set_extension("md");
+    }
+    path
+}
+
+/// Launch arguments from a *second* instance are relative to that process's
+/// working directory, not this one's. Anchor relative paths to `cwd` before
+/// they are canonicalised; options (`-x`) and absolute paths pass through.
+#[cfg(desktop)]
+pub fn resolve_launch_args(cwd: &Path, args: impl IntoIterator<Item = String>) -> Vec<String> {
+    args.into_iter()
+        .map(|arg| {
+            let path = Path::new(&arg);
+            if arg.starts_with('-') || arg.is_empty() || !path.is_relative() {
+                arg
+            } else {
+                cwd.join(path).to_string_lossy().into_owned()
+            }
+        })
+        .collect()
+}
+
 pub fn startup_path_grants(
     state: &SharedState,
     args: impl IntoIterator<Item = String>,
@@ -180,7 +207,7 @@ pub async fn validate_recent_document_paths(
 ) -> Result<Vec<String>, CommandError> {
     run_blocking(move || {
         let mut valid = Vec::new();
-        for raw in paths.into_iter().take(5) {
+        for raw in paths.into_iter().take(crate::settings::MAX_RECENT * 2) {
             let Some(known) = crate::settings::is_recent(&app, &raw)? else {
                 continue;
             };
@@ -225,6 +252,47 @@ pub async fn issue_recent_document_grant(
     issue_path_grant(state.inner(), path, PathGrantKind::Document).map(Some)
 }
 
+/// Whether the document a phone reader was in should come back on launch: only
+/// on phones, never when the launch itself carried documents ("Open with" /
+/// "Share to" wins), and never for a file that is gone (it is not recreated,
+/// listed or probed).
+fn resume_target(
+    phone: bool,
+    launched_with_items: bool,
+    remembered: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if !phone || launched_with_items {
+        return None;
+    }
+    remembered.filter(|path| path.is_file() && security::is_markdown(path))
+}
+
+/// Launch with nothing to open (phones): the document the reader was in, as the
+/// same one-use grant Recent hands out. The remembered path is only a hint; it
+/// is re-checked here (still a remembered recent or pinned file, still present,
+/// still Markdown) exactly like a click on a recent entry.
+#[tauri::command]
+pub async fn resume_last_document(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+) -> Result<Option<PathGrant>, CommandError> {
+    let launched_with_items = app
+        .try_state::<crate::mobile_intents::IncomingDocuments>()
+        .is_some_and(|incoming| incoming.launched_with_items());
+    let target = {
+        let app = app.clone();
+        run_blocking(move || {
+            let remembered = crate::settings::resume_document(&app)?;
+            Ok(resume_target(cfg!(mobile), launched_with_items, remembered))
+        })
+        .await?
+    };
+    let Some(path) = target else {
+        return Ok(None);
+    };
+    issue_recent_document_grant(app, state, crate::display_path::display_string(&path)).await
+}
+
 pub fn issue_asset_drop_grants(state: &SharedState, paths: Vec<PathBuf>) -> Vec<AssetDropGrant> {
     paths
         .into_iter()
@@ -255,6 +323,19 @@ async fn choose_file(
 ) -> Result<Option<PathBuf>, CommandError> {
     #[cfg(desktop)]
     let _ = kind;
+    // Android: the dialog plugin maps filter extensions to MIME types, drops the
+    // ones the device does not know and then offers `*/*` (every file). Open
+    // Markdown therefore uses the app's own picker, which sends an explicit MIME
+    // list and checks the chosen display name in Rust. Save As, other imports
+    // and iOS keep the dialog plugin.
+    #[cfg(target_os = "android")]
+    if !save && kind == crate::mobile_files::ImportKind::Markdown {
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::mobile_intents::pick_markdown_document(&app)
+        })
+        .await
+        .map_err(|error| CommandError::Message(format!("file dialog failed: {error}")))?;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(mobile)]
         let suggested_name = file_name.clone();
@@ -431,6 +512,7 @@ pub async fn pick_save_path(
     else {
         return Ok(None);
     };
+    let path = with_default_markdown_extension(path);
     let file_name = path
         .file_name()
         .ok_or_else(|| CommandError::Message("Save As requires a file name.".into()))?;
@@ -457,9 +539,10 @@ pub async fn open_document_grant(
     token: String,
     profile: Option<String>,
     compatibility_target: Option<String>,
-) -> Result<OpenedDocument, CommandError> {
+) -> Result<tauri::ipc::Response, CommandError> {
     let path = take_path_grant(state.inner(), token, PathGrantKind::Document)?;
-    open_path(app, state, path, profile, compatibility_target).await
+    let opened = open_path(app, state, path, profile, compatibility_target).await?;
+    crate::render_frame::response_for_opened(&opened)
 }
 
 #[tauri::command]
@@ -492,6 +575,74 @@ pub async fn read_import_grant(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn save_as_names_without_an_extension_become_markdown() {
+        let md = |name: &str| with_default_markdown_extension(PathBuf::from(name));
+        assert_eq!(md("dir/notes"), PathBuf::from("dir/notes.md"));
+        assert_eq!(md("dir/notes.md"), PathBuf::from("dir/notes.md"));
+        assert_eq!(
+            md("dir/notes.markdown"),
+            PathBuf::from("dir/notes.markdown")
+        );
+        // An extension the user chose is respected (and later rejected by is_markdown).
+        assert_eq!(md("dir/report.txt"), PathBuf::from("dir/report.txt"));
+        assert_eq!(md("dir/v1.2 notes"), PathBuf::from("dir/v1.2 notes"));
+        assert!(security::is_markdown(&md("dir/notes")));
+    }
+
+    #[test]
+    fn resume_only_returns_an_existing_markdown_file_on_a_phone_without_a_launch_intent() {
+        let dir = tempdir().unwrap();
+        let note = dir.path().join("note.md");
+        std::fs::write(&note, "x").unwrap();
+        let text = dir.path().join("note.txt");
+        std::fs::write(&text, "x").unwrap();
+        assert_eq!(
+            resume_target(true, false, Some(note.clone())),
+            Some(note.clone())
+        );
+        assert_eq!(resume_target(true, false, None), None);
+        // Desktop keeps its own launch behaviour.
+        assert_eq!(resume_target(false, false, Some(note.clone())), None);
+        // An Open-with / Share launch wins.
+        assert_eq!(resume_target(true, true, Some(note.clone())), None);
+        // Gone or not Markdown: nothing is restored.
+        std::fs::remove_file(&note).unwrap();
+        assert_eq!(resume_target(true, false, Some(note)), None);
+        assert_eq!(resume_target(true, false, Some(text)), None);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn second_instance_arguments_resolve_against_the_callers_directory() {
+        let cwd = Path::new("/elsewhere");
+        let args = resolve_launch_args(
+            cwd,
+            ["notes.md", "--flag", "/abs/doc.md", "sub/doc.md", ""].map(str::to_owned),
+        );
+        assert_eq!(
+            args[0],
+            Path::new("/elsewhere").join("notes.md").to_string_lossy()
+        );
+        assert_eq!(args[1], "--flag");
+        assert_eq!(args[2], "/abs/doc.md");
+        assert_eq!(
+            args[3],
+            Path::new("/elsewhere").join("sub/doc.md").to_string_lossy()
+        );
+        assert_eq!(args[4], "");
+        // End to end: a relative document name is found in the caller's folder.
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("here.md"), "# here").unwrap();
+        let state = initial_state();
+        let grants = startup_path_grants(
+            &state,
+            resolve_launch_args(dir.path(), ["here.md".to_owned()]),
+        );
+        assert_eq!(grants.len(), 1);
+        assert_eq!(grants[0].kind, "document");
+    }
 
     #[test]
     fn path_grants_are_single_use_and_type_bound() {

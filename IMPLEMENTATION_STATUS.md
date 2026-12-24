@@ -5,7 +5,58 @@ detailed execution work order remains local and gitignored at
 `Tasks/8-27-2026_Tasklist.md`; this file records the state that must survive a
 clone or handoff.
 
-Updated: 2026-10-16
+Updated: 2026-12-20
+
+## 2026-12-21 time-sliced progressive document mount
+
+- Large documents mount in time slices (`lib/task-scheduler.ts`,
+  `lib/cooperative.ts`, `lib/large-document-mount.ts`): `scheduler.postTask` /
+  `scheduler.yield` / MessageChannel yields instead of one `requestAnimationFrame`
+  per chunk, a 7 ms slice budget, input-pending early exit, first screenful
+  revealed immediately and the rest appended in document order inside
+  `content-visibility` chunk wrappers. Attach, decoration, selection/element
+  indexes, attachment enhancement and KaTeX run as generators with a sync and a
+  sliced driver. The loading card is dismissed at first reveal; `data-mount-state`,
+  `markdown-mount-progress` and `whenFullyMounted` expose partial/complete.
+  Quadratic `analyzeMarkdown` and per-node math index rebuilds were removed.
+- Chromium, 4x CPU throttle, real app + real MDRF frames
+  (`pnpm measure:mount <frame-dir> --throttle 4`): 128 KiB first block 0.97 s /
+  done 5.8 s / longest task 0.76 s; 1 MiB first block 3.1 s / done 31 s /
+  longest task 3.0 s (was done 72-80 s, longest 13.7 s); 5 MiB first block
+  10.9 s / done 189 s / longest task 10.6 s. Mount slices themselves stay under
+  about 100 ms (one 0.5 s slice for a single 1.1 MB footnote list). Remaining long
+  tasks are outside the mount: inspector outline/issue/link lists rendering every
+  row, reader-session heading decoration and measurement, and the first forced
+  layout. The 100 ms task budget at 1 MiB / 4x is NOT yet met.
+- Follow-up (same day): `analyzeMarkdown` is time-sliced; oversized single
+  blocks (a 1.1 MB footnote list, large tables) are split into sliced sub-parses;
+  chunk-wrapper margins are compensated (layout parity 0 px against the unwrapped
+  document; `pnpm measure:mount --parity`); block-handle positioning no longer
+  forces a layout per block (an editable 128 KiB document at 4x went from not
+  finishing within 120 s to 17 s, an editable 1 MiB document at 1x from not
+  finishing within 200 s to 20 s). `pnpm measure:mount --budget` asserts generous
+  per-document ceilings. Editable mounts still do not use chunk wrappers.
+- Not verified here: Android emulator/packaged WebView timings.
+
+## 2026-12-20 rendered-output IPC frame
+
+- Open/render commands (`create_untitled_document`, `open_document_grant`,
+  `open_workspace_document`, `open_document_link`, `read_document`,
+  `restore_recovery`, `save_document_as`, `render_source`) now return one binary
+  `MDRF` frame instead of JSON; see ARCHITECTURE.md for the layout. A 1 MiB
+  generated document went from 21,994 KiB of JSON to 5,329 KiB (4.1x), 5 MiB from
+  111,512 to 26,588 KiB, 20 MiB from 450,781 to 106,252 KiB, a 20 KB README from
+  419 to 105 KiB. Retained JS heap after decode halves (12 vs 26 MiB at 1 MiB).
+- Source-map spans live in typed arrays on the webview side (`span-table.ts`) and
+  are materialised per span on demand. Measuring the open path also exposed two
+  pre-existing large-document defects, fixed here: byte-to-UTF-16 offset
+  conversion walked the source from its start for every image/raw-HTML tag
+  (`attachSourceMapIds` took 15 s on 1 MiB, now about 1.5 s), and mounting more
+  than ~100k top-level blocks overflowed the call stack.
+- Golden files (`src-tauri/test-fixtures/rendered-frame/`) pin the Rust encoder and
+  the TypeScript decoder/encoder to each other. `scripts/measure_render_frame.mjs`
+  reproduces the browser-side numbers. Not measured: real WebView2/WKWebView IPC
+  transfer time and Android devices.
 
 ## 2026-10-16 stable upgrade, release, and publication checkpoint
 
@@ -14,7 +65,8 @@ Updated: 2026-10-16
   JavaScript, Rust, Cargo, and toolchain lines, and retained the already-current
   pinned CI action revisions.
 - The published release is `v1.1.2` on Node 26.9.0, pnpm 12.14.0, and
-  Rust/Cargo 1.99.1. The application is on Tauri 2.12.4, Vite 8.3.4, DOMPurify
+  Rust/Cargo 1.99.1 (the tree has since moved to a Rust 1.100.1 floor and
+  Tauri 2.13.1). The application was then on Tauri 2.12.4, Vite 8.3.4, DOMPurify
   3.4.17, Playwright 1.64.1, Vitest 5.0.5, axe-core 4.14.0, and Mermaid 12.2.0.
   `pnpm verify:dependencies` passed with zero typecheck diagnostics, 425
   frontend tests passed with 2 intentional skips, 104 Rust tests passed with 1
@@ -335,7 +387,8 @@ Updated: 2026-10-16
 
 ## Fresh dependency/toolchain validation (2026-09-21)
 
-- Node `26.9.0`, pnpm `12.5.1`, Rust/Cargo `1.98.1`; pnpm remains a minimum
+- Node `26.9.0`, pnpm `12.5.1`, Rust/Cargo `1.98.1` (historical; the current
+  floor is 1.100.1); pnpm remains a minimum
   `12.3.4+` policy rather than an exact project pin. There are no Git
   submodules in this repository.
 - Mermaid is now intentionally on `^12.0.0`. The optional renderer uses

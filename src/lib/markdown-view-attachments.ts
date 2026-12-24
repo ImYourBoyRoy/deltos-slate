@@ -18,6 +18,7 @@ import type { MediaPreview } from './media-preview';
 import { tinyPlaceholder } from './markdown-view-decoration';
 import { renderDiagram, type RichContentContext } from './markdown-view-rich-content';
 import { sanitizeImageAsset } from './safe-image';
+import { runStepsSliced, type Pace, type Steps } from './cooperative';
 import type { AssetResult, MarkdownProfile } from './types';
 
 /** The single selector a render commit queries, in document order. */
@@ -55,6 +56,12 @@ export interface AttachmentDependencies {
 export interface AttachmentController {
   /** Run the merged attachment pass over a freshly committed render. */
   enhance(render: AttachmentRender): void;
+  /**
+   * The same pass in time slices, walking one top-level child at a time so a
+   * very large document is never enhanced in a single long task. Stops early
+   * when `isCurrent` turns false.
+   */
+  enhanceAsync(render: AttachmentRender, pace: Pace, isCurrent?: () => boolean): Promise<void>;
   /** Delegated click activation for links. Returns the detach function. */
   attachLinks(host: HTMLElement): () => void;
   /** Cancel pending lazy loads and loading timers (teardown). */
@@ -350,34 +357,52 @@ export function createAttachmentController(deps: AttachmentDependencies): Attach
     }
   }
 
+  /** Per-render dispatcher: lazily created observers and the running heading index. */
+  function createDispatcher(render: AttachmentRender) {
+    // One observer per lazy-content class avoids allocating an observer for
+    // every image/diagram in a long document while keeping their preload
+    // distances independent. Observers are created only when needed.
+    let imageObserver: LazyObserver | undefined;
+    let mediaObserver: LazyObserver | undefined;
+    let diagramObserver: LazyObserver | undefined;
+    const images = () => (imageObserver ??= createLazyObserver('240px'));
+    const media = () => (mediaObserver ??= createLazyObserver('360px'));
+    const diagrams = () => (diagramObserver ??= createLazyObserver('400px'));
+    let headingIndex = 0;
+    return (element: HTMLElement) => {
+      switch (element.tagName) {
+        case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6': {
+          const slug = render.headingSlugs[headingIndex];
+          headingIndex += 1;
+          if (slug) element.id = slug;
+          break;
+        }
+        case 'IMG': enhanceImage(element as HTMLImageElement, render, images()); break;
+        case 'VIDEO': enhanceVideo(element as HTMLVideoElement, render, media()); break;
+        case 'IFRAME': enhanceFrame(element as HTMLIFrameElement, render, media()); break;
+        case 'PRE': enhancePre(element as HTMLPreElement, render, diagrams()); break;
+        default: break;
+      }
+    };
+  }
+
+  function* enhanceSteps(render: AttachmentRender): Steps<void> {
+    const dispatch = createDispatcher(render);
+    for (const child of [...render.host.children]) {
+      if (child.matches(ATTACHMENT_SELECTOR)) dispatch(child as HTMLElement);
+      for (const element of child.querySelectorAll<HTMLElement>(ATTACHMENT_SELECTOR)) dispatch(element);
+      yield;
+    }
+  }
+
   return {
     enhance(render) {
-      // One observer per lazy-content class avoids allocating an observer for
-      // every image/diagram in a long document while keeping their preload
-      // distances independent. Observers are created only when needed.
-      let imageObserver: LazyObserver | undefined;
-      let mediaObserver: LazyObserver | undefined;
-      let diagramObserver: LazyObserver | undefined;
-      const images = () => (imageObserver ??= createLazyObserver('240px'));
-      const media = () => (mediaObserver ??= createLazyObserver('360px'));
-      const diagrams = () => (diagramObserver ??= createLazyObserver('400px'));
+      const dispatch = createDispatcher(render);
+      for (const element of render.host.querySelectorAll<HTMLElement>(ATTACHMENT_SELECTOR)) dispatch(element);
+    },
 
-      let headingIndex = 0;
-      for (const element of render.host.querySelectorAll<HTMLElement>(ATTACHMENT_SELECTOR)) {
-        switch (element.tagName) {
-          case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6': {
-            const slug = render.headingSlugs[headingIndex];
-            headingIndex += 1;
-            if (slug) element.id = slug;
-            break;
-          }
-          case 'IMG': enhanceImage(element as HTMLImageElement, render, images()); break;
-          case 'VIDEO': enhanceVideo(element as HTMLVideoElement, render, media()); break;
-          case 'IFRAME': enhanceFrame(element as HTMLIFrameElement, render, media()); break;
-          case 'PRE': enhancePre(element as HTMLPreElement, render, diagrams()); break;
-          default: break;
-        }
-      }
+    async enhanceAsync(render, pace, isCurrent) {
+      await runStepsSliced(enhanceSteps(render), pace, isCurrent);
     },
 
     attachLinks(host) {

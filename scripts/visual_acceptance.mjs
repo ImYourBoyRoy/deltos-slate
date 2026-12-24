@@ -26,7 +26,7 @@ const acceptanceSuites = [
   'src/lib/source-history.test.ts',
   'src/lib/source-sync.test.ts',
   'src/lib/html-sub-spans.test.ts',
-  'src/lib/pane-scroll-sync.test.ts',
+  'src/lib/split-scroll-link.test.ts',
   'src/lib/rendered-pane-contract.test.ts',
   'src/lib/markdown-view-visual-editing.test.ts',
   'src/lib/markdown-view-render.test.ts',
@@ -39,7 +39,7 @@ const requiredModules = [
   'src/lib/document-tab-revision.ts',
   'src/lib/document-revision.ts',
   'src/lib/html-sub-spans.ts',
-  'src/lib/pane-scroll-sync.ts',
+  'src/lib/split-scroll-link.ts',
   'src/lib/rendered-pane-contract.ts',
   'src/lib/markdown-view-visual-editing.ts',
 ];

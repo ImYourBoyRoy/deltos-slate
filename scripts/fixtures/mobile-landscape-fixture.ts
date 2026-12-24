@@ -7,6 +7,7 @@ import { mount } from 'svelte';
 import '../../src/styles.css';
 import { layout } from '../../src/lib/layout-policy.svelte';
 import type { OpenedDocument, RenderedSource } from '../../src/lib/types';
+import { installSplitProbe } from './split-probe';
 
 const callbacks = new Map<number, (value: unknown) => void>();
 const events = new Map<string, number>();
@@ -54,6 +55,8 @@ async function opened(source = fixture.source, token = 'review-token'): Promise<
   }
   return { id: 'review-doc', title: 'Landscape fixture', source, revision: 'baseline', meta: { path: '/simulated/landscape.md', fileName: 'landscape.md', bytes: source.length, encoding: 'utf-8', lineEnding: 'LF', finalNewline: false, profile: 'github' }, ...await render(source) };
 }
+const appSettings = new Map<string, unknown>();
+installSplitProbe(async () => ({ source: fixture.source, sourceMap: (await render(fixture.source)).sourceMap }), appSettings);
 const figure = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" fill="#2d6cdf"/><circle cx="320" cy="180" r="110" fill="#f0c37d"/><text x="320" y="190" text-anchor="middle" font-size="36" fill="#111">Figure</text></svg>`;
 Object.assign(window, {
   reviewFixture: fixture,
@@ -66,8 +69,10 @@ Object.assign(window, {
       fixture.calls.push(command);
       if (command === 'plugin:event|listen') { events.set(args.event as string, args.handler as number); return args.handler; }
       if (command === 'plugin:event|unlisten') { events.delete(args.event as string); return; }
+      if (command === 'plugin:window|set_title') return;
       if (command === 'get_recent_documents') return new URLSearchParams(location.search).has('recents') ? ['/simulated/notes/Landscape fixture.md', '/simulated/notes/Project plan.md', '/simulated/notes/Reading list.md', '/simulated/work/Release checklist.md'] : [];
-      if (command === 'get_app_setting') return null;
+      if (command === 'get_app_setting') return appSettings.get(args.key as string) ?? null;
+      if (command === 'set_app_setting') { appSettings.set(args.key as string, args.value); return; }
       if (command === 'plugin:store|load') return 1;
       if (command === 'plugin:store|get') return [null, false];
       if (command === 'plugin:store|set') return;

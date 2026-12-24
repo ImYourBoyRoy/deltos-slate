@@ -54,7 +54,7 @@ pub(crate) async fn open_path_with_source(
     lock_state(&state)
         .block_render_caches
         .insert(record.id.clone(), loaded.loaded.block_cache);
-    watch_document(&app, &state, &record)?;
+    watch_document(&app, &state, &record);
     crate::settings::remember_recent(&app, &record.path).await;
     Ok(opened)
 }
@@ -64,7 +64,7 @@ pub async fn create_untitled_document(
     app: AppHandle,
     profile: Option<String>,
     compatibility_target: Option<String>,
-) -> Result<OpenedDocument, CommandError> {
+) -> Result<tauri::ipc::Response, CommandError> {
     run_blocking(move || {
         let state = app.state::<SharedState>();
         let id = format!("{UNTITLED_DOCUMENT_PREFIX}{}", Uuid::new_v4());
@@ -97,7 +97,7 @@ pub async fn create_untitled_document(
         lock_state(state.inner())
             .documents
             .insert(record.id.clone(), record);
-        Ok(opened)
+        crate::render_frame::response_for_opened(&opened)
     })
     .await
 }
@@ -110,7 +110,7 @@ pub async fn open_workspace_document(
     relative_path: String,
     profile: Option<String>,
     compatibility_target: Option<String>,
-) -> Result<OpenedDocument, CommandError> {
+) -> Result<tauri::ipc::Response, CommandError> {
     let workspace = workspace_record(&state, &workspace_id)?;
     let path = security::safe_child(&workspace.root, &relative_path)?;
     if !security::is_markdown(&path) {
@@ -136,9 +136,9 @@ pub async fn open_workspace_document(
     lock_state(&state)
         .block_render_caches
         .insert(record.id.clone(), loaded.loaded.block_cache);
-    watch_document(&app, &state, &record)?;
+    watch_document(&app, &state, &record);
     crate::settings::remember_recent(&app, &record.path).await;
-    Ok(opened)
+    crate::render_frame::response_for_opened(&opened)
 }
 
 #[tauri::command]
@@ -149,7 +149,7 @@ pub async fn open_document_link(
     target: String,
     profile: Option<String>,
     compatibility_target: Option<String>,
-) -> Result<OpenedDocument, CommandError> {
+) -> Result<tauri::ipc::Response, CommandError> {
     let record = document_record(&state, &document_id)?;
     let clean_target = target.split(['#', '?']).next().unwrap_or_default();
     if clean_target.is_empty() {
@@ -197,9 +197,9 @@ pub async fn open_document_link(
     lock_state(&state)
         .block_render_caches
         .insert(next_record.id.clone(), loaded.loaded.block_cache);
-    watch_document(&app, &state, &next_record)?;
+    watch_document(&app, &state, &next_record);
     crate::settings::remember_recent(&app, &next_record.path).await;
-    Ok(opened)
+    crate::render_frame::response_for_opened(&opened)
 }
 
 #[tauri::command]
@@ -208,7 +208,7 @@ pub async fn read_document(
     document_id: String,
     profile: Option<String>,
     compatibility_target: Option<String>,
-) -> Result<OpenedDocument, CommandError> {
+) -> Result<tauri::ipc::Response, CommandError> {
     let record = document_record(&state, &document_id)?;
     let workspace_root = record.workspace_id.as_ref().and_then(|workspace_id| {
         state
@@ -250,7 +250,7 @@ pub async fn read_document(
     lock_state(&state)
         .documents
         .insert(document_id, refreshed_record);
-    Ok(loaded_document.document)
+    crate::render_frame::response_for_opened(&loaded_document.document)
 }
 
 #[tauri::command]
@@ -261,7 +261,7 @@ pub async fn render_source(
     document_id: Option<String>,
     compatibility_target: Option<String>,
     skip_filesystem_lint: Option<bool>,
-) -> Result<RenderedSource, CommandError> {
+) -> Result<tauri::ipc::Response, CommandError> {
     let source_bytes = source.len();
     let started = Instant::now();
     let profile = profile.unwrap_or_else(|| "github".to_owned());
@@ -320,7 +320,7 @@ pub async fn render_source(
         Some(rendered.html.len()),
         Some(rendered.source_map.spans.len()),
     );
-    Ok(RenderedSource {
+    let rendered = RenderedSource {
         html: rendered.html,
         headings: rendered.headings,
         links: rendered.links,
@@ -328,7 +328,8 @@ pub async fn render_source(
         source_map: rendered.source_map,
         render_strategy: rendered.render_strategy,
         blocks: rendered.blocks,
-    })
+    };
+    crate::render_frame::response_for_rendered(&rendered)
 }
 
 struct RenderSourceWorkerResult {

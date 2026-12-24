@@ -1,0 +1,207 @@
+/*
+ * Theme catalogue: one block of colour tokens per theme, keyed by
+ * html[data-theme="<id>"]. The same blocks also answer to
+ * [data-theme-preview="<id>"] so the Settings picker can draw a live swatch
+ * from the real tokens instead of copied hex values.
+ *
+ * Rules for editing this file:
+ *  - Every block defines the full token set below (scripts/check-theme-parity.mjs
+ *    enforces it) and every colour is a literal #hex (scripts/check-theme-contrast.mjs
+ *    resolves them and asserts WCAG 2.2 AA pairs). Derived tints (washes, hover-soft,
+ *    scrollbars) live in tokens.css.
+ *  - Mermaid reads --panel, --panel-2, --hover, --text, --muted and --accent through
+ *    getComputedStyle, so those must stay plain colours, never system colours.
+ *  - ids and labels must match src/lib/themes.ts and src-tauri/src/settings.rs.
+ *
+ * Token vocabulary
+ *   surfaces   --app-bg --sidebar --panel --panel-2 --raised --sunken --hover --code-bg
+ *   text       --text --heading --muted --subtle
+ *   lines      --border (hairline) --border-strong (>= 3:1, for controls and state)
+ *   accent     --accent --accent-strong --accent-contrast (text on accent) --focus
+ *   link       --link
+ *   status     --positive --warning --danger and their *-surface fills
+ *   inverse    --action-bg --action-text --action-border --action-hover (tooltips, chips)
+ *   content    --code-text --quote-rule --table-line --table-head-line --selection-bg --selection-text
+ *   mirror     --mirror-selection-bg --mirror-selection-text (the other Split pane's copy of a selection)
+ *   syntax     --editor-link --editor-url --editor-heading --editor-keyword --editor-literal
+ *              --editor-string --editor-escape --editor-type --editor-property --editor-meta
+ *   chrome     --status-bar-color (Android system bar / <meta name="theme-color">)
+ */
+@layer tokens {
+  /* ------------------------------------------------------------------ Ink
+     Warm charcoal. The default dark theme, also what an unknown id falls back to. */
+  :root, :root[data-theme='ink'], [data-theme-preview='ink'] {
+    color-scheme: dark;
+    --app-bg: #111214; --sidebar: #151618; --panel: #1a1b1d; --panel-2: #202225; --raised: #232528; --sunken: #0e0f10; --hover: #292b2f; --code-bg: #0c0d0e;
+    --text: #e8e4dc; --heading: #faf7f0; --muted: #aaa79f; --subtle: #918e87;
+    --border: #34363a; --border-strong: #6d7076;
+    --accent: #d29a55; --accent-strong: #f0c37d; --accent-contrast: #1b1408; --focus: #f0c37d;
+    --link: #d9ad71;
+    --positive: #82bd91; --positive-surface: #1b2b20; --warning: #e0b04a; --warning-surface: #2d2614; --danger: #e8877f; --danger-surface: #34201e;
+    --action-bg: #ece8df; --action-text: #191a1b; --action-border: #ece8df; --action-hover: #fffdf7;
+    --code-text: #e8e4dc; --quote-rule: #4d4f54; --table-line: #34363a; --table-head-line: #6a6c70; --selection-bg: #4a3b22; --selection-text: #f6f0e4; --mirror-selection-bg: #1f4a4d; --mirror-selection-text: #e9f6f6;
+    --editor-link: #83b7ee; --editor-url: #72c7b0; --editor-heading: #f0c37d; --editor-keyword: #d7a0c1; --editor-literal: #91c99c;
+    --editor-string: #d8b3ee; --editor-escape: #edbd7b; --editor-type: #84c6d9; --editor-property: #a9b7ef; --editor-meta: #9aa6b8;
+  }
+
+  /* ----------------------------------------------------------------- Paper
+     Warm off-white with soft ink. The default light theme. */
+  :root[data-theme='paper'], [data-theme-preview='paper'] {
+    color-scheme: light;
+    --app-bg: #f2efe8; --sidebar: #f6f3ec; --panel: #fcfbf7; --panel-2: #e8e5dd; --raised: #fffefb; --sunken: #ebe8e0; --hover: #e9e2d5; --code-bg: #e7e4dc;
+    --text: #2b2b29; --heading: #171817; --muted: #5f5d57; --subtle: #66645e;
+    --border: #d7d2c7; --border-strong: #8b8678;
+    --accent: #85500f; --accent-strong: #7c4d16; --accent-contrast: #fffdf8; --focus: #85500f;
+    --link: #285f9b;
+    --positive: #287047; --positive-surface: #e2eee5; --warning: #8a5a00; --warning-surface: #f5e9cc; --danger: #a33f35; --danger-surface: #f5e0dc;
+    --action-bg: #fffdf8; --action-text: #252321; --action-border: #cfc7b9; --action-hover: #ffffff;
+    --code-text: #2b2b29; --quote-rule: #b9b2a2; --table-line: #d7d2c7; --table-head-line: #8e8879; --selection-bg: #ecd5a4; --selection-text: #1d1a14; --mirror-selection-bg: #bfe4dc; --mirror-selection-text: #0f2a26;
+    --editor-link: #245f9f; --editor-url: #2a6d5c; --editor-heading: #74470f; --editor-keyword: #7d3f6c; --editor-literal: #2f6e3f;
+    --editor-string: #7a4a93; --editor-escape: #8f5312; --editor-type: #21637c; --editor-property: #4d5598; --editor-meta: #596776;
+  }
+  /* "System" follows the OS: Ink (the :root default above) when the OS is dark, Paper when it is light.
+     This block repeats Paper; scripts/check-theme-parity.mjs asserts the two stay identical. */
+  @media (prefers-color-scheme: light) {
+    :root[data-theme='system'] {
+      color-scheme: light;
+      --app-bg: #f2efe8; --sidebar: #f6f3ec; --panel: #fcfbf7; --panel-2: #e8e5dd; --raised: #fffefb; --sunken: #ebe8e0; --hover: #e9e2d5; --code-bg: #e7e4dc;
+      --text: #2b2b29; --heading: #171817; --muted: #5f5d57; --subtle: #66645e;
+      --border: #d7d2c7; --border-strong: #8b8678;
+      --accent: #85500f; --accent-strong: #7c4d16; --accent-contrast: #fffdf8; --focus: #85500f;
+      --link: #285f9b;
+      --positive: #287047; --positive-surface: #e2eee5; --warning: #8a5a00; --warning-surface: #f5e9cc; --danger: #a33f35; --danger-surface: #f5e0dc;
+      --action-bg: #fffdf8; --action-text: #252321; --action-border: #cfc7b9; --action-hover: #ffffff;
+      --code-text: #2b2b29; --quote-rule: #b9b2a2; --table-line: #d7d2c7; --table-head-line: #8e8879; --selection-bg: #ecd5a4; --selection-text: #1d1a14; --mirror-selection-bg: #bfe4dc; --mirror-selection-text: #0f2a26;
+      --editor-link: #245f9f; --editor-url: #2a6d5c; --editor-heading: #74470f; --editor-keyword: #7d3f6c; --editor-literal: #2f6e3f;
+      --editor-string: #7a4a93; --editor-escape: #8f5312; --editor-type: #21637c; --editor-property: #4d5598; --editor-meta: #596776;
+    }
+  }
+
+  /* ---------------------------------------------------------------- Sepia
+     Cream pages and brown ink: the long-form reading theme. */
+  :root[data-theme='sepia'], [data-theme-preview='sepia'] {
+    color-scheme: light;
+    --app-bg: #f1e7d0; --sidebar: #f5ecd9; --panel: #f9f2e3; --panel-2: #e6dac0; --raised: #fbf6ea; --sunken: #e9dec4; --hover: #e6dabd; --code-bg: #eadfc5;
+    --text: #3a2f23; --heading: #251c11; --muted: #65574a; --subtle: #675a4c;
+    --border: #d6c8a7; --border-strong: #8c7b60;
+    --accent: #94451a; --accent-strong: #7e3a14; --accent-contrast: #fff8ee; --focus: #94451a;
+    --link: #245f7e;
+    --positive: #3a6a29; --positive-surface: #e3ebd0; --warning: #7f5200; --warning-surface: #f1e0b8; --danger: #a03a2a; --danger-surface: #f1d9ca;
+    --action-bg: #fbf6e8; --action-text: #2b2218; --action-border: #cdbd9b; --action-hover: #fffdf5;
+    --code-text: #3a2f23; --quote-rule: #bda982; --table-line: #d6c8a7; --table-head-line: #8c7a5d; --selection-bg: #e6c98a; --selection-text: #261c0e; --mirror-selection-bg: #b7dad4; --mirror-selection-text: #10272a;
+    --editor-link: #1f5f80; --editor-url: #2a6b55; --editor-heading: #7a3f14; --editor-keyword: #7a3a62; --editor-literal: #32681f;
+    --editor-string: #6e4590; --editor-escape: #86500c; --editor-type: #1f5c70; --editor-property: #474d8f; --editor-meta: #66584a;
+  }
+
+  /* ----------------------------------------------------------------- Mist
+     Cool, quiet grey-blue light theme. */
+  :root[data-theme='mist'], [data-theme-preview='mist'] {
+    color-scheme: light;
+    --app-bg: #e9edf2; --sidebar: #eff2f6; --panel: #f8fafc; --panel-2: #dde3ea; --raised: #ffffff; --sunken: #e3e8ee; --hover: #dde4ed; --code-bg: #e4e9ef;
+    --text: #1e2733; --heading: #0e141c; --muted: #4f5b6b; --subtle: #596576;
+    --border: #cfd7e1; --border-strong: #7d8998;
+    --accent: #2f55b8; --accent-strong: #234a9e; --accent-contrast: #ffffff; --focus: #2f55b8;
+    --link: #1a5ca0;
+    --positive: #1f6e47; --positive-surface: #dcefe4; --warning: #84560a; --warning-surface: #f3e7c9; --danger: #b03a3a; --danger-surface: #f6dede;
+    --action-bg: #ffffff; --action-text: #1b2430; --action-border: #c4cdd9; --action-hover: #ffffff;
+    --code-text: #1e2733; --quote-rule: #aab5c4; --table-line: #cfd7e1; --table-head-line: #7f8b9c; --selection-bg: #c3d4f4; --selection-text: #0d1726; --mirror-selection-bg: #bfe8cf; --mirror-selection-text: #0b2515;
+    --editor-link: #1c5ba8; --editor-url: #1d6b5d; --editor-heading: #234a9e; --editor-keyword: #7a3a96; --editor-literal: #1d6a38;
+    --editor-string: #9a4426; --editor-escape: #8a5a10; --editor-type: #17607a; --editor-property: #4a4fa0; --editor-meta: #566272;
+  }
+
+  /* ---------------------------------------------------------------- Slate
+     Cool blue-grey dark theme. */
+  :root[data-theme='slate'], [data-theme-preview='slate'] {
+    color-scheme: dark;
+    --app-bg: #12161c; --sidebar: #151a21; --panel: #1a2029; --panel-2: #232b36; --raised: #272f3c; --sunken: #0f1318; --hover: #2a3441; --code-bg: #0e1217;
+    --text: #dce3ec; --heading: #f3f6fa; --muted: #9ba8ba; --subtle: #8793a6;
+    --border: #2f3947; --border-strong: #70809a;
+    --accent: #7ba5e8; --accent-strong: #a6c4f4; --accent-contrast: #0b1526; --focus: #a6c4f4;
+    --link: #8db7f0;
+    --positive: #7fc79a; --positive-surface: #182b22; --warning: #e3b45a; --warning-surface: #2c2614; --danger: #f0837d; --danger-surface: #341f22;
+    --action-bg: #e6ebf2; --action-text: #141a22; --action-border: #e6ebf2; --action-hover: #ffffff;
+    --code-text: #dce3ec; --quote-rule: #4a586b; --table-line: #2f3947; --table-head-line: #66758a; --selection-bg: #2f4c7a; --selection-text: #f1f5fb; --mirror-selection-bg: #2f6b57; --mirror-selection-text: #eefaf4;
+    --editor-link: #8db7f0; --editor-url: #6fcab6; --editor-heading: #a6c4f4; --editor-keyword: #d39fe0; --editor-literal: #93d0a2;
+    --editor-string: #e6b48f; --editor-escape: #e9c27d; --editor-type: #7fcbe0; --editor-property: #aab9f2; --editor-meta: #8f9db2;
+  }
+
+  /* ---------------------------------------------------------------- Black
+     True black for OLED screens; hierarchy comes from hairlines and soft greys. */
+  :root[data-theme='black'], [data-theme-preview='black'] {
+    color-scheme: dark;
+    --app-bg: #000000; --sidebar: #050506; --panel: #0a0a0b; --panel-2: #151517; --raised: #171719; --sunken: #000000; --hover: #1e1e21; --code-bg: #101012;
+    --text: #d9d9d5; --heading: #f6f6f2; --muted: #a0a09a; --subtle: #8c8c87;
+    --border: #252528; --border-strong: #66666b;
+    --accent: #e0a050; --accent-strong: #f2c27f; --accent-contrast: #160e02; --focus: #f2c27f;
+    --link: #e4b374;
+    --positive: #7dc78e; --positive-surface: #0f1f14; --warning: #e0b04a; --warning-surface: #231c08; --danger: #ee8a82; --danger-surface: #2a1210;
+    --action-bg: #e8e8e4; --action-text: #0e0e0f; --action-border: #e8e8e4; --action-hover: #ffffff;
+    --code-text: #d9d9d5; --quote-rule: #46464a; --table-line: #252528; --table-head-line: #66666b; --selection-bg: #4a3a1c; --selection-text: #f7f1e6; --mirror-selection-bg: #1e5a5e; --mirror-selection-text: #eafafa;
+    --editor-link: #86b9f0; --editor-url: #6fcab6; --editor-heading: #f2c27f; --editor-keyword: #d9a3c6; --editor-literal: #93cc9e;
+    --editor-string: #d9b6ee; --editor-escape: #efc07c; --editor-type: #84c8db; --editor-property: #acb9f0; --editor-meta: #9ba3b0;
+  }
+
+  /* ------------------------------------------------- High contrast light
+     Black on white, strong borders, AAA text contrast. */
+  :root[data-theme='contrast-light'], [data-theme-preview='contrast-light'] {
+    color-scheme: light;
+    --app-bg: #ffffff; --sidebar: #ffffff; --panel: #ffffff; --panel-2: #eeeeee; --raised: #ffffff; --sunken: #f2f2f2; --hover: #e0e0e0; --code-bg: #f0f0f0;
+    --text: #000000; --heading: #000000; --muted: #2e2e2e; --subtle: #3a3a3a;
+    --border: #595959; --border-strong: #000000;
+    --accent: #0a2f9c; --accent-strong: #08246f; --accent-contrast: #ffffff; --focus: #0a2f9c;
+    --link: #0a2f9c;
+    --positive: #004d1a; --positive-surface: #dcf2e1; --warning: #5c3d00; --warning-surface: #fbeab8; --danger: #8c0000; --danger-surface: #fbdcdc;
+    --action-bg: #000000; --action-text: #ffffff; --action-border: #000000; --action-hover: #1a1a1a;
+    --code-text: #000000; --quote-rule: #595959; --table-line: #595959; --table-head-line: #000000; --selection-bg: #0a2f9c; --selection-text: #ffffff; --mirror-selection-bg: #a6e3ee; --mirror-selection-text: #000000;
+    --editor-link: #0a2f9c; --editor-url: #004d40; --editor-heading: #08246f; --editor-keyword: #6a0f8f; --editor-literal: #0b5d1e;
+    --editor-string: #7a2e00; --editor-escape: #6b3a00; --editor-type: #004e66; --editor-property: #3d2fa5; --editor-meta: #3a3a3a;
+  }
+
+  /* -------------------------------------------------- High contrast dark
+     White on black, strong borders, AAA text contrast. */
+  :root[data-theme='contrast-dark'], [data-theme-preview='contrast-dark'] {
+    color-scheme: dark;
+    --app-bg: #000000; --sidebar: #000000; --panel: #000000; --panel-2: #1a1a1a; --raised: #0d0d0d; --sunken: #000000; --hover: #2e2e2e; --code-bg: #0d0d0d;
+    --text: #ffffff; --heading: #ffffff; --muted: #e0e0e0; --subtle: #cfcfcf;
+    --border: #9a9a9a; --border-strong: #ffffff;
+    --accent: #ffdd3c; --accent-strong: #ffe97a; --accent-contrast: #000000; --focus: #ffdd3c;
+    --link: #8cc4ff;
+    --positive: #7dffa0; --positive-surface: #00260f; --warning: #ffd54a; --warning-surface: #2e2400; --danger: #ff9a92; --danger-surface: #3a0a08;
+    --action-bg: #ffffff; --action-text: #000000; --action-border: #ffffff; --action-hover: #e0e0e0;
+    --code-text: #ffffff; --quote-rule: #9a9a9a; --table-line: #9a9a9a; --table-head-line: #ffffff; --selection-bg: #ffdd3c; --selection-text: #000000; --mirror-selection-bg: #00474d; --mirror-selection-text: #ffffff;
+    --editor-link: #8cc4ff; --editor-url: #6ff0d6; --editor-heading: #ffe97a; --editor-keyword: #f2a6e6; --editor-literal: #96f2a8;
+    --editor-string: #ffc299; --editor-escape: #ffd27a; --editor-type: #7fe0ff; --editor-property: #b9c4ff; --editor-meta: #d0d0d0;
+  }
+
+  /* Forced colors (Windows contrast themes and similar): the UA substitutes its own
+     palette for every colour property, so only the tokens that feed non-colour
+     properties (focus ring, selection) are mapped to system colours here. The rest
+     stay plain colours because Mermaid reads them with getComputedStyle. */
+  @media (forced-colors: active) {
+    :root:root {
+      --focus: Highlight;
+      --selection-bg: Highlight;
+      --selection-text: HighlightText;
+      --mirror-selection-bg: Highlight;
+      --mirror-selection-text: HighlightText;
+      --link: LinkText;
+    }
+  }
+}
+
+/*
+ * Graphviz output carries no theme: nodes are stroke="black" with fill="none", edges
+ * and arrowheads black, text unfilled (black) and the page a white polygon. These rules
+ * recolour ONLY those defaults, so author colours (color=, fillcolor=) are untouched
+ * and the diagram follows the active theme live. Mermaid bakes the theme tokens in
+ * when it renders, so it is re-rendered on `markdown-desktop:themechange` instead.
+ */
+@layer components {
+  :is(.diagram-output[data-diagram-language='dot'], .diagram-output[data-diagram-language='graphviz']) svg .graph > polygon[fill='white'] { fill: transparent; }
+  :is(.diagram-output[data-diagram-language='dot'], .diagram-output[data-diagram-language='graphviz']) svg .node :is(ellipse, polygon, path, rect, circle)[stroke='black'] { stroke: var(--accent); }
+  :is(.diagram-output[data-diagram-language='dot'], .diagram-output[data-diagram-language='graphviz']) svg .node :is(ellipse, polygon, path, rect, circle)[fill='none'] { fill: var(--panel-2); }
+  :is(.diagram-output[data-diagram-language='dot'], .diagram-output[data-diagram-language='graphviz']) svg .cluster :is(polygon, path, rect)[stroke='black'] { stroke: var(--border-strong); }
+  :is(.diagram-output[data-diagram-language='dot'], .diagram-output[data-diagram-language='graphviz']) svg .edge [stroke='black'] { stroke: var(--muted); }
+  :is(.diagram-output[data-diagram-language='dot'], .diagram-output[data-diagram-language='graphviz']) svg .edge [fill='black'] { fill: var(--muted); }
+  :is(.diagram-output[data-diagram-language='dot'], .diagram-output[data-diagram-language='graphviz']) svg text:not([fill]) { fill: var(--text); }
+}

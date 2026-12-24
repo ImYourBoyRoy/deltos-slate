@@ -29,6 +29,8 @@
   import { insertMedia, isSafeMediaPoster, isSafeMediaReference, mediaEmbedFor, type MediaInsertKind } from '../lib/media';
   import { layout } from '../lib/layout-policy.svelte';
   import BottomSheet from './BottomSheet.svelte';
+  import Dialog from './Dialog.svelte';
+  import DialogHeader from './DialogHeader.svelte';
   import Icon, { type IconName } from './Icon.svelte';
 
   type RibbonTab = 'Home' | 'Insert' | 'Layout' | 'Block' | 'Review';
@@ -122,8 +124,6 @@
     dirty?: boolean;
   } = $props();
 
-  const tabs: RibbonTab[] = ['Home', 'Insert', 'Layout', 'Block', 'Review'];
-  let activeTab = $state<RibbonTab>('Home');
   let dialog = $state<DialogKind>(null);
   let linkLabel = $state('');
   let linkUrl = $state('');
@@ -147,6 +147,7 @@
   let phone = $derived(layout.sidebarsAreDrawers);
   let moreOpen = $state(false);
   let moreGroup = $state<RibbonTab | undefined>();
+  const inlineProtectedTitle = 'Inline formatting is source-only inside this block';
   let headingOpen = $state(false);
   let supportsGithubExtensions = $derived(profile !== 'commonmarkStrict');
   let graphvizAvailable = $derived(diagramInsertAvailable('dot', profile));
@@ -217,9 +218,9 @@
 
   $effect(() => {
     if (!focusTab) return;
-    activeTab = focusTab;
-    // The phone has no tab strip: a request for another tab opens the sheet at that group.
-    if (phone && focusTab !== 'Home') openMore(focusTab);
+    // There is no tab strip: a request for another group opens the "More"
+    // popover (desktop) or sheet (phone) at that group.
+    if (focusTab !== 'Home') openMore(focusTab);
     onFocusTabConsumed(focusTab);
   });
 
@@ -448,19 +449,85 @@
     if ((event.target as HTMLElement | null)?.closest('button')) event.preventDefault();
   }
 
-  function handleTabKeydown(event: KeyboardEvent) {
+  // ---- Desktop single-row toolbar ----------------------------------------
+  let moreWrap = $state<HTMLElement>();
+  let moreTrigger = $state<HTMLButtonElement>();
+  let barEl = $state<HTMLElement>();
+
+  /** Block kinds that have properties worth a contextual entry in the toolbar. */
+  let blockOptionsLabel = $derived.by(() => {
+    if (hasTableSelection) return 'Table options';
+    if (selectedBlockKind === 'code_block' || selectedBlockKind === 'diagram') return selectedBlockKind === 'diagram' ? 'Diagram options' : 'Code block options';
+    if (isImageBlockKind(selectedBlockKind)) return 'Image options';
+    if (isLinkBlockKind(selectedBlockKind)) return 'Link options';
+    if (selectedBlockKind === 'task_item') return 'Task options';
+    if (selectedBlockKind === 'alert') return 'Alert options';
+    return '';
+  });
+
+  function toggleMore() {
+    if (moreOpen) closeMoreAndRestore();
+    else openMore();
+  }
+
+  function closeMoreAndRestore() {
+    closeMore();
+    queueMicrotask(() => moreTrigger?.focus());
+  }
+
+  /** Run a command from the popover: it closes first so the result is visible. */
+  function fromMenu(run: () => void) {
+    closeMore();
+    run();
+  }
+
+  /** Close the popover on outside pointer presses and when focus leaves it. */
+  $effect(() => {
+    if (phone || !moreOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (moreWrap && !moreWrap.contains(event.target as Node)) closeMore();
+    };
+    window.addEventListener('pointerdown', onPointer, true);
+    return () => window.removeEventListener('pointerdown', onPointer, true);
+  });
+
+  function handleMoreKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMoreAndRestore();
+    }
+  }
+
+  function handleMoreFocusout(event: FocusEvent) {
+    const next = event.relatedTarget as Node | null;
+    if (next && moreWrap && !moreWrap.contains(next)) closeMore();
+  }
+
+  /** Move the popover focus to the requested group (or its first control) when it opens. */
+  function placeMenu(node: HTMLElement, group: RibbonTab | undefined) {
+    queueMicrotask(() => {
+      const target = group ? node.querySelector<HTMLElement>(`[data-group="${group}"]`) : null;
+      const first = (target ?? node).querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled)');
+      first?.focus({ preventScroll: true });
+      target?.scrollIntoView?.({ block: 'nearest' });
+    });
+  }
+
+  /** Left/Right/Home/End move between toolbar buttons (Tab still walks every control). */
+  function handleBarKeydown(event: KeyboardEvent) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const target = event.target as HTMLElement | null;
+    if (!target || target.tagName !== 'BUTTON' || !barEl) return;
+    const items = [...barEl.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled)')]
+      .filter((item) => !item.closest('.ribbon-popover'));
+    const index = items.indexOf(target);
+    if (index < 0) return;
     event.preventDefault();
-    const current = tabs.indexOf(activeTab);
-    const next = event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? tabs.length - 1
-        : (current + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
-    const nextTab = tabs[next];
-    if (nextTab === undefined) return;
-    activeTab = nextTab;
-    queueMicrotask(() => document.getElementById(`ribbon-${nextTab.toLowerCase()}-tab`)?.focus());
+    const rtl = getComputedStyle(barEl).direction === 'rtl';
+    const step = event.key === 'ArrowLeft' ? (rtl ? 1 : -1) : event.key === 'ArrowRight' ? (rtl ? -1 : 1) : 0;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + step + items.length) % items.length;
+    items[next]?.focus();
   }
 </script>
 
@@ -541,39 +608,32 @@
 
 {#snippet insertFields(phoneForm: boolean)}
         {#if dialog === 'link'}
-          {#if !phoneForm}<h2>Insert link</h2>{/if}
-          {#if !phoneForm}<p>The selected text becomes the label unless you type a different one. The URL is required.</p>{/if}
+          {#if !phoneForm}<p class="dlg-note">The selected text becomes the label unless you type a different one. The URL is required.</p>{/if}
           <label>Link text<input use:focusField bind:value={linkLabel} placeholder="Visible label" /></label>
           <label>URL<input bind:value={linkUrl} placeholder="https:// or notes/page.md" required /></label>
           <label>Title <span>(optional)</span><input bind:value={linkTitle} placeholder="Hover title" /></label>
         {:else if dialog === 'image'}
-          {#if !phoneForm}<h2>Insert image</h2>{/if}
-          {#if !phoneForm}<p>Use a workspace-relative path such as <code>assets/photo.webp</code>, or an https URL. The saved destination stays Markdown-safe.</p>{/if}
+          {#if !phoneForm}<p class="dlg-note">Use a workspace-relative path such as <code>assets/photo.webp</code>, or an https URL. The saved destination stays Markdown-safe.</p>{/if}
           <label>Alt text<input use:focusField bind:value={imageAlt} placeholder="Describe the image" /></label>
           <label>Path or URL<input bind:value={imageUrl} placeholder="assets/diagram.png" required /></label>
           <label>Title <span>(optional)</span><input bind:value={imageTitle} placeholder="Hover title" /></label>
         {:else if dialog === 'table'}
-          {#if !phoneForm}<h2>Insert table</h2>{/if}
-          {#if !phoneForm}<p>Creates a GitHub-flavored Markdown table at the caret.</p>{/if}
+          {#if !phoneForm}<p class="dlg-note">Creates a GitHub-flavored Markdown table at the caret.</p>{/if}
           <label>Rows<input use:focusField type="number" min="1" max="12" bind:value={tableRows} /></label>
           <label>Columns<input type="number" min="2" max="8" bind:value={tableCols} /></label>
         {:else if dialog === 'fence'}
-          {#if !phoneForm}<h2>Insert code block</h2>{/if}
-          {#if !phoneForm}<p>Wraps the selection in a fenced block. Leave the language blank for plain text.</p>{/if}
+          {#if !phoneForm}<p class="dlg-note">Wraps the selection in a fenced block. Leave the language blank for plain text.</p>{/if}
           <label>Language<input use:focusField bind:value={fenceLanguage} placeholder="ts, rust, bash…" /></label>
         {:else if dialog === 'footnote'}
-          {#if !phoneForm}<h2>Insert footnote</h2>{/if}
-          {#if !phoneForm}<p>Places a <code>[^id]</code> marker at the caret and appends the definition at the end of the document.</p>{/if}
+          {#if !phoneForm}<p class="dlg-note">Places a <code>[^id]</code> marker at the caret and appends the definition at the end of the document.</p>{/if}
           <label>Marker id<input use:focusField bind:value={footnoteLabel} placeholder="1" /></label>
           <label>Footnote text<textarea bind:value={footnoteNote} rows="3"></textarea></label>
         {:else if dialog === 'math'}
-          {#if !phoneForm}<h2>Insert math</h2>{/if}
-          {#if !phoneForm}<p>KaTeX renders this in the preview. Use a block for display equations.</p>{/if}
+          {#if !phoneForm}<p class="dlg-note">KaTeX renders this in the preview. Use a block for display equations.</p>{/if}
           <label>Expression<input use:focusField bind:value={mathExpression} placeholder="a^2 + b^2 = c^2" /></label>
           <label class="checkbox"><input type="checkbox" bind:checked={mathBlock} /> Display as a block</label>
         {:else if dialog === 'media'}
-          {#if !phoneForm}<h2>Insert media</h2>{/if}
-          {#if !phoneForm}<p>Use a document-relative video for offline playback, a direct HTTPS video URL, or a validated YouTube, Vimeo, or Google Drive link. External providers require network access.</p>{/if}
+          {#if !phoneForm}<p class="dlg-note">Use a document-relative video for offline playback, a direct HTTPS video URL, or a validated YouTube, Vimeo, or Google Drive link. External providers require network access.</p>{/if}
           <label>Media type
             <select bind:value={mediaKind}>
               <option value="local">Local video file</option>
@@ -626,6 +686,39 @@
 {/snippet}
 
 
+<!-- Desktop toolbar button: 28px icon button; accessible name = the ribbon command name. -->
+{#snippet deskButton(icon: IconName, name: string, onclick: () => void, opts: PhoneOpts = {})}
+  <button
+    class="rb"
+    class:pressed={opts.pressed === true}
+    type="button"
+    aria-label={name}
+    title={opts.title ?? name}
+    aria-pressed={opts.pressed}
+    disabled={opts.disabled}
+    {onclick}
+  ><Icon name={icon} size={18} /></button>
+{/snippet}
+
+<!-- Row in the desktop "More" popover: 32px, 16px icon, sentence-case label. -->
+{#snippet menuItem(icon: IconName, label: string, onclick: () => void, opts: PhoneOpts & { hint?: string } = {})}
+  <button
+    class="rp-item"
+    class:pressed={opts.pressed === true}
+    type="button"
+    aria-label={label}
+    aria-pressed={opts.pressed}
+    title={opts.title ?? label}
+    disabled={opts.disabled}
+    {onclick}
+  >
+    <Icon name={icon} size={16} />
+    <span class="rp-label">{label}</span>
+    {#if opts.detail}<span class="rp-detail">{opts.detail}</span>{/if}
+    {#if opts.hint}<kbd class="rp-hint" aria-hidden="true">{opts.hint}</kbd>{/if}
+  </button>
+{/snippet}
+
 {#if phone}
   <div class="ribbon ribbon-phone" class:disabled role="region" aria-label="Markdown editor ribbon">
     <div class="phone-bar" role="presentation" onmousedown={keepEditorFocus}>
@@ -640,11 +733,12 @@
         {@render barButton('listBullet', 'Bullets', () => format('bullet'), { disabled: editingDisabled, title: 'Bulleted list' })}
         {@render barButton('listNumber', 'Numbers', () => format('numbered'), { disabled: editingDisabled, title: 'Numbered list' })}
         {@render barButton('quote', 'Quote', () => format('quote'), { disabled: editingDisabled })}
-        {@render barButton('code', 'Inline code', () => format('code'), { pressed: isWrapped('`'), disabled: editingDisabled })}
         {@render barButton('image', 'Image', () => openDialog('image'), { disabled: editingDisabled })}
         {#if supportsGithubExtensions}
           {@render barButton('table', 'Table', () => openDialog('table'), { disabled: editingDisabled, title: 'GFM table' })}
         {/if}
+        <!-- Last on purpose: the row ends on a half-visible button, and half of this icon reads as a stray chevron. -->
+        {@render barButton('code', 'Inline code', () => format('code'), { pressed: isWrapped('`'), disabled: editingDisabled })}
       </div>
       <div class="phone-pinned" role="group" aria-label="Document actions">
         {@render barButton('more', 'More', () => openMore(), { popup: 'dialog', title: 'More formatting and insert options' })}
@@ -656,109 +750,130 @@
     </div>
   </div>
 {:else}
-<div class="ribbon" class:disabled role="region" aria-label="Markdown editor ribbon">
-  <div class="ribbon-tabbar">
-    <div class="ribbon-context" aria-hidden="true">EDITOR</div>
-    <div class="ribbon-tabs" role="tablist" aria-label="Editor ribbon tabs">
-      {#each tabs as tab}
-        <button
-          class:active={activeTab === tab}
-          id={`ribbon-${tab.toLowerCase()}-tab`}
-          type="button"
-          role="tab"
-          aria-selected={activeTab === tab}
-          aria-controls="ribbon-panel"
-          tabindex={activeTab === tab ? 0 : -1}
-          onclick={() => (activeTab = tab)}
-          onkeydown={handleTabKeydown}
-        >{tab}</button>
-      {/each}
-    </div>
-  </div>
-
-  <div id="ribbon-panel" class="ribbon-panel" role="tabpanel" aria-labelledby={`ribbon-${activeTab.toLowerCase()}-tab`} tabindex="0">
-    <div class="ribbon-command-scroll">
-      {#if activeTab === 'Home'}
-      <div class="ribbon-group"><span class="ribbon-label">Text</span><div class="ribbon-actions">
-        <button class:pressed={isWrapped('**')} type="button" title={protectedSourceSelection ? 'Inline formatting is source-only inside this block' : 'Bold'} aria-label="Bold" aria-pressed={isWrapped('**')} disabled={editingDisabled} onclick={() => format('bold')}><span class="format-glyph format-bold" aria-hidden="true"></span></button>
-        <button class:pressed={isWrapped('*')} type="button" title={protectedSourceSelection ? 'Inline formatting is source-only inside this block' : 'Italic'} aria-label="Italic" aria-pressed={isWrapped('*')} disabled={editingDisabled} onclick={() => format('italic')}><span class="format-glyph format-italic" aria-hidden="true"></span></button>
+<div class="ribbon ribbon-desk" class:disabled>
+  <div class="ribbon-bar" role="toolbar" aria-label="Markdown formatting" tabindex="-1" bind:this={barEl} onkeydown={handleBarKeydown}>
+    <div class="rb-scroll">
+      <div class="rb-group" role="group" aria-label="History">
+        {@render deskButton('undo', 'Undo', () => runHistory('undo'), { disabled, title: 'Undo (Ctrl+Z)' })}
+        {@render deskButton('redo', 'Redo', () => runHistory('redo'), { disabled, title: 'Redo (Ctrl+Shift+Z)' })}
+      </div>
+      <span class="rb-sep" aria-hidden="true"></span>
+      <div class="rb-group" role="group" aria-label="Text style">
+        {@render deskButton('bold', 'Bold', () => format('bold'), { pressed: isWrapped('**'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Bold' })}
+        {@render deskButton('italic', 'Italic', () => format('italic'), { pressed: isWrapped('*'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Italic' })}
         {#if supportsGithubExtensions}
-          <button class:pressed={isWrapped('<ins>', '<ins>', '</ins>')} type="button" title="Underline" aria-label="Underline" aria-pressed={isWrapped('<ins>', '<ins>', '</ins>')} disabled={editingDisabled} onclick={() => format('underline')}><span class="format-glyph format-underline" aria-hidden="true"></span></button>
-          <button class:pressed={isWrapped('~~')} type="button" title="Strikethrough" aria-label="Strikethrough" aria-pressed={isWrapped('~~')} disabled={editingDisabled} onclick={() => format('strike')}><span class="format-glyph format-strike" aria-hidden="true"></span></button>
+          {@render deskButton('strike', 'Strikethrough', () => format('strike'), { pressed: isWrapped('~~'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Strikethrough' })}
         {/if}
-        <button class:pressed={isWrapped('`')} type="button" title="Inline code" aria-label="Inline code" aria-pressed={isWrapped('`')} disabled={editingDisabled} onclick={() => format('code')}><span class="format-glyph format-code" aria-hidden="true"></span></button>
-        {#if supportsGithubExtensions}
-          <button class:pressed={isWrapped('<sub>', '<sub>', '</sub>')} type="button" title="Subscript" aria-label="Subscript" aria-pressed={isWrapped('<sub>', '<sub>', '</sub>')} disabled={editingDisabled} onclick={() => format('subscript')}><span class="format-glyph format-subscript" aria-hidden="true"></span></button>
-          <button class:pressed={isWrapped('<sup>', '<sup>', '</sup>')} type="button" title="Superscript" aria-label="Superscript" aria-pressed={isWrapped('<sup>', '<sup>', '</sup>')} disabled={editingDisabled} onclick={() => format('superscript')}><span class="format-glyph format-superscript" aria-hidden="true"></span></button>
-        {/if}
-        <button type="button" title="Clear inline formatting" aria-label="Clear inline formatting" disabled={editingDisabled} onclick={() => format('clear')}>Clear</button>
-      </div></div>
-      <div class="ribbon-group"><span class="ribbon-label">Paragraph</span><div class="ribbon-actions">
-        <select aria-label="Heading level" value={selectedHeadingLevel ? String(selectedHeadingLevel) : 'paragraph'} disabled={editingDisabled} onchange={(event) => {
+        {@render deskButton('code', 'Inline code', () => format('code'), { pressed: isWrapped('`'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Inline code' })}
+      </div>
+      <span class="rb-sep" aria-hidden="true"></span>
+      <div class="rb-group" role="group" aria-label="Paragraph">
+        <select class="rb-select" aria-label="Heading level" title="Paragraph style" value={selectedHeadingLevel ? String(selectedHeadingLevel) : 'paragraph'} disabled={editingDisabled} onchange={(event) => {
           const value = event.currentTarget.value;
           heading(value === 'paragraph' ? 0 : Number(value));
         }}>
           <option value="paragraph">Paragraph</option>
           {#each [1, 2, 3, 4, 5, 6] as level}<option value={level}>Heading {level}</option>{/each}
         </select>
-        <button type="button" title="Quote" disabled={editingDisabled} onclick={() => format('quote')}>Quote</button>
-        <button type="button" title="Bulleted list" disabled={editingDisabled} onclick={() => format('bullet')}>Bullets</button>
-        <button type="button" title="Numbered list" disabled={editingDisabled} onclick={() => format('numbered')}>Numbers</button>
-        {#if supportsGithubExtensions}<button type="button" title="Task list" disabled={editingDisabled} onclick={() => format('task')}>Task</button>{/if}
-      </div></div>
-      <div class="ribbon-selection" aria-live="polite">{selectedBlockKind ? `Selected: ${selectedBlockKind.replaceAll('_', ' ')}` : 'Select text or a Markdown block'}</div>
-    {:else if activeTab === 'Insert'}
-      <div class="ribbon-group"><span class="ribbon-label">Inline</span><div class="ribbon-actions">
-        <button type="button" disabled={editingDisabled} onclick={() => openDialog('link')}>Link</button>
-        <button type="button" disabled={editingDisabled} onclick={() => openDialog('image')}>Image</button>
+        {@render deskButton('listBullet', 'Bullets', () => format('bullet'), { disabled: editingDisabled, title: 'Bulleted list' })}
+        {@render deskButton('listNumber', 'Numbers', () => format('numbered'), { disabled: editingDisabled, title: 'Numbered list' })}
         {#if supportsGithubExtensions}
-          <button type="button" title="GFM table" disabled={editingDisabled} onclick={() => openDialog('table')}>Table</button>
-          <button type="button" title="Heading-linked table of contents" disabled={editingDisabled} onclick={() => onApply((current) => insertTableOfContents(current, selection))}>TOC</button>
+          {@render deskButton('checklist', 'Task', () => format('task'), { disabled: editingDisabled, title: 'Task list' })}
         {/if}
-        <button type="button" disabled={editingDisabled} onclick={() => openDialog('fence')}>Code block</button>
-        <button type="button" disabled={editingDisabled} onclick={() => insertQuick('rule')}>Rule</button>
-        {#if supportsGithubExtensions}<button type="button" title="Footnote" disabled={editingDisabled} onclick={() => openDialog('footnote')}>Footnote</button>{/if}
-      </div></div>
-      <div class="ribbon-group"><span class="ribbon-label">Rich blocks</span><div class="ribbon-actions">
-        {#if diagramInsertAvailable('mermaid', profile)}<button type="button" title="Mermaid diagram" disabled={editingDisabled} onclick={() => insertQuick('mermaid')}>Mermaid</button>{/if}
-        {#if graphvizAvailable}<button type="button" title="Extended-profile Graphviz preview" disabled={editingDisabled} onclick={() => insertQuick('dot')}>Graphviz <span aria-hidden="true">(Extended)</span></button>{/if}
+        {@render deskButton('quote', 'Quote', () => format('quote'), { disabled: editingDisabled, title: 'Block quote' })}
+      </div>
+      <span class="rb-sep" aria-hidden="true"></span>
+      <div class="rb-group" role="group" aria-label="Insert">
+        {@render deskButton('link', 'Link', () => openDialog('link'), { disabled: editingDisabled, title: 'Insert link' })}
+        {@render deskButton('image', 'Image', () => openDialog('image'), { disabled: editingDisabled, title: 'Insert image' })}
         {#if supportsGithubExtensions}
-          <button type="button" title="Local video or approved video embed" disabled={editingDisabled} onclick={() => openDialog('media')}>Media</button>
-          <button type="button" title="Math" disabled={editingDisabled} onclick={() => openDialog('math')}>Math</button>
-          <button type="button" title="GitHub alert" disabled={editingDisabled} onclick={() => onApply((current) => insertAlert(current, selection))}>Alert</button>
-          <button type="button" title="Collapsible details" disabled={editingDisabled} onclick={() => onApply((current) => insertDetails(current, selection))}>Details</button>
+          {@render deskButton('table', 'Table', () => openDialog('table'), { disabled: editingDisabled, title: 'Insert table' })}
         {/if}
-        {#if !diagramInsertAvailable('mermaid', profile) && !graphvizAvailable && !supportsGithubExtensions}<span class="ribbon-note">This profile uses source editing for extensions.</span>{/if}
-      </div></div>
-    {:else if activeTab === 'Layout'}
-      <div class="ribbon-group"><span class="ribbon-label">Source</span><div class="ribbon-actions">
-        <button type="button" disabled={disabled} onclick={onToggleSource}>Show / hide source</button>
-      </div></div>
-      {#if hasBlockSelection && (blockMoveUpTarget || blockMoveDownTarget)}
-        <div class="ribbon-group"><span class="ribbon-label">Move block</span><div class="ribbon-actions">
-          <button type="button" disabled={disabled || !blockMoveUpTarget} aria-label="Move block up" onclick={onMoveBlockUp}>Move up</button>
-          <button type="button" disabled={disabled || !blockMoveDownTarget} aria-label="Move block down" onclick={onMoveBlockDown}>Move down</button>
-        </div></div>
-      {/if}
-      <div class="ribbon-group"><span class="ribbon-label">Flow</span><div class="ribbon-actions">
-        <span class="ribbon-note">Markdown keeps a predictable sequential flow. Use explicit HTML in source for custom layouts.</span>
-      </div></div>
-    {:else if activeTab === 'Block'}
-      {@render blockPanel()}
-    {:else}
-      <div class="ribbon-group"><span class="ribbon-label">Review</span><div class="ribbon-actions">
-        <button type="button" disabled={disabled} onclick={onFind}>Find in document <kbd>Ctrl+F</kbd></button>
-        <button type="button" disabled={disabled} onclick={onIssues}>Open Issues</button>
-      </div></div>
-      <span class="ribbon-note">Lint is advisory; saves remain available.</span>
-      {/if}
+      </div>
     </div>
-    <div class="ribbon-panel-actions" role="group" aria-label="Document actions">
-      {#if editing}
-        <button class="ribbon-done" type="button" disabled={disabled} title="Finish visual editing" aria-label="Done editing" onclick={onDoneEditing}>Done</button>
+
+    <div class="rb-pinned">
+      {#if blockOptionsLabel}
+        <button class="rb-text rb-context" type="button" title="Edit the selected block's properties" onclick={() => openMore('Block')}>{blockOptionsLabel}</button>
       {/if}
-      <button class="ribbon-save" type="button" disabled={disabled} onclick={onSave}>Save</button>
+      <div class="rb-more" bind:this={moreWrap} onkeydown={handleMoreKeydown} onfocusout={handleMoreFocusout} role="presentation">
+        <button class="rb-text rb-more-trigger" class:open={moreOpen} type="button" bind:this={moreTrigger} aria-expanded={moreOpen} aria-controls={moreOpen ? 'ribbon-more-popover' : undefined} title="More formatting, insert, and review commands" onclick={toggleMore}>More<Icon name="chevronDown" size={14} /></button>
+        {#if moreOpen}
+          <!-- The block chip opens the popover on that block's fields alone (a focused, short panel);
+               the plain More button lists the formatting, insert and view commands. -->
+          <div id="ribbon-more-popover" class="ribbon-popover" class:block-focus={moreGroup === 'Block'} role="group" aria-label="More formatting and insert options" use:placeMenu={moreGroup}>
+            {#if moreGroup !== 'Block'}
+            {#if protectedSourceSelection}<p class="rp-note">Inline formatting is source-only inside this block.</p>{/if}
+            <section data-group="Home" aria-labelledby="rp-text">
+              <h3 id="rp-text" class="rp-heading">Text</h3>
+              <div class="rp-grid">
+                {#if supportsGithubExtensions}
+                  {@render menuItem('underline', 'Underline', () => fromMenu(() => format('underline')), { pressed: isWrapped('<ins>', '<ins>', '</ins>'), disabled: editingDisabled })}
+                  {@render menuItem('subscript', 'Subscript', () => fromMenu(() => format('subscript')), { pressed: isWrapped('<sub>', '<sub>', '</sub>'), disabled: editingDisabled })}
+                  {@render menuItem('superscript', 'Superscript', () => fromMenu(() => format('superscript')), { pressed: isWrapped('<sup>', '<sup>', '</sup>'), disabled: editingDisabled })}
+                {/if}
+                {@render menuItem('clearFormat', 'Clear inline formatting', () => fromMenu(() => format('clear')), { disabled: editingDisabled })}
+              </div>
+            </section>
+            <section data-group="Insert" aria-labelledby="rp-insert">
+              <h3 id="rp-insert" class="rp-heading">Insert</h3>
+              <div class="rp-grid">
+                {@render menuItem('codeBlock', 'Code block', () => fromMenu(() => openDialog('fence')), { disabled: editingDisabled })}
+                {@render menuItem('rule', 'Rule', () => fromMenu(() => insertQuick('rule')), { disabled: editingDisabled, title: 'Horizontal rule' })}
+                {#if supportsGithubExtensions}
+                  {@render menuItem('toc', 'Table of contents', () => fromMenu(() => onApply((current) => insertTableOfContents(current, selection))), { disabled: editingDisabled, title: 'Heading-linked table of contents' })}
+                  {@render menuItem('footnote', 'Footnote', () => fromMenu(() => openDialog('footnote')), { disabled: editingDisabled })}
+                {/if}
+                {#if diagramInsertAvailable('mermaid', profile)}
+                  {@render menuItem('diagram', 'Mermaid', () => fromMenu(() => insertQuick('mermaid')), { disabled: editingDisabled, title: 'Mermaid diagram' })}
+                {/if}
+                {#if graphvizAvailable}
+                  {@render menuItem('diagram', 'Graphviz', () => fromMenu(() => insertQuick('dot')), { disabled: editingDisabled, detail: 'Extended', title: 'Extended-profile Graphviz preview' })}
+                {/if}
+                {#if supportsGithubExtensions}
+                  {@render menuItem('video', 'Media', () => fromMenu(() => openDialog('media')), { disabled: editingDisabled, title: 'Local video or approved video embed' })}
+                  {@render menuItem('math', 'Math', () => fromMenu(() => openDialog('math')), { disabled: editingDisabled })}
+                  {@render menuItem('alertBlock', 'Alert', () => fromMenu(() => onApply((current) => insertAlert(current, selection))), { disabled: editingDisabled, title: 'GitHub alert' })}
+                  {@render menuItem('details', 'Details', () => fromMenu(() => onApply((current) => insertDetails(current, selection))), { disabled: editingDisabled, title: 'Collapsible details' })}
+                {/if}
+              </div>
+              {#if !diagramInsertAvailable('mermaid', profile) && !graphvizAvailable && !supportsGithubExtensions}<p class="rp-note">This profile uses source editing for extensions.</p>{/if}
+            </section>
+            <section data-group="Layout" aria-labelledby="rp-layout">
+              <h3 id="rp-layout" class="rp-heading">View</h3>
+              <div class="rp-grid">
+                {@render menuItem('source', 'Show / hide source', () => fromMenu(onToggleSource), { disabled, title: 'Toggle the source drawer (Ctrl+Alt+S)' })}
+                {#if hasBlockSelection && (blockMoveUpTarget || blockMoveDownTarget)}
+                  {@render menuItem('arrowUp', 'Move block up', () => fromMenu(onMoveBlockUp), { disabled: disabled || !blockMoveUpTarget })}
+                  {@render menuItem('arrowDown', 'Move block down', () => fromMenu(onMoveBlockDown), { disabled: disabled || !blockMoveDownTarget })}
+                {/if}
+                <div class="rp-subgrid" data-group="Review" role="presentation">
+                  {@render menuItem('search', 'Find in document', () => fromMenu(onFind), { disabled, hint: 'Ctrl+F' })}
+                  {@render menuItem('warning', 'Open Issues', () => fromMenu(onIssues), { disabled, title: 'Lint is advisory; saves remain available.' })}
+                </div>
+              </div>
+            </section>
+            {/if}
+            {#if moreGroup === 'Block' || selectedBlockKind || hasTableSelection}
+            <section data-group="Block" aria-labelledby="rp-block">
+              <h3 id="rp-block" class="rp-heading">Block{selectedBlockKind ? ` · ${selectedBlockKind.replaceAll('_', ' ')}` : ''}</h3>
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <div class="rp-block" role="presentation" onclick={closeMoreAfterApply}>
+                {@render blockPanel()}
+              </div>
+            </section>
+            {/if}
+          </div>
+        {/if}
+      </div>
     </div>
+  </div>
+
+  <div class="ribbon-panel-actions" role="group" aria-label="Document actions">
+    {#if editing}
+      <button class="rb-text ribbon-done" type="button" disabled={disabled} title="Finish visual editing" aria-label="Done editing" onclick={onDoneEditing}>Done</button>
+    {/if}
+    <button class="rb-text ribbon-save" class:dirty={dirty === true} type="button" disabled={disabled} title="Save (Ctrl+S)" onclick={onSave}>Save</button>
   </div>
 </div>
 {/if}
@@ -772,15 +887,16 @@
     </form>
   </BottomSheet>
 {:else if dialog}
-  <div class="modal-backdrop" role="presentation" onclick={(event) => event.target === event.currentTarget && closeDialog()}>
-    <div class="insert-dialog" role="dialog" aria-modal="true" aria-label="Insert Markdown" tabindex="-1">
-      <form onsubmit={(event) => { event.preventDefault(); confirmDialog(); }}>
+  <Dialog id="ribbon-insert-dialog" class="dlg" labelledby="ribbon-insert-title" onClose={closeDialog}>
+    <form class="dlg-form" onsubmit={(event) => { event.preventDefault(); confirmDialog(); }}>
+      <DialogHeader id="ribbon-insert-title" title={insertTitles[dialog] ?? 'Insert'} />
+      <div class="dlg-body dlg-fields">
         {@render insertFields(false)}
         {#if dialogError}<p class="dialog-error" role="alert">{dialogError}</p>{/if}
-        <div class="dialog-actions"><button class="ghost" type="button" onclick={closeDialog}>Cancel</button><button class="confirm" type="submit">Insert</button></div>
-      </form>
-    </div>
-  </div>
+      </div>
+      <div class="dlg-actions"><button class="secondary-button" type="button" onclick={closeDialog}>Cancel</button><button class="primary-button" type="submit">Insert</button></div>
+    </form>
+  </Dialog>
 {/if}
 
 {#if phone && headingOpen}

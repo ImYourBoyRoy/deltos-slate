@@ -21,9 +21,9 @@ describe('focusElementById', () => {
   });
 
   it('falls back to the selector when the id is not rendered (phone shell)', () => {
-    document.body.innerHTML = '<header class="app-toolbar"><button class="toolbar-more">Menu</button></header>';
-    focusElementById('reader-focus-toggle', '.app-toolbar .toolbar-more');
-    expect(document.activeElement?.className).toBe('toolbar-more');
+    document.body.innerHTML = '<header class="app-toolbar"><button class="toolbar-menu">Menu</button></header>';
+    focusElementById('reader-focus-toggle', '.app-toolbar .toolbar-menu');
+    expect(document.activeElement?.className).toBe('toolbar-menu');
   });
 
   it('does nothing when neither target exists', () => {

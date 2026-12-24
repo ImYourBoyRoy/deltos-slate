@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compactSurfaceForState } from './view-mode';
-import { layoutKindFor, sidebarsAreDrawersFor, splitAllowedFor } from './layout-policy';
+import { keyboardInsetFor, layoutKindFor, sidebarsAreDrawersFor, splitAllowedFor, editsOnOpenFor, normalizeOpenDocumentsIn } from './layout-policy';
 
 describe('layoutKindFor', () => {
   it.each([
@@ -45,5 +45,35 @@ describe('compactSurfaceForState', () => {
     expect(compactSurfaceForState('source', false, false)).toBe('source');
     expect(compactSurfaceForState('rendered', true, true)).toBe('source');
     expect(compactSurfaceForState('rendered', false, true)).toBe('rendered');
+  });
+});
+
+describe('keyboardInsetFor', () => {
+  it('reports the covered height when only the visual viewport shrinks (edge-to-edge WebView)', () => {
+    expect(keyboardInsetFor({ layoutHeight: 1173, visualHeight: 838, offsetTop: 0, scale: 1 })).toBe(335);
+  });
+  it('is zero when the layout viewport itself resizes, so the two never add up', () => {
+    expect(keyboardInsetFor({ layoutHeight: 838, visualHeight: 838, offsetTop: 0, scale: 1 })).toBe(0);
+  });
+  it('ignores small differences (URL bar, rounding) and pinch zoom', () => {
+    expect(keyboardInsetFor({ layoutHeight: 1173, visualHeight: 1100, offsetTop: 0, scale: 1 })).toBe(0);
+    expect(keyboardInsetFor({ layoutHeight: 1173, visualHeight: 500, offsetTop: 0, scale: 2 })).toBe(0);
+  });
+  it('subtracts a scrolled visual viewport', () => {
+    expect(keyboardInsetFor({ layoutHeight: 1173, visualHeight: 838, offsetTop: 335, scale: 1 })).toBe(0);
+  });
+});
+
+describe('editsOnOpenFor', () => {
+  it('opens every layout in the reader unless the user chose editing (desktop-sized windows only)', () => {
+    expect(editsOnOpenFor('regular')).toBe(false);
+    expect(editsOnOpenFor('compact')).toBe(false);
+    expect(editsOnOpenFor('short')).toBe(false);
+    expect(normalizeOpenDocumentsIn('editing')).toBe('editing');
+    expect(normalizeOpenDocumentsIn('nonsense')).toBe('reading');
+    expect(normalizeOpenDocumentsIn(undefined)).toBe('reading');
+    expect(editsOnOpenFor('regular', 'editing')).toBe(true);
+    expect(editsOnOpenFor('compact', 'editing')).toBe(false);
+    expect(editsOnOpenFor('short', 'editing')).toBe(false);
   });
 });

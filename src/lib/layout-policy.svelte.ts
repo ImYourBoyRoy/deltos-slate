@@ -1,9 +1,11 @@
 import {
+  keyboardInsetFor,
   layoutKindFor,
   sidebarsAreDrawersFor,
   splitAllowedFor,
   type LayoutKind,
 } from './layout-policy';
+import { watchStatusMessages } from './layout-policy-status';
 
 /**
  * Reactive layout kind. `start()` publishes it as `<html data-layout>` before
@@ -15,6 +17,8 @@ export class LayoutState {
   kind = $state<LayoutKind>('regular');
   width = $state(0);
   height = $state(0);
+  /** Soft-keyboard height in CSS px on phone layouts (0 when hidden); see keyboardInsetFor. */
+  keyboardInset = $state(0);
 
   readonly compact = $derived(this.kind === 'compact');
   readonly splitAllowed = $derived(splitAllowedFor(this.kind));
@@ -39,15 +43,38 @@ export class LayoutState {
         coarsePointer: pointer?.matches === true,
       });
       target.document.documentElement.dataset.layout = this.kind;
+      refreshKeyboard();
+    };
+    const visual = target.visualViewport;
+    // Phones only: on desktop the visual viewport changes with pinch zoom, never with a keyboard.
+    const refreshKeyboard = () => {
+      const root = target.document.documentElement;
+      const inset = this.kind !== 'regular' && visual
+        ? keyboardInsetFor({ layoutHeight: target.innerHeight, visualHeight: visual.height, offsetTop: visual.offsetTop, scale: visual.scale })
+        : 0;
+      this.keyboardInset = inset;
+      if (inset > 0) {
+        root.style.setProperty('--keyboard-inset', `${inset}px`);
+        root.dataset.keyboard = 'open';
+      } else {
+        root.style.removeProperty('--keyboard-inset');
+        delete root.dataset.keyboard;
+      }
     };
     refresh();
     target.addEventListener('resize', refresh);
     target.addEventListener('orientationchange', refresh);
     pointer?.addEventListener?.('change', refresh);
+    const stopStatus = watchStatusMessages(target.document);
+    visual?.addEventListener('resize', refreshKeyboard);
+    visual?.addEventListener('scroll', refreshKeyboard);
     this.#stop = () => {
       target.removeEventListener('resize', refresh);
       target.removeEventListener('orientationchange', refresh);
       pointer?.removeEventListener?.('change', refresh);
+      visual?.removeEventListener('resize', refreshKeyboard);
+      visual?.removeEventListener('scroll', refreshKeyboard);
+      stopStatus();
       this.#stop = undefined;
     };
     return this.#stop;

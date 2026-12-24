@@ -48,6 +48,27 @@ describe('BackGuard', () => {
     expect(host.history.back).not.toHaveBeenCalled();
   });
 
+  it('peels a sheet, then edit mode, then leaves Back to the system at the root', () => {
+    const { host, pop, flush } = fakeHost();
+    const state = { sheet: true, editing: true };
+    const layerOpen = () => state.sheet || state.editing;
+    const guard = new BackGuard(host, () => { if (state.sheet) state.sheet = false; else state.editing = false; }, layerOpen);
+    guard.sync(true);
+    pop();
+    flush();
+    expect(state).toEqual({ sheet: false, editing: true });
+    expect(guard.entryPushed).toBe(true);
+    pop();
+    flush();
+    expect(state).toEqual({ sheet: false, editing: false });
+    expect(guard.entryPushed).toBe(false);
+    expect(host.history.pushState).toHaveBeenCalledTimes(2);
+    // Nothing is held at the root, so the next Back is the system's own.
+    guard.sync(false);
+    flush();
+    expect(host.history.back).not.toHaveBeenCalled();
+  });
+
   it('pushes a fresh entry when another layer is still open after Back', () => {
     const { host, pop, flush } = fakeHost();
     let layers = 2;

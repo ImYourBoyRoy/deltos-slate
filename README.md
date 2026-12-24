@@ -24,7 +24,7 @@ A local-first Markdown reader and editor for people who want comfortable documen
 
 Open a `.md` file or folder and get a real document view immediately. Read the rendered page, switch to source when you need precise control, make safe visual edits, and save the ordinary Markdown file back to disk. Markdown remains the source of truth: there is no proprietary document format, sync service, or conversion step.
 
-Markdown Desktop is also a practical cleanup layer for AI-assisted documentation. Inspect generated Markdown, correct it in Rendered or Source mode, and keep the finished file on your machine. The current editor makes no provider calls by default.
+Markdown Desktop is also a practical cleanup layer for AI-assisted documentation. Inspect generated Markdown, correct it in Rendered or Raw mode, and keep the finished file on your machine. The current editor makes no provider calls by default.
 
 ## Why use it?
 
@@ -171,6 +171,7 @@ pnpm build
 pnpm audit:renderers
 pnpm smoke:visual
 pnpm smoke:block-drag
+pnpm smoke:split
 pnpm smoke:media-privacy
 pnpm smoke:lifecycle
 pnpm smoke:renderers
@@ -184,7 +185,8 @@ pnpm tauri build
 ```
 
 The latest `v1.1.2` release checkpoint (2026-10-16) used Node 26.9.0,
-pnpm 12.14.0, and stable Rust/Cargo 1.99.1. The Windows x64 candidate passed
+pnpm 12.14.0, and stable Rust/Cargo 1.99.1 (the current tree's minimum is
+Rust 1.100.1, see `rust-version` in `src-tauri/Cargo.toml`). The Windows x64 candidate passed
 the dependency verification gate, `pnpm tauri build`, `pnpm build:app`, and
 packaged acceptance at 20/20 checks. WCAGate covered 4,143 surfaces with zero
 active findings; its one bounded shutdown-dialog `cantTell` suppression is
@@ -206,7 +208,7 @@ unpinned `github:` specifier, so the lockfile records the resolved upstream
 commit and frozen installs reproduce it), and reruns the accessibility gate
 before the rest of the release checks.
 
-`pnpm smoke:block-drag` uses a real mouse gesture in headless Chromium. `pnpm smoke:media-privacy` checks actual browser request behavior; `pnpm smoke:lifecycle` exercises the real application UI with simulated IPC. `pnpm wcagate:verify` starts its own local server and runs WCAGate doctor and the accessibility gate over welcome, settings, documents, editing, recovery, and shutdown. `pnpm smoke:packaged` (which fails when the staged binary is missing; `--allow-missing` skips) launches the built desktop binary for synthetic rendered/source editing, offline Mermaid SVG loading, undo/redo, Save/reload, Find, selection, composition, pointer dragging, split-mode latency, and native video decoding/seek. These checks do not replace physical keyboard, pointer, IME, screen-reader, compositor, or target-OS acceptance.
+`pnpm smoke:block-drag` uses a real mouse gesture in headless Chromium. `pnpm smoke:split` renders real Rust frames and checks Split view's two-way selection mirror and linked scrolling with real mouse input. `pnpm smoke:media-privacy` checks actual browser request behavior; `pnpm smoke:lifecycle` exercises the real application UI with simulated IPC. `pnpm wcagate:verify` starts its own local server and runs WCAGate doctor and the accessibility gate over welcome, settings, documents, editing, recovery, and shutdown. `pnpm smoke:packaged` (which fails when the staged binary is missing; `--allow-missing` skips) launches the built desktop binary for synthetic rendered/source editing, offline Mermaid SVG loading, undo/redo, Save/reload, Find, selection, composition, pointer dragging, split-mode latency, and native video decoding/seek. These checks do not replace physical keyboard, pointer, IME, screen-reader, compositor, or target-OS acceptance.
 
 The CI and release workflows also run the packaged interaction acceptance against
 the staged Windows x64 binary before native artifacts are accepted or uploaded.

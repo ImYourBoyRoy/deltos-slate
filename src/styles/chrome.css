@@ -1,0 +1,241 @@
+/*
+ * Desktop chrome, round two: foundation scales (type, spacing, motion, radius,
+ * elevation), then the toolbar crumbs, document tabs, view switcher, status bar,
+ * toast, keycaps, find bar, edge handles, welcome and empty states, loading,
+ * command palette and context menu.
+ *
+ * Imported after app-shell.css, so equal-specificity rules here win inside the
+ * same layer. Phone rules live in mobile*.css (layer "utilities") and still
+ * override everything below. Colours come only from theme tokens.
+ */
+
+@layer tokens {
+  :root {
+    /* Type scale. Body copy 14, chrome 13, captions 12, keycaps 11. */
+    --fs-11: .6875rem;
+    --fs-12: .75rem;
+    --fs-13: .8125rem;
+    --fs-14: .875rem;
+    --fs-16: 1rem;
+    --fs-20: 1.25rem;
+    --fs-28: 1.75rem;
+    /* Spacing on a 4px grid. */
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 20px;
+    --sp-6: 24px;
+    --sp-8: 32px;
+    /* Motion: short and decisive; reduced-motion turns all of it off. */
+    --dur-fast: 120ms;
+    --dur: 160ms;
+    --dur-slow: 200ms;
+    --ease-out: cubic-bezier(.2, 0, 0, 1);
+    --ease-in-out: cubic-bezier(.4, 0, .2, 1);
+    /* Radius and elevation. */
+    --radius-sm: 4px;
+    --radius-lg: 8px;
+    --radius-xl: 12px;
+    --scrim: color-mix(in srgb, black 42%, transparent);
+    --shadow-menu: 0 8px 28px color-mix(in srgb, black 20%, transparent), 0 1px 3px color-mix(in srgb, black 16%, transparent);
+    --shadow-dialog: 0 24px 64px color-mix(in srgb, black 30%, transparent), 0 2px 6px color-mix(in srgb, black 16%, transparent);
+  }
+}
+
+@keyframes chrome-pop { from { opacity: 0; transform: translateY(4px) scale(.985); } }
+@keyframes chrome-fade { from { opacity: 0; } }
+@keyframes chrome-tab-in { from { opacity: 0; transform: translateY(3px); } }
+
+@layer components {
+  /* ------------------------------------------------------------------ keycaps
+     One keycap: a quiet outlined cap used wherever a shortcut is shown as a hint
+     (welcome, palette footer). Shortcuts inside rows and menus are plain text. */
+  kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted); background: var(--hover-soft); font: 500 var(--fs-11)/1.45 var(--font-sans); text-align: center; white-space: nowrap; }
+
+  /* ------------------------------------------------------------------ toolbar */
+  .breadcrumb { display: flex; align-items: center; min-width: 170px; overflow: hidden; }
+  .breadcrumb .crumb-root { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .breadcrumb .crumb-separator { display: inline-grid; flex: none; place-items: center; padding: 0 2px; color: var(--subtle); }
+  .breadcrumb .crumb-current { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dirty-dot { flex: none; width: 8px; height: 8px; margin-block-end: 0; margin-inline-start: 8px; }
+
+  /* ---------------------------------------------------------------------- tabs
+     A sunken tray with 32px tabs. The selected tab is a raised page-coloured
+     surface with an accent top edge and a hairline; the others are flat with a
+     divider between them and a hover fill. The tray's baseline is drawn on
+     .tabs-bar so the selected tab can sit over it. */
+  .document-tabs-bar { flex: 0 0 36px; align-items: stretch; border-block-end: 0; background: var(--sunken); }
+  .document-tabs-bar .tabs-bar { flex: 1 1 auto; align-items: flex-end; gap: 2px; padding: 4px 4px 0 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--border); }
+  .document-tabs-bar .tab-strip { display: contents; }
+  .empty-tabs-bar { align-items: center; padding-inline: 8px; box-shadow: inset 0 -1px 0 var(--border); }
+  .document-tab { height: 32px; align-items: center; border: 1px solid transparent; border-block-end: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; animation: chrome-tab-in var(--dur) var(--ease-out); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+  .document-tab:hover:not(.active) { background: var(--hover); }
+  .document-tab.active, .document-tab[aria-selected="true"], .document-tab:has(> [aria-selected="true"]) { border-color: var(--border); background: var(--app-bg); box-shadow: inset 0 2px 0 var(--accent); }
+  .document-tab:not(.active):not(:hover)::after { content: ''; position: absolute; inset-block: 8px; inset-inline-end: -2px; width: 1px; background: var(--border); }
+  .document-tab:has(+ .active)::after, .document-tab:has(+ :hover)::after { opacity: 0; }
+  .document-tab-main { gap: 6px; padding-inline: 10px 4px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .tab-close { width: 20px; height: 20px; flex: 0 0 20px; margin-inline-end: 6px; transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+  .new-tab { margin-inline-start: 4px; }
+
+  /* ------------------------------------------------------------ status bar */
+  .view-switcher { padding: 2px; gap: 2px; border-radius: var(--ctl-radius); background: var(--hover-soft); }
+  .view-switcher button { min-height: 22px; padding: 0 10px; border-radius: var(--radius-sm); font-size: var(--fs-12); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+  .view-switcher button.active { color: var(--heading); background: var(--app-bg); box-shadow: 0 0 0 1px var(--border); }
+  .status-bar { gap: 12px; }
+  .status-message { transition: opacity var(--dur) var(--ease-out); }
+  /* While a toast carries the message the status line keeps it for screen readers only. */
+  .bottom-bar.toasting .status-message { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .status-update { min-height: 20px; border-radius: var(--radius-sm); }
+
+  /* ----------------------------------------------------------------- toast
+     Bottom-centre, above the status bar. The status line stays the live region;
+     the toast is the visible, dismissible copy of messages worth seeing. */
+  .toast { position: fixed; z-index: 40; inset-inline: 0; inset-block-end: 44px; display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(520px, calc(100vw - 48px)); margin-inline: auto; padding: 6px 6px 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); color: var(--text); background: var(--raised); box-shadow: var(--shadow-menu); font-size: var(--fs-13); line-height: 1.45; animation: chrome-pop var(--dur) var(--ease-out); }
+  .toast.leaving { opacity: 0; transform: translateY(4px); transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  .toast > .icon { flex: none; color: var(--muted); }
+  .toast[data-tone='success'] > .icon { color: var(--positive); }
+  .toast[data-tone='warning'] > .icon { color: var(--warning); }
+  .toast[data-tone='error'] > .icon { color: var(--danger); }
+  .toast-text { min-width: 0; margin: 0; padding-block: 3px; overflow-wrap: anywhere; }
+  .toast-close { width: 24px; height: 24px; flex: none; }
+  .workspace-loading { inset-block-end: 44px; border-radius: var(--radius-lg); box-shadow: var(--shadow-menu); font-size: var(--fs-13); animation: chrome-pop var(--dur) var(--ease-out); }
+
+  /* --------------------------------------------------------------- find bar */
+  .find-bar { gap: 6px; padding-block: 6px; background: var(--panel); }
+  .find-bar > input { flex: 1 1 180px; min-height: var(--ctl-h); padding: 0 10px; border: 1px solid var(--border); border-radius: var(--ctl-radius); color: var(--text); background: var(--app-bg); font-size: var(--fs-13); }
+  .find-bar > input:hover { border-color: var(--border-strong); }
+  .find-bar > input:focus-visible { border-color: var(--accent); outline: 2px solid var(--focus); outline-offset: 0; }
+  .find-bar > input::placeholder { color: var(--muted); opacity: 1; }
+  .find-count { min-width: 4.5rem; padding-inline: 4px; color: var(--muted); font: var(--fs-12) var(--font-sans); font-variant-numeric: tabular-nums; text-align: end; }
+  .find-count:empty { min-width: 0; padding: 0; }
+  .find-option { gap: 6px; min-height: var(--ctl-h); padding-inline: 4px; font-size: var(--fs-12); cursor: pointer; }
+  .find-bar > button { display: inline-grid; place-items: center; min-width: var(--ctl-h); min-height: var(--ctl-h); padding: 0 8px; border: 0; border-radius: var(--ctl-radius); color: var(--muted); background: transparent; font-size: var(--fs-12); font-weight: 500; }
+  .find-bar > button:hover:not(:disabled) { color: var(--text); background: var(--hover); }
+  .find-bar > button:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, var(--hover)); }
+  .find-bar > button:disabled { opacity: .38; }
+
+  /* ------------------------------------------------------------- edge handles
+     Collapsed sidebars leave a 24px handle on the window edge. The chevron is an
+     icon and points the way the pane will open. */
+  .sidebar-restore { width: 20px; height: 48px; border-color: var(--border); box-shadow: var(--shadow-menu); transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), width var(--dur) var(--ease-out); }
+  .sidebar-restore:hover, .sidebar-restore:focus-visible { width: 24px; }
+  .restore-chevron { display: grid; place-items: center; }
+  .left-restore .restore-chevron::before, .right-restore .restore-chevron::before { content: none; }
+  .right-restore .restore-chevron > .icon { transform: scaleX(-1); }
+
+  /* ---------------------------------------------------------------- welcome */
+  .desk-welcome { align-items: center; justify-content: safe center; width: 100%; max-width: none; margin: 0; padding: 48px 24px; text-align: center; }
+  .desk-welcome .welcome-logo { width: 64px; height: 64px; margin-block-end: var(--sp-5); }
+  .desk-welcome h1 { font-size: var(--fs-28); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
+  .desk-welcome .welcome-actions { justify-content: center; margin-block-start: var(--sp-6); }
+  .desk-welcome .welcome-actions .primary-button, .desk-welcome .welcome-actions .secondary-button { min-width: 112px; }
+  .desk-welcome .welcome-recent { width: min(440px, 100%); margin-block-start: var(--sp-8); text-align: start; }
+  .desk-welcome .welcome-recent h2 { margin: 0 0 var(--sp-1); padding-inline: 10px; font-size: var(--fs-12); }
+  .desk-welcome .welcome-recent-list { gap: 0; }
+  .desk-welcome .welcome-recent-list button { display: grid; grid-template-columns: 16px minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 10px; min-height: 32px; padding: 4px 10px; }
+  .welcome-recent-icon { display: grid; place-items: center; color: var(--subtle); }
+  .welcome-recent-name { min-width: 0; overflow: hidden; font-size: var(--fs-13); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .welcome-recent-dir { max-width: 26ch; text-align: end; overflow: hidden; color: var(--muted); font-size: var(--fs-12); text-overflow: ellipsis; white-space: nowrap; }
+  .desk-welcome .welcome-hints { justify-content: center; gap: var(--sp-2) var(--sp-5); margin-block: var(--sp-8) 0; }
+  .desk-welcome .welcome-hints span { display: inline-flex; align-items: center; gap: 6px; }
+  .desk-welcome .welcome-hints kbd { margin: 0; }
+
+  /* Sidebars slide open and shut on desktop; phones use drawers instead. The blanket
+     reduced-motion reset in app-shell.css removes this transition entirely. */
+  :root[data-layout='regular'] .workspace-grid { transition: grid-template-columns var(--dur-slow) var(--ease-out); }
+
+  /* ------------------------------------------------------------- empty state */
+  .empty-state { display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); padding: var(--sp-8) var(--sp-4); color: var(--muted); text-align: center; }
+  .empty-state-icon { display: grid; place-items: center; margin-block-end: var(--sp-2); color: var(--muted); }
+  .empty-state-title { margin: 0; color: var(--text); font-size: var(--fs-13); font-weight: 500; }
+  .empty-state-detail { max-width: 30ch; margin: 0; font-size: var(--fs-12); line-height: 1.5; }
+  .empty-state-action { margin-block-start: var(--sp-3); }
+  /* Sidebar and search empty states share the same quiet look. */
+  .empty-sidebar { gap: var(--sp-1); padding: var(--sp-8) var(--sp-4); }
+  .empty-sidebar > .empty-symbol, .search-empty-state > .empty-symbol { margin-block-end: var(--sp-2); color: var(--muted); }
+  .empty-sidebar > p { color: var(--muted); font-size: var(--fs-13); }
+  .empty-sidebar button { margin-block-start: var(--sp-2); }
+  .search-empty-state { align-items: center; padding: var(--sp-8) var(--sp-4); text-align: center; }
+  .search-empty-state p { margin: 0 0 var(--sp-3); }
+
+  /* --------------------------------------------------------------- loading
+     A spinner and one line over the dimmed page. No card, no progress rail, never
+     a percentage. */
+  .document-loading-overlay { background: color-mix(in srgb, var(--app-bg) 78%, transparent); backdrop-filter: none; animation: chrome-fade var(--dur-slow) var(--ease-out); }
+  .document-loading-card { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); width: auto; max-width: 420px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; text-align: center; }
+  .document-loading-icon { width: auto; height: auto; border-radius: 0; background: transparent; }
+  .document-loading-icon .loading-spinner { width: 24px; height: 24px; border-width: 2px; }
+  .document-loading-copy h2 { margin: 0; font-size: var(--fs-14); font-weight: 500; letter-spacing: 0; }
+  .document-loading-copy p:not(.doc-type) { margin: var(--sp-1) 0 0; font-size: var(--fs-12); }
+  .document-loading-copy small { margin-block-start: var(--sp-1); }
+  .document-loading-progress { display: none; }
+
+  /* ----------------------------------------------------------- doc header */
+  .compatibility-indicator { --dot: var(--success); }
+  .compatibility-indicator.compatibility-error { --dot: var(--danger); }
+  .compatibility-indicator.compatibility-warning { --dot: var(--warning); }
+  .compatibility-indicator.compatibility-info { --dot: var(--accent-strong); }
+  .compatibility-indicator.compatibility-off { --dot: var(--subtle); }
+  .compatibility-indicator .compatibility-indicator-dot,
+  .compatibility-indicator.compatibility-error .compatibility-indicator-dot,
+  .compatibility-indicator.compatibility-warning .compatibility-indicator-dot,
+  .compatibility-indicator.compatibility-info .compatibility-indicator-dot,
+  .compatibility-indicator.compatibility-off .compatibility-indicator-dot { flex: none; width: 8px; height: 8px; background: var(--dot); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot) 20%, transparent); }
+
+  /* ------------------------------------------------------- depth stepper */
+  .depth-control { gap: 0; height: 24px; padding-inline: 8px 2px; border: 1px solid var(--border); border-radius: var(--ctl-radius); }
+  .depth-control .depth-label { margin-inline-end: 4px; }
+  .sidebar-heading .depth-control button { width: 20px; height: 20px; border-radius: var(--radius-sm); }
+  .depth-control strong { min-width: 1.5em; font-variant-numeric: tabular-nums; }
+
+  /* -------------------------------------------------------------- palette */
+  .palette { animation: chrome-pop var(--dur) var(--ease-out); }
+  .palette-input { min-height: 52px; padding-inline: var(--sp-4); }
+  .palette-input input { font-size: var(--fs-16); }
+  .palette-list { padding: var(--sp-2); }
+  .palette-list button { position: relative; gap: var(--sp-3); min-height: 32px; padding-inline: var(--sp-3); box-shadow: none; }
+  .palette-list button::before { content: ''; position: absolute; inset-block: 8px; inset-inline-start: 0; width: 3px; border-radius: 2px; background: var(--accent); opacity: 0; transform: scaleY(.4); transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  .palette-list button.active, .palette-list [role="option"][aria-selected="true"] { box-shadow: none; background: var(--hover); }
+  .palette-list button.active::before, .palette-list [role="option"][aria-selected="true"]::before { opacity: 1; transform: none; }
+  .palette-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .palette-shortcut { flex: none; color: var(--muted); font-size: var(--fs-12); }
+  .palette-list button kbd { flex: none; min-width: 0; padding: 0; border: 0; color: var(--muted); background: transparent; font-size: var(--fs-13); }
+  .palette-empty { margin: 0; padding: var(--sp-8) var(--sp-4); color: var(--muted); font-size: var(--fs-13); text-align: center; }
+  .palette-footer { gap: var(--sp-4); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-12); }
+  .palette-footer > span { display: inline-flex; align-items: center; gap: 6px; }
+  .palette-footer kbd { padding: 0 5px; }
+
+  /* ---------------------------------------------------------- context menu */
+  .context-menu { border-radius: var(--radius-lg); box-shadow: var(--shadow-menu); animation: chrome-pop var(--dur-fast) var(--ease-out); }
+  .context-menu button { gap: var(--sp-2); border-radius: var(--radius-sm); }
+  .context-menu button.danger { color: var(--danger); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .toast, .workspace-loading, .palette, .context-menu, .document-tab, .document-loading-overlay { animation: none; }
+  }
+
+  @media (forced-colors: active) {
+    .toast { border-color: CanvasText; }
+    .document-tab.active, .document-tab[aria-selected="true"] { box-shadow: none; }
+    .compatibility-indicator .compatibility-indicator-dot { forced-color-adjust: none; background: Highlight; box-shadow: none; }
+    .palette-list button::before { display: none; }
+    kbd { border-color: ButtonText; }
+  }
+}
+
+/* ------------------------------------------------------------- drop overlay
+   Drag a file or folder over the window. A scrim and one quiet card: no pulsing border, no glow.
+   It never takes pointer events, so the native drop and the editor's image drop are unaffected. */
+@layer components {
+  .drop-overlay { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; pointer-events: none; background: color-mix(in srgb, var(--app-bg) 72%, transparent); animation: chrome-fade var(--dur-fast) var(--ease-out); }
+  .drop-overlay::before { content: ''; position: absolute; inset: var(--sp-3); border: 1.5px dashed var(--border-strong); border-radius: var(--radius-xl); }
+  .drop-overlay.accept::before { border-color: var(--accent); }
+  .drop-overlay .drop-card { position: relative; min-width: 260px; padding: var(--sp-6) var(--sp-8); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--raised); box-shadow: var(--shadow-menu); }
+  .drop-overlay .drop-card .empty-state-title { font-size: var(--fs-16); }
+  .drop-overlay .drop-card .empty-state-detail { max-width: 40ch; text-wrap: balance; }
+  .drop-overlay.accept .empty-state-icon { color: var(--accent); }
+  .drop-overlay.reject .empty-state-icon { color: var(--danger); }
+  @media (prefers-reduced-motion: reduce) { .drop-overlay { animation: none; } }
+  @media (forced-colors: active) { .drop-overlay { background: Canvas; } .drop-overlay .drop-card { border-color: CanvasText; } .drop-overlay::before { border-color: Highlight; } }
+}

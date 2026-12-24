@@ -61,3 +61,48 @@ describe('FileTree WAI-ARIA tree', () => {
     expect(readme.getAttribute('aria-selected')).toBe('true');
   });
 });
+
+describe('FileTree desktop rows', () => {
+  it('shows a chevron icon on folders and no per-file icon or text glyph', () => {
+    const { container } = render(FileTree, { props: { node: tree } });
+    const rows = [...container.querySelectorAll('.tree-row')];
+    const folders = rows.filter((row) => row.classList.contains('folder'));
+    const files = rows.filter((row) => row.classList.contains('file'));
+    expect(folders.length).toBeGreaterThan(0);
+    expect(folders.every((row) => row.querySelector('.chevron svg.icon') && !row.querySelector('.file-icon'))).toBe(true);
+    expect(files.every((row) => !row.querySelector('.file-icon, svg'))).toBe(true);
+    expect(container.textContent).not.toMatch(/[◈⌄›]/);
+  });
+});
+
+
+describe('FileTree pinning', () => {
+  it('puts the star beside the row, not inside it, and never in the tab order', async () => {
+    const onTogglePin = vi.fn();
+    const { container } = render(FileTree, { props: { node: tree, onTogglePin, isPinned: (node: FileNode) => node.id === 'todo' } });
+    const star = container.querySelector('.tree-row[data-node-name="todo.md"] .pin-toggle');
+    expect(star?.getAttribute('aria-hidden')).toBe('true');
+    expect(container.querySelector('.tree-row.file button, .tree-row.file [role="button"]')).toBeNull();
+    expect(screen.getByRole('treeitem', { name: 'Open todo.md, pinned' })).toBeTruthy();
+    await fireEvent.click(star!);
+    expect(onTogglePin).toHaveBeenCalledWith(expect.objectContaining({ id: 'todo' }));
+  });
+
+  it('toggles the focused file with Alt+P and ignores folders', async () => {
+    const onTogglePin = vi.fn();
+    render(FileTree, { props: { node: tree, onTogglePin } });
+    const readme = screen.getAllByRole('treeitem').find((item) => item.dataset.nodeName === 'readme.md')!;
+    readme.focus();
+    await fireEvent.keyDown(readme, { key: 'p', altKey: true });
+    expect(onTogglePin).toHaveBeenCalledWith(expect.objectContaining({ id: 'readme' }));
+    onTogglePin.mockClear();
+    const folder = screen.getAllByRole('treeitem').find((item) => item.dataset.nodeName === 'docs')!;
+    await fireEvent.keyDown(folder, { key: 'p', altKey: true });
+    expect(onTogglePin).not.toHaveBeenCalled();
+  });
+
+  it('shows no star at all when pinning is not offered', () => {
+    const { container } = render(FileTree, { props: { node: tree } });
+    expect(container.querySelector('.pin-toggle')).toBeNull();
+  });
+});

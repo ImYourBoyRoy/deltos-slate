@@ -1,3 +1,4 @@
+import { spanTableFor } from './span-table';
 import type { CompatibilityTarget, MarkdownProfile, RenderedSource } from './types';
 import { applyTabRenderedSnapshot } from './document-tab-revision';
 import type { RenderedSnapshot, Tab } from './app-shell';
@@ -20,7 +21,8 @@ const ISSUE_CHARS = 400;
 
 function estimatedSerializedLength(snapshot: RenderedSnapshot): number {
   let total = FIXED_SNAPSHOT_OVERHEAD + snapshot.source.length + snapshot.html.length;
-  total += snapshot.sourceMap.spans.length * SPAN_CHARS;
+  // Packed native maps hold typed arrays, not objects; count spans without materialising them.
+  total += spanTableFor(snapshot.sourceMap).length * SPAN_CHARS;
   total += snapshot.headings.length * HEADING_CHARS;
   total += snapshot.links.length * LINK_CHARS;
   total += snapshot.issues.length * ISSUE_CHARS;

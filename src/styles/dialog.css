@@ -34,3 +34,80 @@ dialog.app-dialog {
 @media (prefers-reduced-motion: reduce) {
   dialog.app-dialog::backdrop { backdrop-filter: none; }
 }
+
+/*
+ * Confirmation and information dialogs ("dlg"): one title row, a body, and a
+ * right-aligned action row. 12px radius, a light scrim (no blur), a short
+ * pop-in. The safe action is primary and focused; a destructive choice is an
+ * outlined danger button, never a filled one.
+ */
+dialog.app-dialog::backdrop {
+  background: var(--scrim, rgba(0, 0, 0, .42));
+  backdrop-filter: none;
+}
+
+dialog.app-dialog[open]::backdrop { animation: chrome-fade var(--dur-slow, 200ms) var(--ease-out, ease-out); }
+
+dialog.app-dialog.dlg {
+  width: min(440px, calc(100vw - 48px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl, 12px);
+  box-shadow: var(--shadow-dialog, 0 24px 64px rgba(0, 0, 0, .3));
+  overflow: hidden;
+}
+dialog.app-dialog.dlg[open] { display: flex; flex-direction: column; animation: chrome-pop var(--dur, 160ms) var(--ease-out, ease-out); }
+dialog.app-dialog.dlg.dlg-wide { width: min(520px, calc(100vw - 48px)); }
+dialog.app-dialog.dlg.dlg-compare { width: min(720px, calc(100vw - 48px)); }
+
+.dlg-header { display: flex; align-items: center; gap: 12px; padding: 20px 24px 4px; }
+.dlg-title { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--heading); font-size: 1rem; font-weight: 600; line-height: 1.4; }
+.dlg-close { margin-inline-end: -8px; }
+.dlg-icon { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: var(--muted); background: var(--hover); }
+.dlg-icon[data-tone='warning'] { color: var(--warning); background: var(--warning-surface, var(--hover)); }
+.dlg-icon[data-tone='danger'] { color: var(--danger); background: var(--danger-surface, var(--hover)); }
+.dlg-body { flex: 1 1 auto; min-height: 0; padding: 8px 24px 4px; overflow: auto; }
+.dlg-text { margin: 0; color: var(--text); font-size: .8125rem; line-height: 1.6; }
+.dlg-text + .dlg-text, .dlg-text + .dlg-note { margin-block-start: 12px; }
+.dlg-note { margin: 0; color: var(--muted); font-size: .75rem; line-height: 1.6; overflow-wrap: anywhere; }
+.dlg-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 20px 24px 20px; }
+.dlg .update-notes, .dlg .update-error { margin-block-start: 16px; }
+.dlg .recovery-list { margin: 16px 0 0; }
+.dlg .compare-grid { margin: 16px 0 0; }
+.dlg .compare-grid > div { min-width: 0; }
+.dlg .compare-grid span { display: block; margin-block-end: 6px; color: var(--muted); font-size: .75rem; font-weight: 500; }
+.dlg .compare-grid pre { margin: 0; }
+.danger-button { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); color: var(--danger); }
+.secondary-button.danger-button:hover:not(:disabled) { border-color: var(--danger); background: var(--danger-surface, var(--hover)); }
+
+/* About: centred identity block, one primary action, quiet links. */
+dialog.app-dialog.dlg.dlg-about { position: relative; align-items: center; width: min(400px, calc(100vw - 48px)); padding: 40px 32px 24px; text-align: center; }
+.dlg-about .about-close { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; }
+.dlg-about .about-logo { width: 64px; height: 64px; margin: 0 0 16px; object-fit: contain; }
+.dlg-about .about-title { margin: 0; color: var(--heading); font-size: 1.25rem; font-weight: 600; letter-spacing: -.01em; }
+.dlg-about .about-version { margin: 4px 0 0; color: var(--muted); font-size: .75rem; }
+.dlg-about .about-copy { width: max-content; max-width: 100%; margin: 16px 0 0; color: var(--text); font-size: .8125rem; line-height: 1.6; }
+.about-update-row { display: grid; justify-items: center; gap: 8px; margin-block-start: 24px; }
+.dlg-about .about-update { width: max-content; max-width: 100%; min-height: 0; margin: 0; color: var(--muted); font-size: .75rem; line-height: 1.5; }
+.dlg-about .about-update:empty { height: 0; overflow: hidden; }
+.about-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; margin-block-start: 24px; padding-block-start: 16px; border-block-start: 1px solid var(--border); align-self: stretch; }
+.text-link { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 4px; border: 0; border-radius: 4px; color: var(--accent-strong); background: transparent; font-size: .75rem; cursor: pointer; }
+.text-link:hover { text-decoration: underline; }
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.app-dialog[open], dialog.app-dialog[open]::backdrop { animation: none; }
+}
+
+/* Insert dialogs (link, image, table, code block, footnote, math, media): the form is the
+   dialog's column so the header, fields and actions share one submit. */
+.dlg-form { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.dlg-fields { display: grid; align-content: start; gap: 12px; }
+.dlg-fields label { display: grid; grid-template-columns: auto 1fr; gap: 6px 4px; color: var(--text); font-size: .75rem; font-weight: 500; }
+.dlg-fields label > span { color: var(--muted); font-weight: 400; }
+.dlg-fields label > :is(input, textarea, select) { grid-column: 1 / -1; }
+.dlg-fields input:not([type='checkbox']), .dlg-fields textarea, .dlg-fields select { box-sizing: border-box; width: 100%; min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--ctl-radius, 6px); color: var(--text); background: var(--app-bg); font: inherit; font-size: .8125rem; font-weight: 400; }
+.dlg-fields textarea { padding-block: 8px; resize: vertical; }
+.dlg-fields input:not([type='checkbox']):hover, .dlg-fields textarea:hover, .dlg-fields select:hover { border-color: var(--border-strong); }
+.dlg-fields input:not([type='checkbox']):focus-visible, .dlg-fields textarea:focus-visible, .dlg-fields select:focus-visible { border-color: var(--accent); outline: 2px solid var(--focus); outline-offset: 0; }
+.dlg-fields .checkbox { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.dlg-fields .dialog-error { margin: 0; color: var(--danger); font-size: .75rem; }
+.dlg-fields .dlg-note { margin: 0; }

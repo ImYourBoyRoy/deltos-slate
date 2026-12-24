@@ -1,3 +1,4 @@
+import type { OpenDocumentsIn } from './layout-policy';
 import { normalizeRecentDocumentPaths } from './recent-documents';
 import type { CompatibilityTarget, PathGrant, RecoveryInfo } from './types';
 
@@ -6,6 +7,7 @@ export interface NativeSettings {
   compatibilityTarget: CompatibilityTarget;
   recentDocuments: string[];
   editingEnabled: boolean | undefined;
+  openIn?: OpenDocumentsIn | undefined;
 }
 
 export interface StartupHost {
@@ -15,13 +17,20 @@ export interface StartupHost {
   registerEvents(): Promise<void>;
   readSettings(): Promise<NativeSettings>;
   /** Apply the settings that affect how the first document opens. */
-  applySettings(settings: Pick<NativeSettings, 'assetFolder' | 'compatibilityTarget' | 'editingEnabled'>): void;
+  applySettings(settings: Pick<NativeSettings, 'assetFolder' | 'compatibilityTarget' | 'editingEnabled' | 'openIn'>): void;
   validateRecents(paths: string[]): Promise<string[]>;
   applyRecents(paths: string[]): void;
   readVersion(): Promise<string>;
   applyVersion(version: string): void;
   startupPaths(): Promise<PathGrant[]>;
   openStartupPaths(grants: PathGrant[]): Promise<void>;
+  /** Nothing was asked for on launch: bring back the last workspace, when the reader allows it. */
+  reopenLastWorkspace?(): Promise<void>;
+  /**
+   * Nothing was asked for on launch (phones): reopen the document the reader was in before the
+   * process ended. Resolves true when a document was restored (the last workspace then stays closed).
+   */
+  resumeLastDocument?(): Promise<boolean>;
   /** Runs the packaged acceptance harness when (and only when) it is enabled. */
   runAcceptance(): Promise<void>;
   listRecovery(): Promise<RecoveryInfo[]>;
@@ -37,6 +46,17 @@ export interface StartupHost {
 export function mergeRecentDocuments(current: readonly string[], validated: readonly string[]): string[] {
   const seen = new Set(current);
   return normalizeRecentDocumentPaths([...current, ...validated.filter((path) => !seen.has(path))]);
+}
+
+/** A launch with nothing to open: pick the last document back up, else the last workspace. */
+async function resumeOrReopen(host: StartupHost): Promise<void> {
+  let resumed = false;
+  try {
+    resumed = (await host.resumeLastDocument?.()) === true;
+  } catch {
+    resumed = false;
+  }
+  if (!resumed && !host.isDisposed()) await host.reopenLastWorkspace?.().catch(() => undefined);
 }
 
 /**
@@ -79,6 +99,9 @@ export async function runAppStartup(host: StartupHost): Promise<void> {
     if (host.isDisposed()) return;
     await host.openStartupPaths(grants);
     if (host.isDisposed()) return;
+    // Launch with a file or folder wins; otherwise pick the last workspace back up.
+    // It must never hold up the version lookup or the update check, and a missing folder is not an error.
+    if (!grants.length) void resumeOrReopen(host);
     host.applyVersion(await versionRead!);
     if (host.isDisposed()) return;
     await host.runAcceptance();

@@ -14,7 +14,7 @@ describe('Markdown Desktop shell interactions', () => {
 
     await fireEvent.keyDown(settings, { key, shiftKey });
     const menu = await screen.findByRole('menu', { name: 'Markdown Desktop actions' });
-    expect(screen.getByRole('menuitem', { name: 'Open Markdown' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Open file' })).toBeTruthy();
 
     await fireEvent.keyDown(menu, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('menu', { name: 'Markdown Desktop actions' })).toBeNull());
@@ -44,7 +44,7 @@ describe('Markdown Desktop shell interactions', () => {
 
     await fireEvent.contextMenu(document.body, { clientX: 12, clientY: 12 });
     const menu = await screen.findByRole('menu', { name: 'Markdown Desktop actions' });
-    expect(screen.getByRole('menuitem', { name: 'Open Markdown' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Open file' })).toBeTruthy();
 
     await fireEvent.keyDown(menu, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('menu', { name: 'Markdown Desktop actions' })).toBeNull());

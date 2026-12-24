@@ -1,7 +1,11 @@
 /** Actual application UI with simulated IPC. Never a native filesystem test. */
 import { mount } from 'svelte';
 import '../../src/styles.css';
+import { encodeOpenedDocumentFrame, encodeRenderedSourceFrame } from '../../src/lib/rendered-frame';
 import type { OpenedDocument, RenderedSource } from '../../src/lib/types';
+
+/** Native render commands answer with one binary frame; keep that path under review. */
+const asArrayBuffer = (bytes: Uint8Array): ArrayBuffer => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 
 const callbacks = new Map<number, (value: unknown) => void>();
 const events = new Map<string, number>();
@@ -9,7 +13,7 @@ let callbackId = 0;
 const fixture = {
   source: '# Review fixture\n\nEditable review paragraph.\n\nSecond paragraph for navigation.',
   saved: '', recovery: '', calls: [] as string[], failRecovery: false,
-  delaySave: 0, exited: false, failRender: false,
+  delaySave: 0, exited: false, failRender: false, windowTitle: '',
   emit(name: string, payload: unknown = null) {
     const handler = events.get(name);
     if (handler) callbacks.get(handler)?.({ event: name, id: handler, payload });
@@ -44,15 +48,16 @@ Object.assign(window, {
       fixture.calls.push(command);
       if (command === 'plugin:event|listen') { events.set(args.event as string, args.handler as number); return args.handler; }
       if (command === 'plugin:event|unlisten') { events.delete(args.event as string); return; }
+      if (command === 'plugin:window|set_title') { fixture.windowTitle = args.value as string; return; }
       if (command === 'plugin:store|load') return 1;
       if (command === 'plugin:store|get') return [null, false];
       if (command === 'plugin:store|set') return;
       if (command === 'plugin:app|version') return '1.1.2';
       if (command === 'startup_paths') return [{ token: 'review-token', kind: 'document' }];
-      if (command === 'open_document_grant' || command === 'read_document') return opened(fixture.saved);
+      if (command === 'open_document_grant' || command === 'read_document') return asArrayBuffer(encodeOpenedDocumentFrame(await opened(fixture.saved)));
       if (command === 'acceptance_context') return { enabled: false };
       if (command === 'list_recovery') return new URLSearchParams(location.search).has('recovery') ? [{ documentId: 'snapshot-doc', originalPath: '/simulated/review.md', savedAt: 1, preview: 'Recovered paragraph', sourceChars: 19 }] : [];
-      if (command === 'render_source') { if (fixture.failRender) throw 'Render worker unavailable'; fixture.source = args.source as string; return render(fixture.source); }
+      if (command === 'render_source') { if (fixture.failRender) throw 'Render worker unavailable'; fixture.source = args.source as string; return asArrayBuffer(encodeRenderedSourceFrame(await render(fixture.source))); }
       if (command === 'lint_document_references' || command === 'validate_recent_document_paths') return [];
       if (command === 'save_recovery') { if (fixture.failRecovery) throw 'Simulated full disk'; fixture.recovery = args.source as string; return; }
       if (command === 'clear_recovery' || command === 'discard_recovery') { fixture.recovery = ''; return; }

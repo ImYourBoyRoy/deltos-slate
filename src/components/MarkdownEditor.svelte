@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
+  import { registerSourceViewport } from '../lib/source-viewport';
+  import { pageCspNonce } from '../lib/csp-nonce';
   import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete';
     import type { ViewUpdate } from '@codemirror/view';
   import type { Decoration as CodeMirrorDecoration } from '@codemirror/view';
@@ -33,10 +35,17 @@
     onSelection?: (from: number, to: number) => void;
     onPaste?: (event: ClipboardEvent) => void;
     autofocus?: boolean;
+    /** Phone Raw view: show and select the source without a caret, keyboard or edits. */
+    readOnly?: boolean;
     findMatches?: TextRange[];
     activeFindMatch?: TextRange | null;
     hoveredSourceSelection?: TextRange | null;
     externalSourceSelection?: TextRange | null;
+    /**
+     * The other Split pane's selection (authored source offsets), painted in the mirror colour. Never
+     * moves the caret, takes focus or edits; `null` clears it.
+     */
+    mirrorSelection?: TextRange | null;
     onHover?: (from: number | null, to: number | null) => void;
     onContextMenu?: (from: number, to: number, clientX: number, clientY: number) => void;
     onOpenLink?: (target: string) => void;
@@ -56,10 +65,12 @@
     onSelection = () => undefined,
     onPaste = () => undefined,
     autofocus = true,
+    readOnly = false,
     findMatches = [],
     activeFindMatch = null,
     hoveredSourceSelection = null,
     externalSourceSelection = null,
+    mirrorSelection = null,
     onHover = () => undefined,
     onContextMenu = () => undefined,
     onOpenLink = () => undefined,
@@ -78,13 +89,16 @@
   // reactive: it changes on every keystroke and the effects below only need
   // to read its current value.
   let editorSource = untrack(() => source);
-  let applyFindHighlights = $state.raw<((matches: TextRange[], active: TextRange | null, hover: TextRange | null) => void) | undefined>();
+  let applyFindHighlights = $state.raw<((matches: TextRange[], active: TextRange | null, hover: TextRange | null, mirror: TextRange | null) => void) | undefined>();
   let lastScrolledFindMatch = '';
   let lastFindHighlightsKey = '';
   let scrollSelectionIntoView: ((from: number, to: number) => void) | undefined;
   let pendingHoverPoint: { x: number; y: number } | null | undefined;
   let hoverSchedule: (() => void) | undefined;
   let applyEditorSpellcheck = $state.raw<((enabled: boolean, locale: string) => void) | undefined>();
+  let lastReadOnly = false;
+  let unregisterViewport: (() => void) | undefined;
+  let applyEditable = $state.raw<((readOnly: boolean) => void) | undefined>();
   let editorSpellcheckKey = '';
   let editorHasFocus = false;
   let removeEditorFocusListeners: (() => void) | undefined;
@@ -175,6 +189,8 @@
     });
 
     const spellcheckCompartment = new Compartment();
+    const editableCompartment = new Compartment();
+    const editableExtensions = (ro: boolean) => [EditorView.editable.of(!ro), EditorState.readOnly.of(ro)];
     const sourceCompletion = (context: CompletionContext): CompletionResult | null => {
       const sourcePosition = editorOffsetToSourceOffset(editorSource, context.pos, lineEnding);
       const completion = sourceCompletionContext(editorSource, sourcePosition, profile, headingSlugs, context.explicit, completionPaths);
@@ -217,6 +233,9 @@
         markdown(),
         syntaxHighlighting(markdownHighlightStyle, { fallback: true }),
         EditorView.lineWrapping,
+        // Packaged builds carry a style nonce, so CodeMirror's injected <style> needs it (see csp-nonce.ts).
+        EditorView.cspNonce.of(pageCspNonce()),
+        editableCompartment.of(editableExtensions(untrack(() => readOnly))),
         EditorView.contentAttributes.of({ 'aria-label': 'Markdown source' }),
         // The source pane is often mounted beside the rendered editor. Keep
         // the browser dictionary off until CodeMirror actually owns focus so
@@ -271,6 +290,49 @@
         ),
       });
     };
+    lastReadOnly = untrack(() => readOnly);
+    unregisterViewport = registerSourceViewport({
+      topOffset: () => {
+        if (!view) return null;
+        const block = view.lineBlockAtHeight(view.scrollDOM.scrollTop - view.documentPadding.top);
+        return editorOffsetToSourceOffset(editorSource, block.from, lineEnding);
+      },
+      reveal: (offset) => {
+        if (!view) return;
+        const position = sourceOffsetToEditorOffset(editorSource, offset, lineEnding);
+        view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: 0 }) });
+      },
+      scroller: () => view?.scrollDOM ?? null,
+      topPosition: () => {
+        if (!view) return null;
+        const block = view.lineBlockAtHeight(view.scrollDOM.scrollTop - view.documentPadding.top);
+        const from = editorOffsetToSourceOffset(editorSource, block.from, lineEnding);
+        const to = editorOffsetToSourceOffset(editorSource, block.to, lineEnding);
+        const fraction = block.height > 0
+          ? Math.min(1, Math.max(0, (view.scrollDOM.scrollTop - view.documentPadding.top - block.top) / block.height))
+          : 0;
+        return from + fraction * (to - from);
+      },
+      scrollToPosition: (offset) => {
+        if (!view) return null;
+        const whole = Math.floor(offset);
+        const position = sourceOffsetToEditorOffset(editorSource, whole, lineEnding);
+        const block = view.lineBlockAt(Math.min(position, view.state.doc.length));
+        const span = Math.max(1, block.to - block.from);
+        const fraction = Math.min(1, Math.max(0, (position + (offset - whole) - block.from) / span));
+        view.scrollDOM.scrollTop = Math.max(0, block.top + view.documentPadding.top + fraction * block.height);
+        return view.scrollDOM.scrollTop;
+      },
+      rangeVisible: (from, to, margin) => {
+        if (!view) return false;
+        const top = view.coordsAtPos(sourceOffsetToEditorOffset(editorSource, from, lineEnding));
+        const bottom = view.coordsAtPos(sourceOffsetToEditorOffset(editorSource, to, lineEnding));
+        if (!top || !bottom) return false;
+        const frame = view.scrollDOM.getBoundingClientRect();
+        return top.top >= frame.top + margin && bottom.bottom <= frame.bottom - margin;
+      },
+    });
+    applyEditable = (ro) => view?.dispatch({ effects: editableCompartment.reconfigure(editableExtensions(ro)) });
     editorSpellcheckKey = `${spellcheckEnabled}:${spellcheckLocale}`;
     const handleEditorFocusIn = () => {
       if (editorHasFocus) return;
@@ -290,28 +352,57 @@
       removeEditorFocusListeners = undefined;
     };
     scrollSelectionIntoView = (from, to) => {
-      view?.dispatch({
+      if (!view) return;
+      // A selection already on screen stays where it is: moving it would shift the pane under the
+      // reader (and, with linked scrolling, drag the other pane along).
+      try {
+        const top = view.coordsAtPos(from);
+        const bottom = view.coordsAtPos(Math.min(to, view.state.doc.length));
+        const frame = view.scrollDOM.getBoundingClientRect();
+        if (top && bottom && top.top >= frame.top + 24 && bottom.bottom <= frame.bottom - 24) return;
+      } catch {
+        // Not measurable right now (detached or layout-less host): fall through and scroll to it.
+      }
+      view.dispatch({
         effects: EditorView.scrollIntoView(from, { y: 'center', yMargin: 72 }),
       });
     };
     editorHost.addEventListener('click', handleModifiedLinkClick);
     editorSource = untrack(() => source);
-    applyFindHighlights = (matches, active, hover) => {
+    applyFindHighlights = (matches, active, hover, mirror) => {
       const activeKey = active ? `${active.from}:${active.to}` : '';
       const hoverKey = hover ? `${hover.from}:${hover.to}` : '';
-      const highlightsKey = `${matches.map((match) => `${match.from}:${match.to}`).join(',')}|${activeKey}|${hoverKey}`;
+      const mirrorKey = mirror ? `${mirror.from}:${mirror.to}` : '';
+      const highlightsKey = `${matches.map((match) => `${match.from}:${match.to}`).join(',')}|${activeKey}|${hoverKey}|${mirrorKey}`;
       if (highlightsKey === lastFindHighlightsKey) return;
       lastFindHighlightsKey = highlightsKey;
+      // The CodeMirror selection layer stays out of the way while a mirror is shown: the mirror is
+      // the other pane's selection, painted in its own colour, not a selection made here.
+      view?.dom.classList.toggle('cm-has-mirror', Boolean(mirror));
       view?.dispatch({
         effects: setFindHighlights.of(matches.map((match) => ({
           ...match,
           className: `${match.from}:${match.to}` === activeKey ? 'cm-find-match-active' : 'cm-find-match',
         })).concat(hover && !matches.some((match) => match.from === hover.from && match.to === hover.to)
           ? [{ ...hover, className: 'cm-map-hover' }]
-          : [])),
+          : []).concat(mirror ? [{ ...mirror, className: 'cm-mirror-selection' }] : [])),
       });
     };
-    if (untrack(() => autofocus)) view.focus();
+    if (untrack(() => autofocus) && !untrack(() => readOnly)) view.focus();
+  });
+
+  $effect(() => {
+    const apply = applyEditable;
+    const next = readOnly;
+    if (!view || !apply) return;
+    untrack(() => {
+      const wasReadOnly = lastReadOnly;
+      lastReadOnly = next;
+      if (wasReadOnly === next) return;
+      apply(next);
+      // Leaving the read-only phone Raw view (the pencil) hands the caret to the editor.
+      if (wasReadOnly && autofocus) view?.focus();
+    });
   });
 
   $effect(() => {
@@ -354,6 +445,7 @@
     const matches = findMatches;
     const activeMatch = activeFindMatch;
     const hover = hoveredSourceSelection;
+    const mirror = mirrorSelection;
     const separatorMode = lineEnding;
     if (!currentView || !applyHighlights) return;
     untrack(() => {
@@ -363,7 +455,8 @@
       const editorFindMatches = matches.map(toEditor);
       const editorActiveFind = activeMatch ? toEditor(activeMatch) : null;
       const editorHover = hover ? toEditor(hover) : null;
-      applyHighlights(editorFindMatches, editorActiveFind, editorHover);
+      const editorMirror = mirror && mirror.from < mirror.to ? toEditor(mirror) : null;
+      applyHighlights(editorFindMatches, editorActiveFind, editorHover, editorMirror);
       const key = editorActiveFind ? `${editorActiveFind.from}:${editorActiveFind.to}` : '';
       if (editorActiveFind && key !== lastScrolledFindMatch && editorActiveFind.to <= currentView.state.doc.length) {
         lastScrolledFindMatch = key;
@@ -407,6 +500,7 @@
     removeEditorFocusListeners?.();
     removeEditorFocusListeners = undefined;
     applyEditorSpellcheck = undefined;
+    unregisterViewport?.();
     view?.destroy();
   });
 

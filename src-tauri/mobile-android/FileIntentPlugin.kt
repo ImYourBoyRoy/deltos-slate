@@ -12,12 +12,23 @@ package com.markdownnative.desktop
 // URIs, or shared text) and forwards them to Rust, which opens them through
 // the ContentResolver, bounds the size, sanitises the name and copies them to
 // private storage. The webview is never involved.
+//
+// It also hosts the "Open Markdown" picker (`pickMarkdown`). tauri-plugin-dialog
+// cannot restrict the Android picker to Markdown (it derives MIME types from
+// extensions with MimeTypeMap and falls back to "*/*"), so Rust calls this
+// command instead. It only launches ACTION_OPEN_DOCUMENT and reports the chosen
+// content URI plus its provider display name; Rust validates the name (the MIME
+// list has to include text/plain and application/octet-stream, which admit
+// non-Markdown files too) and imports the document.
 
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.webkit.WebView
+import androidx.activity.result.ActivityResult
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -61,8 +72,74 @@ class FileIntentPlugin(private val activity: Activity) : Plugin(activity) {
         flush()
     }
 
+    // Internal: only Rust calls this (never the webview). Resolves with
+    // `{ uri, name }` for a chosen document, or `{}` when the user dismisses the
+    // picker. Markdown files are reported under different types depending on the
+    // provider and Android version, hence the list; images, PDFs, audio, video
+    // and the like are kept out of the picker by the type filter.
+    @Command
+    fun pickMarkdown(invoke: Invoke) {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.type = "*/*"
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, MARKDOWN_MIME_TYPES)
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+            startActivityForResult(invoke, intent, "pickMarkdownResult")
+        } catch (ex: Exception) {
+            invoke.reject(ex.message ?: "Could not open the document picker")
+        }
+    }
+
+    @ActivityCallback
+    fun pickMarkdownResult(invoke: Invoke, result: ActivityResult) {
+        try {
+            when (result.resultCode) {
+                Activity.RESULT_OK -> {
+                    val uri = result.data?.data
+                    if (uri == null) {
+                        invoke.reject("No document was selected")
+                        return
+                    }
+                    val reply = JSObject().put("uri", uri.toString())
+                    displayName(uri)?.let { reply.put("name", it) }
+                    invoke.resolve(reply)
+                }
+                Activity.RESULT_CANCELED -> invoke.resolve(JSObject())
+                else -> invoke.reject("Could not pick a document")
+            }
+        } catch (ex: Exception) {
+            invoke.reject(ex.message ?: "Could not read the picked document")
+        }
+    }
+
+    // The provider's own file name (a document URI usually carries only an id).
+    private fun displayName(uri: Uri): String? =
+        try {
+            activity.contentResolver
+                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (column >= 0 && cursor.moveToFirst() && !cursor.isNull(column)) {
+                        cursor.getString(column)
+                    } else {
+                        null
+                    }
+                }
+        } catch (ex: Exception) {
+            null
+        }
+
     private fun collect(intent: Intent?) {
         if (intent == null) return
+        // The system re-delivers an activity's ORIGINAL intent when it restores it after
+        // process death (MainActivity marks it handled when it is recreated from saved
+        // state) and the same
+        // intent object can reach us twice. Either would import the same file again, so
+        // each intent is consumed once and a history launch is never a new share.
+        if (intent.getBooleanExtra(HANDLED_EXTRA, false)) return
+        intent.putExtra(HANDLED_EXTRA, true)
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val found = ArrayList<JSObject>()
         when (intent.action) {
             Intent.ACTION_VIEW -> intent.data?.let { addUri(found, it) }
@@ -127,8 +204,18 @@ class FileIntentPlugin(private val activity: Activity) : Plugin(activity) {
             intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
         }) ?: emptyList()
 
-    private companion object {
-        const val MAX_ITEMS = 5
-        const val MAX_TEXT_CHARS = 2_000_000
+    companion object {
+        /** Set on an intent that has been consumed, or that must not be consumed again. */
+        const val HANDLED_EXTRA = "com.markdownnative.desktop.intent_handled"
+        // Types providers use for .md/.markdown files. text/plain and
+        // application/octet-stream also admit other files; Rust checks the name.
+        private val MARKDOWN_MIME_TYPES = arrayOf(
+            "text/markdown",
+            "text/x-markdown",
+            "text/plain",
+            "application/octet-stream"
+        )
+        private const val MAX_ITEMS = 5
+        private const val MAX_TEXT_CHARS = 2_000_000
     }
 }

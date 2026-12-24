@@ -1,0 +1,2 @@
+# Golden frames are compared byte for byte (Rust and TypeScript); never convert EOLs.
+* -text

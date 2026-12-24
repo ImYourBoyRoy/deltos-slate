@@ -1,0 +1,158 @@
+/*
+ * Phone presentation of the modal dialogs (portrait phones, data-layout='compact').
+ * UNLAYERED on purpose, like the dialog rules in mobile-landscape.css: the base
+ * dialog/panel rules in app-shell.css and dialog.css are unlayered or layered
+ * below these, and a phone dialog must never sit under the system bars.
+ *
+ * Settings is a page, not a floating card: it fills the screen, its header
+ * carries the status-bar inset, and options that need a desktop (folder scan
+ * depth, keyboard shortcuts) are left out.
+ */
+:root[data-layout='compact'] dialog.app-dialog {
+  max-height: calc(100dvh - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 32px);
+}
+
+:root[data-layout='compact'] dialog.app-dialog.settings-modal {
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0 var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-layout='compact'] .settings-modal .settings-header {
+  box-sizing: border-box;
+  min-height: calc(56px + var(--safe-top, 0px));
+  padding: var(--safe-top, 0px) 8px 0 16px;
+}
+:root[data-layout='compact'] .settings-modal .settings-header h2 { font-size: 1.0625rem; }
+:root[data-layout='compact'] .settings-modal .settings-header .icon-button { width: 48px; height: 48px; }
+:root[data-layout='compact'] .settings-modal .settings-section { margin-inline: 16px; }
+:root[data-layout='compact'] .settings-modal .settings-section p { font-size: .875rem; }
+:root[data-layout='compact'] .settings-modal .settings-grid { padding-inline: 16px; }
+:root[data-layout='compact'] .settings-modal .settings-grid label { grid-template-columns: minmax(0, 1fr) minmax(140px, 48%); column-gap: 16px; font-size: 1rem; }
+:root[data-layout='compact'] .settings-modal .settings-grid label > :is(select, input) { min-height: 48px; font-size: 1rem; }
+:root[data-layout='compact'] .settings-modal .settings-grid label > small { font-size: .8125rem; }
+/* Phones have no folder workspaces, no hardware keyboard shortcuts, and always open documents in
+   the reading view (Edit is one tap on the app bar). */
+:root[data-layout='compact'] .settings-modal .settings-grid label:has(> :is(#scan-depth-setting, #reader-keys-setting, #reopen-workspace-setting, #open-in-setting)) { display: none; }
+:root[data-layout='compact'] .settings-modal .settings-section h3 { font-size: 1rem; }
+:root[data-layout='compact'] .settings-modal .settings-section :is(button, .secondary-button) { min-height: 48px; padding-inline: 16px; font-size: 1rem; }
+/* Opt-in hook for sections that only make sense on a desktop (e.g. default-app registration). */
+:root[data-layout='compact'] .settings-modal .settings-desktop-only { display: none; }
+
+/* ---------------------------------------------------------------------------
+ * Quick Open on a phone: a full-height sheet with a large field. It rides on the soft keyboard
+ * (--keyboard-inset, set by layout-policy) so the list is never hidden behind it.
+ * ------------------------------------------------------------------------- */
+.quick-open-close { display: none; }
+:root[data-layout='compact'] dialog.app-dialog.quick-open,
+:root[data-layout='short'] dialog.app-dialog.quick-open {
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  height: calc(100dvh - var(--keyboard-inset, 0px));
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--panel);
+}
+:root[data-layout='compact'] dialog.app-dialog.quick-open .quick-open-input,
+:root[data-layout='short'] dialog.app-dialog.quick-open .quick-open-input {
+  box-sizing: border-box;
+  flex: none;
+  gap: 8px;
+  min-height: calc(64px + var(--safe-top, 0px));
+  padding: var(--safe-top, 0px) 4px 0 16px;
+}
+:root[data-layout='compact'] dialog.app-dialog.quick-open .quick-open-input input,
+:root[data-layout='short'] dialog.app-dialog.quick-open .quick-open-input input { min-height: 56px; font-size: 1.125rem; }
+:root[data-layout='compact'] dialog.app-dialog.quick-open .quick-open-input input:focus-visible,
+:root[data-layout='short'] dialog.app-dialog.quick-open .quick-open-input input:focus-visible { outline: none; }
+:root[data-layout='compact'] dialog.app-dialog.quick-open .quick-open-close,
+:root[data-layout='short'] dialog.app-dialog.quick-open .quick-open-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+:root[data-layout='compact'] dialog.app-dialog.quick-open .quick-open-close:active,
+:root[data-layout='short'] dialog.app-dialog.quick-open .quick-open-close:active { background: var(--hover); }
+:root[data-layout='compact'] dialog.app-dialog.quick-open .quick-open-list,
+:root[data-layout='short'] dialog.app-dialog.quick-open .quick-open-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
+  padding-block-end: calc(8px + var(--safe-bottom, 0px));
+}
+:root[data-layout='compact'] dialog.app-dialog.quick-open .quick-open-option,
+:root[data-layout='short'] dialog.app-dialog.quick-open .quick-open-option { min-height: 56px; padding-inline: 16px; }
+:root[data-layout='compact'] dialog.app-dialog.quick-open .quick-open-name,
+:root[data-layout='short'] dialog.app-dialog.quick-open .quick-open-name { font-size: 1rem; }
+:root[data-layout='compact'] dialog.app-dialog.quick-open .quick-open-detail,
+:root[data-layout='short'] dialog.app-dialog.quick-open .quick-open-detail { font-size: .8125rem; }
+:root[data-layout='compact'] dialog.app-dialog.quick-open .palette-empty,
+:root[data-layout='short'] dialog.app-dialog.quick-open .palette-empty { padding: 24px 16px; font-size: 1rem; }
+/* Arrow-key and Esc hints are for a hardware keyboard. */
+:root[data-layout='compact'] dialog.app-dialog.quick-open .palette-footer,
+:root[data-layout='short'] dialog.app-dialog.quick-open .palette-footer { display: none; }
+
+/* ---------------------------------------------------------------------------
+ * Confirmation dialogs (.dlg: unencrypted link, unsaved edits, reload, asset drop, ...):
+ * on a portrait phone they are bottom sheets with body-size text and 48px actions, not
+ * a small desktop card floating mid-screen. Landscape keeps the centred card but gets
+ * the same touch targets.
+ * ------------------------------------------------------------------------- */
+:root[data-layout='compact'] dialog.app-dialog.dlg {
+  inset: auto 0 0 0;
+  box-sizing: border-box;
+  width: min(100%, 560px);
+  max-width: 100%;
+  margin: 0 auto;
+  padding-block-end: var(--safe-bottom, 0px);
+  border-radius: 20px 20px 0 0;
+}
+:root[data-layout='compact'] dialog.app-dialog.dlg .dlg-body { padding: 8px 20px 4px; }
+:root[data-layout='compact'] dialog.app-dialog.dlg .dlg-text,
+:root[data-layout='short'] dialog.app-dialog.dlg .dlg-text { font-size: 1rem; line-height: 1.5; }
+:root[data-layout='compact'] dialog.app-dialog.dlg .dlg-note,
+:root[data-layout='short'] dialog.app-dialog.dlg .dlg-note { font-size: .875rem; overflow-wrap: anywhere; }
+:root[data-layout='compact'] dialog.app-dialog.dlg .dlg-actions { padding: 16px 20px 20px; }
+:root[data-layout='compact'] dialog.app-dialog.dlg .dlg-actions > :is(button, .secondary-button, .primary-button) { flex: 1 1 120px; }
+:root[data-layout='compact'] dialog.app-dialog.dlg :is(.dlg-actions button, .dlg-header button),
+:root[data-layout='short'] dialog.app-dialog.dlg .dlg-actions button { min-height: 48px; padding-inline: 16px; font-size: 1rem; }
+:root[data-layout='compact'] dialog.app-dialog.dlg .dlg-header { padding: 20px 20px 4px; }
+:root[data-layout='compact'] dialog.app-dialog.dlg .dlg-title { font-size: 1.125rem; }
+:root[data-layout='compact'] dialog.app-dialog.dlg .dlg-close { width: 48px; height: 48px; margin-block: -8px; margin-inline-end: -8px; }
+
+/* Reading preferences: the grid track must be allowed to shrink to the dialog, or its widest
+   child (typeface cards, the preview) pushes every control past the right edge. */
+:root[data-layout='compact'] .settings-modal :is(.reading-settings, .theme-picker, .settings-appearance > *, .settings-reading > *) { min-width: 0; }
+:root[data-layout='compact'] .settings-modal .reading-settings { grid-template-columns: minmax(0, 1fr); }
+/* The phone page is always one comfortable column: a column-width choice would do nothing there. */
+:root[data-layout='compact'] .settings-modal .pref-row:has([aria-label='Column width']) { display: none; }
+
+/* The command palette on a phone: no keyboard-shortcut hints (there is no keyboard), touch-sized rows. */
+:root[data-layout='compact'] .palette .palette-shortcut,
+:root[data-layout='short'] .palette .palette-shortcut,
+:root[data-layout='compact'] .palette .keycap-enter,
+:root[data-layout='short'] .palette .keycap-enter,
+:root[data-layout='compact'] .palette .palette-footer,
+:root[data-layout='short'] .palette .palette-footer { display: none; }
+:root[data-layout='compact'] .palette [role='option'],
+:root[data-layout='short'] .palette [role='option'] { min-height: 48px; }

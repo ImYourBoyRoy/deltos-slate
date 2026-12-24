@@ -43,6 +43,8 @@ export interface DocumentSurfaceModel {
   readonly renderedViewVisible: boolean;
   readonly renderedViewBusy: boolean;
   readonly sourceEditorMounted: boolean;
+  /** Phone Raw view while not editing: the source is shown and selectable but not editable. */
+  readonly sourceReadOnly: boolean;
   readonly readerFullscreen: boolean;
   readonly loading: DocumentLoadingState | null;
   readonly previewError: string | undefined;
@@ -61,6 +63,9 @@ export interface DocumentSurfaceModel {
   readonly incrementalCommitSourceRange: TextSelection | undefined;
   readonly hoveredSourceSelection: TextSelection | null;
   readonly externalSourceSelection: TextSelection | null;
+  /** The selection the rendered pane shows as the other pane's copy (Find, or a selection made in Raw). */
+  readonly renderedMirrorSelection: TextSelection | null;
+  readonly mirrorSourceSelection: TextSelection | null;
   readonly sourceSelectionActive: boolean;
   readonly compatibilityTarget: CompatibilityTarget;
   readonly compatibilitySummary: CompatibilitySummary;

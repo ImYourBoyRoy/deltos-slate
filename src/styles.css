@@ -1,4 +1,12 @@
+/* Cascade layer order, lowest to highest priority. Declared before any import so every
+ * stylesheet below (tokens.css first) shares it; unlayered CSS always wins over layered. */
+@layer reset, tokens, base, components, utilities;
+
+@import './styles/tokens.css';
+@import './styles/themes.css';
+@import './styles/fonts.css';
 @import './styles/app-shell.css';
+@import './styles/chrome.css';
 @import './styles/editor-ribbon.css';
 @import './styles/markdown-editor.css';
 @import './styles/markdown-view.css';
@@ -10,6 +18,7 @@
 @import './styles/media-preview.css';
 @import './styles/reader-fullscreen.css';
 @import './styles/dialog.css';
+@import './styles/settings-appearance.css';
 @import './styles/mobile.css';
 @import './styles/mobile-portrait.css';
 @import './styles/mobile-landscape.css';
@@ -17,8 +26,10 @@
 @import './styles/mobile-files.css';
 @import './styles/mobile-document.css';
 @import './styles/mobile-edit.css';
+@import './styles/reader-features.css';
+@import './styles/library.css';
+@import './styles/mobile-dialogs.css';
 
-html { color-scheme: dark; }
 html, body, #app { width: 100%; height: 100%; min-height: 100%; }
 body { overflow: hidden; }
-* { scrollbar-color: #3a4658 transparent; scrollbar-width: thin; }
+* { scrollbar-color: var(--scrollbar-thumb) transparent; scrollbar-width: thin; }

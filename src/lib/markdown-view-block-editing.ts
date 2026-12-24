@@ -1,7 +1,7 @@
 import { canEditDetailsSummary, detailsSummaryBodySelection } from './details-edit';
 import { fencedCodeLayout, markdownForFencedCodeBlock, visibleFencedCodeText } from './fence';
 import { insertPlainTextAtSelection } from './markdown-view-dom';
-import { sourceSelectionForSpan } from './source-map';
+import { mappedSpanForId, sourceSelectionForSpan } from './source-map';
 import type { SourceMap } from './types';
 
 export interface BlockEditingCallbacks {
@@ -26,7 +26,7 @@ export function enableFencedCodeEditing(
     const mapId = shell.dataset.mapId;
     const code = shell.querySelector<HTMLElement>('pre > code');
     if (!mapId || !code) return;
-    const span = sourceMapForRender.spans.find((candidate) => candidate.mapId === mapId);
+    const span = mappedSpanForId(sourceMapForRender, mapId);
     if (span?.attrs.fenced !== true) return;
     const selection = sourceSelectionForSpan(sourceForRender, sourceMapForRender, mapId, sourceMapForRender.sourceHash);
     if (!selection) return;
@@ -98,6 +98,9 @@ export function enableFencedCodeEditing(
       if (draftMarkdown !== markdown) callbacks.onVisualDraftCommit();
     };
     code.addEventListener('keydown', (event) => {
+      // Escape cancels and Enter confirms an IME candidate; the composition,
+      // not the editor, owns those keys until compositionend.
+      if (composing || event.isComposing) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         if (draftMarkdown !== markdown) {
@@ -220,6 +223,7 @@ export function enableDetailsSummaryEditing(
       if (draftText !== initialText) onVisualDraftCommit();
     };
     summary.addEventListener('keydown', (event) => {
+      if (composing || event.isComposing) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         if (draftText !== initialText) {

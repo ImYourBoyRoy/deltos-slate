@@ -1,9 +1,10 @@
 /* Outline depth indents. */
 @layer components {
-  .outline-row.depth-1 { padding-inline-start: 19px; }
-  .outline-row.depth-2 { padding-inline-start: 28px; }
-  .outline-row.depth-3 { padding-inline-start: 37px; }
-  .outline-row.depth-4 { padding-inline-start: 46px; }
-  .outline-row.depth-5 { padding-inline-start: 55px; }
-  .outline-row.depth-6 { padding-inline-start: 64px; }
+  .outline-row { position: relative; padding-inline-start: 8px; }
+  .outline-row.depth-1 { padding-inline-start: 8px; }
+  .outline-row.depth-2 { padding-inline-start: 20px; }
+  .outline-row.depth-3 { padding-inline-start: 32px; }
+  .outline-row.depth-4 { padding-inline-start: 44px; }
+  .outline-row.depth-5 { padding-inline-start: 56px; }
+  .outline-row.depth-6 { padding-inline-start: 68px; }
 }

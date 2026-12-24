@@ -14,6 +14,12 @@
 //! 3. hands the private copy to the webview as an ordinary one-use document
 //!    path grant, exactly like a launch argument on desktop.
 //!
+//! The same Kotlin plugin also owns the Android **Open Markdown** picker
+//! (`pickMarkdown`, `ACTION_OPEN_DOCUMENT` limited to Markdown-capable MIME
+//! types). The dialog plugin cannot express that filter on Android (see
+//! [`platform::pick_markdown_document`]). The picked URI is imported through the
+//! same private-copy flow, after a strict display-name check in Rust.
+//!
 //! The webview never sees the URI and gets no filesystem capability. Delivery
 //! has to cope with a cold start in which the webview is not listening yet, so
 //! imported paths wait in [`IncomingDocuments`] until the frontend has asked for
@@ -84,6 +90,9 @@ fn is_content_uri(raw: &str) -> bool {
 struct IncomingState {
     frontend_ready: bool,
     queued: Vec<PathBuf>,
+    /// An "Open with" / "Share to" intent reached the app on this launch. It wins
+    /// over resuming the last document, even while its import is still running.
+    launched_with_items: bool,
 }
 
 /// Imported documents waiting for (or being pushed to) the webview.
@@ -111,6 +120,16 @@ impl IncomingDocuments {
         None
     }
 
+    /// The launch intent carried documents (noted before their import finishes).
+    pub(crate) fn note_incoming_items(&self) {
+        self.state().launched_with_items = true;
+    }
+
+    /// True once any intent delivered documents; resuming the last document stands down.
+    pub(crate) fn launched_with_items(&self) -> bool {
+        self.state().launched_with_items
+    }
+
     /// The frontend asked for its startup paths: everything queued so far is
     /// returned, and later imports are pushed by event instead.
     pub(crate) fn mark_ready_and_take(&self) -> Vec<PathBuf> {
@@ -123,11 +142,12 @@ impl IncomingDocuments {
 #[cfg(target_os = "android")]
 mod platform {
     use super::*;
+    use crate::store::CommandError;
     use crate::{mobile_files, store};
     use tauri::{
         AppHandle, Emitter, Manager,
         ipc::{Channel, InvokeResponseBody},
-        plugin::{Builder, TauriPlugin},
+        plugin::{Builder, PluginHandle, TauriPlugin},
     };
     use tauri_plugin_log::log;
 
@@ -140,15 +160,62 @@ mod platform {
         handler: Channel,
     }
 
+    /// Handle to the Kotlin plugin, kept so Rust can start the Markdown picker.
+    struct MarkdownPicker(PluginHandle<tauri::Wry>);
+
+    /// Reply of the Kotlin `pickMarkdown` command. Both fields are absent when
+    /// the user dismissed the picker.
+    #[derive(Deserialize)]
+    struct PickedDocument {
+        uri: Option<String>,
+        name: Option<String>,
+    }
+
+    /// Show the system document picker restricted to Markdown-capable types and
+    /// import the choice into private storage.
+    ///
+    /// `tauri-plugin-dialog` cannot do this: its Android `showFilePicker` turns
+    /// each filter extension into a MIME type with `MimeTypeMap`, silently drops
+    /// the ones the device does not know (`mdown`, `mkdown`, and `md` on devices
+    /// whose map lacks it) and falls back to `intent.type = "*/*"` when nothing
+    /// is left, so the user sees every file. The Kotlin `pickMarkdown` command
+    /// launches `ACTION_OPEN_DOCUMENT` with an explicit MIME list instead. That
+    /// list must include `text/plain` and `application/octet-stream`, so the
+    /// display name is validated here before the document is opened or copied.
+    ///
+    /// `Ok(None)` means the user cancelled. Blocks until the picker closes: call
+    /// it from a worker thread, never the Android main thread.
+    pub(crate) fn pick_markdown_document(app: &AppHandle) -> Result<Option<PathBuf>, CommandError> {
+        let picker = app.try_state::<MarkdownPicker>().ok_or_else(|| {
+            CommandError::Unavailable("The document picker is not ready yet.".into())
+        })?;
+        let picked: PickedDocument = picker
+            .0
+            .run_mobile_plugin("pickMarkdown", serde_json::json!({}))
+            .map_err(|error| CommandError::Io(format!("The document picker failed: {error}")))?;
+        let Some(raw) = picked.uri else {
+            return Ok(None); // the user cancelled
+        };
+        let url = url::Url::parse(&raw)
+            .ok()
+            .filter(|url| url.scheme() == "content")
+            .ok_or_else(|| CommandError::Invalid("The selected item is not a document.".into()))?;
+        mobile_files::import_picked_markdown(app, url, picked.name).map(Some)
+    }
+
     pub(crate) fn init() -> TauriPlugin<tauri::Wry> {
         Builder::new("file-intents")
             .setup(|app, api| {
                 let handle = api.register_android_plugin(&app.config().identifier, PLUGIN_CLASS)?;
+                app.manage(MarkdownPicker(handle.clone()));
                 let app = app.clone();
                 let handler = Channel::new(move |body| {
                     if let InvokeResponseBody::Json(json) = body {
                         let items = parse_batch(&json);
                         if !items.is_empty() {
+                            if let Some(incoming) = app.try_state::<IncomingDocuments>() {
+                                incoming.note_incoming_items();
+                            }
                             let app = app.clone();
                             // The channel callback must not block the Android
                             // main thread; importing reads through it.
@@ -199,7 +266,7 @@ mod platform {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) use platform::init;
+pub(crate) use platform::{init, pick_markdown_document};
 
 #[cfg(test)]
 mod tests {
@@ -247,6 +314,14 @@ mod tests {
         assert!(parse_batch(&format!(r#"{{"items":[{{"uri":"{long_uri}"}}]}}"#)).is_empty());
         let huge = "x".repeat(MAX_SHARED_TEXT_BYTES + 1);
         assert!(parse_batch(&format!(r#"{{"items":[{{"text":"{huge}"}}]}}"#)).is_empty());
+    }
+
+    #[test]
+    fn a_launch_intent_is_remembered_before_its_import_finishes() {
+        let incoming = IncomingDocuments::default();
+        assert!(!incoming.launched_with_items());
+        incoming.note_incoming_items();
+        assert!(incoming.launched_with_items());
     }
 
     #[test]

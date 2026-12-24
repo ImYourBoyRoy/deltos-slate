@@ -2,6 +2,11 @@ import DOMPurify from 'dompurify';
 import type { TextSelection } from './formatting';
 import type { MediaPreview } from './media-preview';
 import type { MarkdownProfile } from './types';
+import { createSliceScheduler, DEFAULT_SLICE_BUDGET_MS, Slice, yieldToMain } from './task-scheduler';
+import { topLevelBlocks } from './large-document-mount';
+
+/** KaTeX auto-render never descends into these, so a top-level block of that kind is skipped too. */
+const MATH_IGNORED_TAGS = new Set(['SCRIPT', 'NOSCRIPT', 'STYLE', 'TEXTAREA', 'PRE', 'CODE', 'OPTION']);
 
 type GraphvizModule = typeof import('@viz-js/viz');
 type MermaidModule = typeof import('mermaid');
@@ -58,14 +63,37 @@ export function commitRichContentReplacement(
   context: RichContentContext,
   sourceNode: HTMLElement,
   replacement: HTMLElement,
+  options: { coalesce?: boolean } = {},
 ): boolean {
   if (!context.isCurrentRender() || !sourceNode.isConnected || !context.host.contains(sourceNode)) return false;
   sourceNode.replaceWith(replacement);
+  if (options.coalesce) scheduleRichContentRefresh(context);
+  else refreshAfterReplacement(context);
+  return true;
+}
+
+function refreshAfterReplacement(context: RichContentContext) {
   context.rebuildMappedElementIndex();
   context.applyMapHighlights();
   context.applyExternalSourceSelection(context.getExternalSourceSelection());
   context.refreshBlockHandles?.();
-  return true;
+}
+
+const pendingRefresh = new WeakSet<RichContentContext>();
+
+/**
+ * A run of replacements in one task (every display-math block of a document)
+ * shares one index rebuild: rebuilding per node was quadratic in the number of
+ * math blocks. The microtask runs before any input or paint can observe the
+ * stale element index.
+ */
+function scheduleRichContentRefresh(context: RichContentContext) {
+  if (pendingRefresh.has(context)) return;
+  pendingRefresh.add(context);
+  queueMicrotask(() => {
+    pendingRefresh.delete(context);
+    if (context.isCurrentRender()) refreshAfterReplacement(context);
+  });
 }
 
 export async function renderMathPreview(context: RichContentContext) {
@@ -81,7 +109,14 @@ export async function renderMathPreview(context: RichContentContext) {
       delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
       throwOnError: false,
     };
+    // KaTeX is synchronous per expression: slice the pass so a math-heavy
+    // document never becomes one long task.
+    const slice = new Slice(createSliceScheduler(), DEFAULT_SLICE_BUDGET_MS);
     for (const node of markedMath) {
+      if (slice.expired()) {
+        await yieldToMain();
+        slice.restart();
+      }
       if (!context.isCurrentRender()) return;
       node.dataset.richContentState = 'loading';
       const expression = node.textContent ?? '';
@@ -94,7 +129,7 @@ export async function renderMathPreview(context: RichContentContext) {
         if (pre.dataset.mapId) output.dataset.mapId = pre.dataset.mapId;
         output.dataset.mapKind = 'math';
         output.textContent = `$$${expression}$$`;
-        if (!commitRichContentReplacement(context, pre, output)) return;
+        if (!commitRichContentReplacement(context, pre, output, { coalesce: true })) return;
         renderMathInElement(output, options);
         delete output.dataset.richContentState;
       } else {
@@ -104,7 +139,18 @@ export async function renderMathPreview(context: RichContentContext) {
         delete node.dataset.richContentState;
       }
     }
-    if (hasRawMath && context.isCurrentRender()) renderMathInElement(host, options);
+    if (hasRawMath && context.isCurrentRender()) {
+      // Raw `$...$` delimiters: auto-render the document one top-level block at
+      // a time (as it would descend), yielding between slices.
+      for (const block of topLevelBlocks(host)) {
+        if (slice.expired()) {
+          await yieldToMain();
+          slice.restart();
+        }
+        if (!context.isCurrentRender()) return;
+        if (!MATH_IGNORED_TAGS.has(block.tagName)) renderMathInElement(block, options);
+      }
+    }
   } catch {
     // Math remains inert source text if the optional renderer cannot load.
     markedMath.forEach((node) => {
@@ -112,6 +158,107 @@ export async function renderMathPreview(context: RichContentContext) {
       if (node.parentElement?.tagName === 'PRE') delete node.parentElement.dataset.richContentState;
     });
   }
+}
+
+type MermaidFacade = MermaidModule['default'];
+
+/**
+ * Mermaid bakes colours into the SVG it emits, so the palette is read from the
+ * active theme's tokens every time a diagram is rendered.
+ */
+function configureMermaid(mermaid: MermaidFacade) {
+  const rootStyle = getComputedStyle(document.documentElement);
+  const cssColor = (name: string, fallback: string) => rootStyle.getPropertyValue(name).trim() || fallback;
+  const cssFont = rootStyle.getPropertyValue('--font-sans').trim() || 'system-ui, sans-serif';
+  // Native SVG text is intentional. Mermaid's HTML-label path emits
+  // foreignObject nodes which the SVG-only sanitizer correctly removes,
+  // leaving the node geometry visible but the labels blank.
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    theme: 'base',
+    layout: 'dagre',
+    look: 'classic',
+    htmlLabels: false,
+    flowchart: {
+      htmlLabels: false,
+      useMaxWidth: false,
+      nodeSpacing: 34,
+      rankSpacing: 46,
+      padding: 16,
+      curve: 'basis',
+    },
+    themeVariables: {
+      background: 'transparent',
+      primaryColor: cssColor('--panel-2', '#f1ede4'),
+      primaryTextColor: cssColor('--text', '#2b2b29'),
+      primaryBorderColor: cssColor('--accent', '#85500f'),
+      lineColor: cssColor('--muted', '#5f5d57'),
+      secondaryColor: cssColor('--panel', '#fcfbf7'),
+      tertiaryColor: cssColor('--hover', '#e9e2d5'),
+      fontFamily: cssFont,
+      fontSize: '16px',
+    },
+  });
+}
+
+/** Original diagram source, kept so a theme change can render it again. */
+const mermaidSources = new WeakMap<HTMLElement, string>();
+const mermaidRenderGeneration = new WeakMap<HTMLElement, number>();
+let themeListenerInstalled = false;
+
+async function rerenderMermaidDiagrams() {
+  const outputs = Array.from(
+    document.querySelectorAll<HTMLElement>('.diagram-output[data-diagram-language="mermaid"]'),
+  ).filter((output) => mermaidSources.has(output));
+  if (outputs.length === 0) return;
+  let mermaid: MermaidFacade;
+  try {
+    mermaid = (await loadMermaid()).default;
+  } catch {
+    return;
+  }
+  configureMermaid(mermaid);
+  for (const output of outputs) {
+    const source = mermaidSources.get(output);
+    if (source === undefined) continue;
+    const generation = (mermaidRenderGeneration.get(output) ?? 0) + 1;
+    mermaidRenderGeneration.set(output, generation);
+    try {
+      const result = await mermaid.render(`diagram-${Date.now()}-${Math.random().toString(16).slice(2)}`, source);
+      // Skip stale results and diagrams that left the document meanwhile.
+      if (!output.isConnected || mermaidRenderGeneration.get(output) !== generation) continue;
+      const markup = DOMPurify.sanitize(result.svg, { USE_PROFILES: { svg: true, svgFilters: false } });
+      const holder = document.createElement('div');
+      holder.innerHTML = markup;
+      const fresh = holder.querySelector<SVGSVGElement>('svg');
+      const current = output.querySelector<SVGSVGElement>('svg');
+      if (!fresh || !current) continue;
+      prepareDiagramSvg(fresh, 'mermaid');
+      current.replaceWith(fresh);
+    } catch {
+      // Keep the previous drawing; it is still readable, only its palette is old.
+    }
+  }
+}
+
+function watchThemeChanges() {
+  if (themeListenerInstalled) return;
+  themeListenerInstalled = true;
+  document.addEventListener('markdown-desktop:themechange', () => void rerenderMermaidDiagrams());
+}
+
+/** Sizing and accessibility attributes shared by first render and theme refresh. */
+function prepareDiagramSvg(svg: SVGSVGElement, language: string | undefined) {
+  // Let CSS size the diagram from its viewBox instead of inheriting
+  // renderer-specific width/height attributes that can collapse a graph
+  // into a narrow, unreadable column.
+  svg.removeAttribute('width');
+  svg.removeAttribute('height');
+  svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `${language === 'mermaid' ? 'Mermaid' : 'Graphviz'} diagram`);
+  svg.classList.add('diagram-svg');
 }
 
 export async function renderDiagram(
@@ -132,42 +279,12 @@ export async function renderDiagram(
       const module = await loadMermaid();
       if (!context.isCurrentRender() || !pre.isConnected || !context.host.contains(pre)) return;
       const mermaid = module.default;
-      const rootStyle = getComputedStyle(document.documentElement);
-      const cssColor = (name: string, fallback: string) => rootStyle.getPropertyValue(name).trim() || fallback;
-      const cssFont = rootStyle.getPropertyValue('--font-sans').trim() || 'system-ui, sans-serif';
-      // Native SVG text is intentional. Mermaid's HTML-label path emits
-      // foreignObject nodes which the SVG-only sanitizer correctly removes,
-      // leaving the node geometry visible but the labels blank.
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: 'strict',
-        theme: 'base',
-        layout: 'dagre',
-        look: 'classic',
-        htmlLabels: false,
-        flowchart: {
-          htmlLabels: false,
-          useMaxWidth: false,
-          nodeSpacing: 34,
-          rankSpacing: 46,
-          padding: 16,
-          curve: 'basis',
-        },
-        themeVariables: {
-          background: 'transparent',
-          primaryColor: cssColor('--panel-2', '#f1ede4'),
-          primaryTextColor: cssColor('--text', '#2b2b29'),
-          primaryBorderColor: cssColor('--accent', '#85500f'),
-          lineColor: cssColor('--muted', '#5f5d57'),
-          secondaryColor: cssColor('--panel', '#fcfbf7'),
-          tertiaryColor: cssColor('--hover', '#e9e2d5'),
-          fontFamily: cssFont,
-          fontSize: '16px',
-        },
-      });
+      configureMermaid(mermaid);
       const result = await mermaid.render(`diagram-${Date.now()}-${Math.random().toString(16).slice(2)}`, source);
       if (!context.isCurrentRender() || !pre.isConnected || !context.host.contains(pre)) return;
       output.innerHTML = DOMPurify.sanitize(result.svg, { USE_PROFILES: { svg: true, svgFilters: false } });
+      mermaidSources.set(output, source);
+      watchThemeChanges();
     } else {
       const viz = await loadGraphvizInstance();
       if (!context.isCurrentRender() || !pre.isConnected || !context.host.contains(pre)) return;
@@ -176,15 +293,7 @@ export async function renderDiagram(
     }
     const svg = output.querySelector<SVGSVGElement>('svg');
     if (svg) {
-      // Let CSS size the diagram from its viewBox instead of inheriting
-      // renderer-specific width/height attributes that can collapse a graph
-      // into a narrow, unreadable column.
-      svg.removeAttribute('width');
-      svg.removeAttribute('height');
-      svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-      svg.setAttribute('role', 'img');
-      svg.setAttribute('aria-label', `${language === 'mermaid' ? 'Mermaid' : 'Graphviz'} diagram`);
-      svg.classList.add('diagram-svg');
+      prepareDiagramSvg(svg, language);
       output.dataset.diagramLanguage = language ?? 'diagram';
       const previewButton = document.createElement('button');
       previewButton.type = 'button';
@@ -197,7 +306,7 @@ export async function renderDiagram(
         event.stopPropagation();
         context.onOpenMedia?.({
           kind: 'diagram',
-          svgMarkup: DOMPurify.sanitize(svg.outerHTML, { USE_PROFILES: { svg: true, svgFilters: false } }),
+          svgMarkup: DOMPurify.sanitize((output.querySelector('svg') ?? svg).outerHTML, { USE_PROFILES: { svg: true, svgFilters: false } }),
           alt: `${language === 'mermaid' ? 'Mermaid' : 'Graphviz'} diagram`,
           title: `${language === 'mermaid' ? 'Mermaid' : 'Graphviz'} diagram preview`,
         });

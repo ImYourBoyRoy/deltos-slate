@@ -6,21 +6,26 @@
     sourceSelectionForSpan,
     sourceSelectionsForSpans,
     attachSourceMapIds,
+    attachSourceMapIdsAsync,
     type VisibleTextSourceSelectionProjection,
   } from '../lib/source-map';
   import {
     buildSourceIntervalIndex,
-    buildSourceSelectionIndex,
     querySourceIntervalOwners,
     type SourceIntervalIndex,
-    type SourceSelectionEntry,
     type SourceSelectionIndex,
   } from '../lib/source-selection-index';
+  import {
+    buildMappedElementIndex,
+    buildMappedElementIndexAsync,
+    type MappedElementIndex,
+    type MappedSelectionEntry,
+  } from '../lib/mapped-element-index';
+  import { createPace, type Pace } from '../lib/cooperative';
+  import { spanTableFor, spansOfKinds } from '../lib/span-table';
   import { EMPTY_VISUAL_MAP_ID } from '../lib/visual-edit';
   import { enableDetailsSummaryEditing, enableFencedCodeEditing } from '../lib/markdown-view-block-editing';
   import {
-    contentElementForMappedElements,
-    ownerElementForMappedElements,
     sourceCaretForVisualText,
     sourceSelectionForVisualText,
     sourceOnlyReason,
@@ -35,7 +40,7 @@
   } from '../lib/markdown-view-render';
   import type { FormatAction, TextSelection } from '../lib/formatting';
   import { filterSlashCommands, type SlashCommand } from '../lib/slash';
-  import { decorateRenderedRoot } from '../lib/markdown-view-decoration';
+  import { decorateRenderedRoot, decorateRenderedRootAsync } from '../lib/markdown-view-decoration';
   import { tryIncrementalBlockCommit } from '../lib/markdown-view-dom-commit';
   import { mountRenderedHtml, shouldChunkRenderedHtml, splitTopLevelHtml } from '../lib/large-document-mount';
   import { renderMathPreview, type RichContentContext } from '../lib/markdown-view-rich-content';
@@ -49,6 +54,7 @@
   import type { VisualStructurePatch } from '../lib/visual-structure';
   import { visualBlockCapabilities } from '../lib/visual-editor-contract';
   import type { TableEditAction } from '../lib/table-edit';
+  import { findScroller, READER_NAVIGATING_ATTRIBUTE } from '../lib/reading-position';
   import type { MarkdownProfile, RenderedBlock, SourceMap } from '../lib/types';
 
   const EMPTY_SOURCE_MAP: SourceMap = { version: 1, sourceHash: '', spans: [] };
@@ -100,6 +106,8 @@
     onRevealSource?: (mapId: string) => void;
     onOpenLink?: (target: string) => void;
     onOpenMedia?: (media: MediaPreview) => void;
+    /** The article was (re)mounted and enhanced: the reader runtime attaches here. */
+    onRendered?: (host: HTMLElement) => void;
   }
 
   let {
@@ -143,9 +151,11 @@
     onRevealSource = () => undefined,
     onOpenLink = () => undefined,
     onOpenMedia = () => undefined,
+    onRendered = () => undefined,
   }: Props = $props();
 
   let committedBlocks: RenderedBlock[] = [];
+  let lastMountedDocumentId: string | undefined;
 
   function applyVisualDraftEdit(
     mapId: string,
@@ -215,12 +225,11 @@
   let lastEnhancedRemoteImages = true;
   const mediaAssetCache = new MediaAssetCache();
   let mappedElementIndex = new Map<string, HTMLElement[]>();
-  let mappedSpanIndex = new Map<string, SourceMap['spans'][number]>();
+  let mappedSpanIndex: ReadonlyMap<string, SourceMap['spans'][number]> = new Map();
   let mappedSourceSelectionIndex: SourceSelectionIndex = {
     byMapId: new Map(), spansByMapId: new Map(), byKind: new Map(), entries: [], visualEntries: [],
     visualIntervalIndex: { entries: [], prefixMaxTo: [] },
   };
-  type MappedSelectionEntry = SourceSelectionEntry & { element: HTMLElement; ownerElement: HTMLElement };
   let mappedSelectionEntries: MappedSelectionEntry[] = [];
   let mappedSelectionIntervalIndex: SourceIntervalIndex<MappedSelectionEntry> = buildSourceIntervalIndex([]);
   let mappedElementIndexRevision = 0;
@@ -228,6 +237,8 @@
   let externalSelectionFrame: number | undefined;
   let lastExternalSourceSelectionKey: string | null | undefined;
   let lastExternalSourceScrollKey: string | null = null;
+  /** `from:to` of the selection the view last scrolled for: a re-index of the same selection never scrolls again. */
+  let lastExternalSourceRangeKey: string | null = null;
   let pendingExternalSourceSelection: TextSelection | null | undefined;
   let pendingVisualCaret: TextSelection | null = null;
   let pendingVisualSelection: VisualSelectionSnapshot | null = null;
@@ -465,8 +476,8 @@
     hideMapTooltip();
     sourceRevealButton?.remove();
     sourceRevealButton = undefined;
-    mappedElementIndex.clear();
-    mappedSpanIndex.clear();
+    mappedElementIndex = new Map();
+    mappedSpanIndex = new Map();
     mappedSourceSelectionIndex = {
       byMapId: new Map(), spansByMapId: new Map(), byKind: new Map(), entries: [], visualEntries: [],
       visualIntervalIndex: { entries: [], prefixMaxTo: [] },
@@ -476,6 +487,7 @@
     selectionBridge.reset();
     lastExternalSourceSelectionKey = undefined;
     lastExternalSourceScrollKey = null;
+    lastExternalSourceRangeKey = null;
     lastHighlightState = {
       highlighted: new Set(),
       active: new Set(),
@@ -748,12 +760,18 @@
       && sameSet(lastHighlightState.selected, selectedSet)) {
       return;
     }
+    // A forced pass re-applies state to freshly mounted elements: only ids in
+    // a current or previous set can carry a class, so it never needs to toggle
+    // every mapped element (tens of thousands on a large document).
     const changedMapIds = new Set(force ? [
-      ...mappedElementIndex.keys(),
       ...lastHighlightState.highlighted,
       ...lastHighlightState.active,
       ...lastHighlightState.hovered,
       ...lastHighlightState.selected,
+      ...highlightedSet,
+      ...activeSet,
+      ...hoveredSet,
+      ...selectedSet,
     ] : [
       ...lastHighlightState.highlighted,
       ...lastHighlightState.active,
@@ -784,31 +802,38 @@
   function rebuildMappedElementIndex(sourceForRender: string = renderedSource || source, sourceMapForRender: SourceMap = sourceMap) {
     const finishIndex = performanceSpan('rendered-map.index', {
       sourceBytes: sourceForRender.length,
-      mappedSpans: sourceMapForRender.spans.length,
+      mappedSpans: spanTableFor(sourceMapForRender).length,
     });
-    mappedElementIndexRevision += 1;
-    mappedElementIndex = new Map();
-    mappedSourceSelectionIndex = buildSourceSelectionIndex(sourceForRender, sourceMapForRender, sourceMapForRender.sourceHash);
-    mappedSpanIndex = new Map(mappedSourceSelectionIndex.spansByMapId);
-    host.querySelectorAll<HTMLElement>('[data-map-id]').forEach((element) => {
-      const mapId = element.dataset.mapId;
-      if (!mapId) return;
-      const elements = mappedElementIndex.get(mapId) ?? [];
-      elements.push(element);
-      mappedElementIndex.set(mapId, elements);
-    });
-    mappedSelectionEntries = [...mappedElementIndex.entries()].flatMap(([mapId, elements]) => {
-      const span = mappedSpanIndex.get(mapId);
-      const selection = mappedSourceSelectionIndex.byMapId.get(mapId);
-      if (!span || !selection) return [];
-      const element = contentElementForMappedElements(elements, span.kind);
-      const ownerElement = ownerElementForMappedElements(elements, span.kind);
-      return element && ownerElement
-        ? [{ mapId, kind: span.kind, selection, spanLength: selection.to - selection.from, element, ownerElement }]
-        : [];
-    }).sort((left, right) => left.spanLength - right.spanLength);
-    mappedSelectionIntervalIndex = buildSourceIntervalIndex(mappedSelectionEntries);
+    applyMappedElementIndex(buildMappedElementIndex(host, sourceForRender, sourceMapForRender));
     finishIndex();
+  }
+
+  function applyMappedElementIndex(index: MappedElementIndex) {
+    mappedElementIndexRevision += 1;
+    mappedElementIndex = index.elements;
+    mappedSourceSelectionIndex = index.selection;
+    mappedSpanIndex = index.spans;
+    mappedSelectionEntries = index.entries;
+    mappedSelectionIntervalIndex = index.interval;
+  }
+
+  /** Time-sliced `rebuildMappedElementIndex` for large documents; false when superseded. */
+  async function rebuildMappedElementIndexAsync(
+    sourceForRender: string,
+    sourceMapForRender: SourceMap,
+    pace: Pace,
+    isCurrent: () => boolean,
+  ): Promise<boolean> {
+    const finishIndex = performanceSpan('rendered-map.index', {
+      sourceBytes: sourceForRender.length,
+      mappedSpans: spanTableFor(sourceMapForRender).length,
+      sliced: true,
+    });
+    const index = await buildMappedElementIndexAsync(host, sourceForRender, sourceMapForRender, pace, isCurrent);
+    finishIndex();
+    if (!index || !isCurrent()) return false;
+    applyMappedElementIndex(index);
+    return true;
   }
 
   function clearExternalSourceSelection() {
@@ -895,6 +920,21 @@
     }
   }
 
+  /**
+   * A mirrored selection that is already on screen stays put; moving it would shift the pane under
+   * the reader and, with linked scrolling, drag the other pane along. A block taller than the pane
+   * counts as in view once it fills it.
+   */
+  function elementFullyInView(element: HTMLElement): boolean {
+    const scroller = findScroller(host);
+    if (!scroller) return false;
+    const frame = scroller.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    if (box.height === 0) return false;
+    const margin = Math.min(24, frame.height / 8);
+    return box.top >= frame.top + margin && box.bottom <= frame.bottom - margin;
+  }
+
   function applyExternalSourceSelection(selection: TextSelection | null) {
     if (!host || !host.isConnected) return;
     performanceCount('source-selection.projection-requested');
@@ -911,6 +951,7 @@
       clearExternalSourceSelection();
       lastExternalSourceSelectionKey = selectionKey;
       lastExternalSourceScrollKey = null;
+      lastExternalSourceRangeKey = null;
       return;
     }
     clearExternalSourceSelection();
@@ -925,9 +966,15 @@
       ? [containing]
       : querySourceIntervalOwners(mappedSelectionIntervalIndex, selection);
     const scrollKey = owners.map((owner) => owner.mapId).join('|');
-    const shouldScroll = !sourceSelectionActive || scrollKey !== lastExternalSourceScrollKey;
+    // A layout change (full screen, rotation, a font-scale change) re-indexes the same selection;
+    // that must not drag the reader back to a stale selection somewhere else in the document.
+    const rangeKey = `${selection.from}:${selection.to}`;
+    const selectionMoved = rangeKey !== lastExternalSourceRangeKey;
+    const shouldScroll = ((!sourceSelectionActive && selectionMoved) || scrollKey !== lastExternalSourceScrollKey)
+      && !host.hasAttribute(READER_NAVIGATING_ATTRIBUTE);
+    lastExternalSourceRangeKey = rangeKey;
     const scrollTarget = owners[0]?.ownerElement ?? owners[0]?.element;
-    if (shouldScroll && scrollTarget?.scrollIntoView) {
+    if (shouldScroll && scrollTarget?.scrollIntoView && !elementFullyInView(scrollTarget)) {
       const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
       scrollTarget.scrollIntoView({
         behavior: reducedMotion ? 'auto' : 'smooth',
@@ -1079,9 +1126,10 @@
     htmlForRender: string,
     sourceMapForRender: SourceMap,
   ): RenderedBlock[] {
+    // Chunk-wrapped (read-only, large) mounts have no one-to-one block roots.
+    if (host.querySelector(':scope > [data-mount-chunk]')) return [];
     const fragments = splitTopLevelHtml(htmlForRender);
-    const rootSpans = sourceMapForRender.spans
-      .filter((span) => renderedRootKinds.has(span.kind))
+    const rootSpans = spansOfKinds(sourceMapForRender, (kind) => renderedRootKinds.has(kind))
       .sort((left, right) => left.sourceByteStart - right.sourceByteStart
         || left.sourceByteEnd - right.sourceByteEnd);
     if (!fragments) return [];
@@ -1135,7 +1183,7 @@
     const incrementalSourceRangeForRender = incrementalCommitSourceRange;
     const finishEnhance = performanceSpan('rendered-pane.enhance', {
       sourceBytes: sourceForRender.length,
-      mappedSpans: sourceMapForRender.spans.length,
+      mappedSpans: spanTableFor(sourceMapForRender).length,
       editable: editableForRender,
     });
     // A toolbar action or a source-aware visual patch may trigger a fresh
@@ -1161,8 +1209,16 @@
         attachSourceMapIds,
       }),
     );
+    // Large mounts also decorate and index in time slices (see lib/cooperative.ts).
+    let slicedPace: Pace | undefined;
     if (!incrementalCommitted) {
       teardown();
+      // A different document replaces the old one outright: clear it so the new
+      // document's first screenful appears progressively instead of being staged
+      // off-DOM behind the previous document.
+      const documentChanged = documentId !== lastMountedDocumentId;
+      lastMountedDocumentId = documentId;
+      if (documentChanged && !editableForRender) renderHost.replaceChildren();
       const mounted = await mountRenderedHtml(renderHost, {
         html: rendered,
         renderedBlocks,
@@ -1170,6 +1226,9 @@
         sourceMap: sourceMapForRender,
         isCurrent: () => version === renderVersion && renderHost.isConnected,
         attachSourceMapIds,
+        attachSourceMapIdsAsync,
+        wrapChunks: !editableForRender,
+        reveal: documentChanged && !editableForRender ? 'progressive' : 'auto',
       });
       if (!mounted || version !== renderVersion || host !== renderHost || !renderHost.isConnected) {
         if (version === renderVersion && incrementalMapIdForRender) {
@@ -1180,6 +1239,7 @@
         return;
       }
       if (mounted.strategy === 'chunked') {
+        slicedPace = createPace();
         performanceCount('rendered-pane.chunked-mounts');
         performanceCount('rendered-pane.chunked-mount-yields', mounted.yieldedChunks);
       }
@@ -1207,8 +1267,20 @@
     committedBlocks = renderedBlocks.length
       ? renderedBlocks
       : deriveMountedRenderedBlocks(rendered, sourceMapForRender);
-    decorateRenderedRoot(decorationRoot, sourceMapForRender, editable, onRevealSource);
-    rebuildMappedElementIndex(sourceForRender, sourceMapForRender);
+    if (slicedPace) {
+      const isCurrentRender = () => version === renderVersion && host === renderHost && renderHost.isConnected;
+      await decorateRenderedRootAsync(decorationRoot, sourceMapForRender, editable, onRevealSource, slicedPace, isCurrentRender);
+      const indexed = isCurrentRender()
+        && await rebuildMappedElementIndexAsync(sourceForRender, sourceMapForRender, slicedPace, isCurrentRender);
+      if (!indexed) {
+        if (version === renderVersion) mounting = false;
+        finishEnhance();
+        return;
+      }
+    } else {
+      decorateRenderedRoot(decorationRoot, sourceMapForRender, editable, onRevealSource);
+      rebuildMappedElementIndex(sourceForRender, sourceMapForRender);
+    }
     const richContentContext: RichContentContext = {
       host,
       profile,
@@ -1325,14 +1397,22 @@
     if (version === renderVersion) mounting = false;
     // Heading ids, lazy images/video/embeds, copy buttons and diagram upgrades
     // share one DOM query; links are handled by the delegated host listener.
-    attachments.enhance({
+    const attachmentRender = {
       host,
       isCurrent: () => version === renderVersion && host === renderHost,
       remoteImagesAllowed,
       profile,
       headingSlugs,
       richContent: richContentContext,
-    });
+    };
+    if (slicedPace) {
+      await attachments.enhanceAsync(attachmentRender, slicedPace, attachmentRender.isCurrent);
+      if (!attachmentRender.isCurrent()) {
+        finishEnhance();
+        return;
+      }
+    } else attachments.enhance(attachmentRender);
+    onRendered(host);
     // Math enhancement is optional and can load a large KaTeX chunk. The
     // source map, selection mirror, and ordinary Markdown should become
     // interactive immediately; the guarded math task upgrades its nodes when

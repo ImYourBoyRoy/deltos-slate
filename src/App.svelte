@@ -2,14 +2,29 @@
   import { onMount, tick, untrack } from 'svelte';
   import { DocumentRecoveryController } from './lib/document-recovery-controller';
   import { layout } from './lib/layout-policy.svelte';
+  import { editsOnOpenFor } from './lib/layout-policy';
   import DocumentSurface from './components/DocumentSurface.svelte';
   import UpdateBanner from './components/UpdateBanner.svelte';
+  import Toast from './components/Toast.svelte';
+  import DropOverlay from './components/DropOverlay.svelte';
+  import { dropPromptFor, IDLE_DRAG, parseDragState, type DragState } from './lib/drop-state';
+  import Icon from './components/Icon.svelte';
   import AppToolbar from './components/AppToolbar.svelte';
   import DocumentTabs from './components/DocumentTabs.svelte';
   import DocumentSwitcherSheet from './components/DocumentSwitcherSheet.svelte';
-  import MobileMenuSheet, { type MobileMenuActions, type MobileMenuState } from './components/MobileMenuSheet.svelte';
+  import AppMenuDrawer, { type AppMenuActions, type AppMenuState } from './components/AppMenuDrawer.svelte';
+  import { VIEW_MODE_LABELS } from './lib/view-labels';
+  import OutlineSheet from './components/OutlineSheet.svelte';
   import { BackGuard, windowBackGuardHost } from './lib/back-guard';
+  import { isAndroidWebview, setImmersive } from './lib/android-chrome';
   import RecentDocuments from './components/RecentDocuments.svelte';
+  import ReaderShortcuts from './components/ReaderShortcuts.svelte';
+  import QuickOpen from './components/QuickOpen.svelte';
+  import { buildQuickOpenItems, welcomeRecents, type QuickOpenItem } from './lib/library';
+  import { library, reopenLastWorkspace } from './lib/library.svelte';
+  import { armSilentResume } from './lib/reader-session';
+  import ExternalLinkConfirm from './components/ExternalLinkConfirm.svelte';
+  import { reader } from './lib/reader-state.svelte';
   import WorkspaceSidebar from './components/WorkspaceSidebar.svelte';
   import InspectorSidebar from './components/InspectorSidebar.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
@@ -18,7 +33,7 @@
   import AppDialogs from './components/AppDialogs.svelte';
   import MediaPreview from './components/MediaPreview.svelte';
   import ReaderFullscreenBar from './components/ReaderFullscreenBar.svelte';
-  import { analyzeMarkdown, applyIssueFix, mergeFilesystemIssues, mergeLocalIssues } from './lib/document-diagnostics';
+  import { analyzeMarkdownAsync, applyIssueFix, mergeFilesystemIssues, mergeLocalIssues } from './lib/document-diagnostics';
   import { applyFormatting, type EditResult, type FormatAction, type TextSelection } from './lib/formatting';
   import { applyHeadingLevel, insertImage, markdownLineEnding, type InsertKind } from './lib/inserts';
   import { parseImageObject, updateImageObject } from './lib/image-editor';
@@ -43,6 +58,8 @@
     pickSavePath,
     pickWorkspacePath,
     issueRecentDocumentGrant,
+    resumeLastDocumentGrant,
+    setResumeDocument,
     validateRecentDocumentPaths,
     openDocumentLink,
     renderSource,
@@ -74,7 +91,9 @@
     refreshWorkspace,
     requestDefaultMarkdownApp,
     revealAsset,
+    setWindowTitle,
   } from './lib/ipc';
+  import { windowTitleFor } from './lib/window-title';
   import type { CompatibilityTarget, FileNode, Issue, LinkInfo, PathGrant, RenderedSource, SearchResult, SourceMap, ViewMode, WorkspaceInfo, MarkdownProfile } from './lib/types';
   import { htmlToMarkdown, plainTextPaste } from './lib/clipboard';
   import { applySourceDocumentChanges, type SourceDocumentChange } from './lib/source-sync';
@@ -82,7 +101,8 @@
   import { renderedSelectionForSource, sourceSelectionMapResolution } from './lib/selection-bridge';
   import { buildSourceSelectionIndex, type SourceSelectionIndex } from './lib/source-selection-index';
   import { sourceContextTargetAtPosition, sourceMapIdAtPosition, type SourceContextTarget } from './lib/source-context';
-  import { utf8ByteOffsetToUtf16 } from './lib/source-map';
+  import { mappedSpanForId, utf8ByteOffsetToUtf16 } from './lib/source-map';
+  import { spansOfKinds } from './lib/span-table';
   import { applyMappedSourcePatch, applySourcePatches, isValidSourceRange } from './lib/source-patch';
   import { applyVisualDraftPatch } from './lib/visual-draft';
   import {
@@ -113,7 +133,6 @@
   import { persistRecentDocumentPaths, readAssetFolderSetting, readCompatibilityTarget, readEditingEnabledSetting, readRecentDocumentPaths } from './lib/app-settings';
   import { compatibilityStatus, issuesForCompatibilityTarget } from './lib/compatibility';
   import { PROJECT_GITHUB_URL } from './lib/project-links';
-  import { syncSplitPaneScroll } from './lib/pane-scroll-sync';
   import { normalizeRecentDocumentPaths, recentDocumentSummary, rememberRecentDocument, removeRecentDocumentPath } from './lib/recent-documents';
   import { contextCopyText } from './lib/context-copy';
   import { planAssetDrop } from './lib/asset-drop';
@@ -121,6 +140,7 @@
   import { performanceCount, performanceSpan } from './lib/performance';
   import { createRenderController } from './lib/render-controller';
   import { invokeErrorMessage, parseInvokeError } from './lib/invoke-error';
+  import { rawTopSourceOffset, renderedTopSourceOffset, revealRawSourceOffset, revealRenderedSourceOffset, type SourceSpanLookup } from './lib/raw-view-position';
   import { formatVersionLabel, getAppVersion } from './lib/updater';
   import {
     asOpenTab,
@@ -150,12 +170,15 @@
     visualEditorFor,
     visualEditorIsComposing,
   } from './lib/app-dom';
+  import { createSplitScrollLink } from './lib/split-scroll-link';
+  import { splitLink } from './lib/split-link.svelte';
   import { openExternalUrl, scrollIntoViewRespectingMotion, writeClipboardText } from './lib/app-platform';
   import { AppDialogState, provideAppDialogs, type AppDialogActions } from './lib/app-dialogs.svelte';
   import { provideDialogStack } from './lib/dialog-stack.svelte';
   import { provideAppSettings } from './lib/app-settings.svelte';
   import { provideDocumentStore } from './lib/document-store.svelte';
-  import { StatusLine } from './lib/status-line.svelte';
+  import { STATUS_READY, StatusLine } from './lib/status-line.svelte';
+  import { toastFor } from './lib/status-message';
   import { ShellSelection } from './lib/shell-selection.svelte';
   import { ViewState } from './lib/view-state.svelte';
   import { FindState } from './lib/find-state.svelte';
@@ -163,6 +186,8 @@
   import { DeferredDocumentMetrics } from './lib/deferred-metrics.svelte';
   import { UpdaterController } from './lib/app-updater.svelte';
   import { DocumentLoadingController } from './lib/document-loading-controller.svelte';
+  import { createPace } from './lib/cooperative';
+  import { MOUNT_PROGRESS_EVENT, type MountProgress } from './lib/large-document-mount';
   import { DocumentOpener } from './lib/document-opener';
   import { mergeRecentDocuments, runAppStartup } from './lib/app-startup';
   import type { DocumentSurfaceActions, DocumentSurfaceModel } from './lib/document-surface';
@@ -177,6 +202,8 @@
   const settings = provideAppSettings();
   const dialogs = provideAppDialogs(new AppDialogState(provideDialogStack()));
   const status = new StatusLine();
+  /** Desktop toast: news-worthy status messages float above the status bar (the phone has its own snackbar). */
+  const toastShown = $derived(toastFor(status.message) !== null);
   const shell = new ShellSelection();
   const view = new ViewState(settings.startupView, () => settings.editing, () => layout.compact);
   const find = new FindState(() => store.active?.source);
@@ -205,7 +232,8 @@
   let leftCollapsed = $state(true);
   let rightCollapsed = $state(true);
   // Phone sheets (only ever opened when the layout uses drawers).
-  let mobileMenuOpen = $state(false);
+  let appMenuOpen = $state(false);
+  let outlineSheetOpen = $state(false);
   let documentSwitcherOpen = $state(false);
   let readerFullscreen = $state(false);
   let readerFullscreenReturnState: ReturnType<typeof view.snapshot> | null = null;
@@ -230,11 +258,9 @@
   let contextMenuReturnFocus = $state<HTMLElement | undefined>();
   let ribbonFocusTab = $state<RibbonTab | undefined>();
   let workspaceLoading = $state(false);
+  let quickOpenOpen = $state(false);
   let treeScanning = $state(false);
   let activeHeadingSlug = $state<string | undefined>();
-  let pendingPaneScrollSync: { anchorOffset: number; origin: 'source' | 'rendered'; source: string } | undefined;
-  let paneScrollSyncFrame: number | undefined;
-  let paneScrollSyncSecondFrame: number | undefined;
   // History actions replace the rendered DOM immediately. Normal typing does
   // not change this token, so the expensive view remount remains out of the
   // keystroke path.
@@ -305,6 +331,8 @@
     clearPaneSelection: () => shell.clear(),
     cacheSnapshot: (tabId, source, rendered) => cacheRenderedSnapshot(tabId, source, rendered),
     beforeCommit: (_document, { enterEditing }) => {
+      // Decide read/edit before the document becomes active so Back never sees a phantom edit layer.
+      if (!enterEditing && !editsOnOpenFor(layout.kind, settings.openIn)) settings.editing = false;
       // The welcome state opens both sidebars for the first document the user
       // picks; documents reached from an already open workspace leave them be.
       if (enterEditing && showWelcome && !active && !layout.sidebarsAreDrawers) {
@@ -314,7 +342,11 @@
     },
     afterCommit: (document, { enterEditing, track }) => {
       showWelcome = false;
+      // Reader-first: documents open to the rendered reader unless Settings says "Editing view"
+      // (and the window is roomy); a new document asks for editing explicitly.
       if (enterEditing) settings.editing = true;
+      else if (!editsOnOpenFor(layout.kind, settings.openIn)) settings.editing = false;
+      else settings.editing = true;
       if (track) {
         rememberOpenedDocument(document.meta.path);
         scheduleFilesystemLintRefresh(document.id);
@@ -323,7 +355,7 @@
   });
 
   $effect(() => {
-    if (!(editing || mode === 'source' || mode === 'split') || EditorRibbon || ribbonLoading) return;
+    if (!(editing || (!phoneShell && (mode === 'source' || mode === 'split'))) || EditorRibbon || ribbonLoading) return;
     ribbonLoading = true;
     void import('./components/EditorRibbon.svelte').then((module) => {
       EditorRibbon = module.default;
@@ -415,35 +447,6 @@
     loading.renderedMapReady();
     void revealFindMatch();
   }
-  function schedulePaneScrollSync(anchorOffset: number, origin: 'source' | 'rendered') {
-    if (!splitViewVisible || !active) return;
-    performanceCount('pane-scroll.requested');
-    const sourceText = active.source;
-    pendingPaneScrollSync = { anchorOffset, origin, source: sourceText };
-    if (paneScrollSyncFrame !== undefined || paneScrollSyncSecondFrame !== undefined) return;
-    paneScrollSyncFrame = requestAnimationFrame(() => {
-      paneScrollSyncFrame = undefined;
-      paneScrollSyncSecondFrame = requestAnimationFrame(() => {
-        paneScrollSyncSecondFrame = undefined;
-        const pending = pendingPaneScrollSync;
-        pendingPaneScrollSync = undefined;
-        if (!pending) return;
-        const finish = performanceSpan('pane-scroll.sync', {
-          origin: pending.origin,
-          sourceBytes: pending.source.length,
-        });
-        syncSplitPaneScroll({
-          sourcePane: sourcePaneElement(),
-          renderedPane: renderedPaneElement(),
-          source: pending.source,
-          anchorOffset: pending.anchorOffset,
-          origin: pending.origin,
-        });
-        finish();
-      });
-    });
-  }
-
   function cacheRenderedSnapshot(tabId: string, source: string, rendered: RenderedSource) {
     cacheRenderedSnapshotInCache(
       renderedSnapshots,
@@ -601,6 +604,14 @@
   let externalSourceSelection = $derived(find.activeMatch
     ?? shell.selectedVisual
     ?? (shell.sourceActive && shell.editor.from < shell.editor.to ? shell.editor : null));
+  // The rendered pane only shows what did not start there: a Find match or a selection made in Raw. A
+  // selection made in the rendered pane is already the native one there.
+  let renderedMirrorSelection = $derived(find.activeMatch
+    ?? (shell.sourceActive && shell.editor.from < shell.editor.to ? shell.editor : null));
+  // What the rendered pane selected, shown in the Raw pane as the other pane's copy (mirror colour). Find
+  // paints its own markers and a selection made in Raw is already the native one, so neither is mirrored.
+  let mirrorSourceSelection = $derived(!find.activeMatch && !shell.sourceActive && shell.selectedVisual
+    && shell.selectedVisual.from < shell.selectedVisual.to ? shell.selectedVisual : null);
   // ---------------------------------------------------------------------------
   // Commands: one table feeds the palette, the native menu (`menu-action`
   // events; ids come from src-tauri/src/lib.rs) and the keyboard shortcuts.
@@ -638,17 +649,23 @@
     { id: 'open-file', title: 'Open File', menu: true, palette: true, shortcut: 'Mod+O', run: () => openFile() },
     { id: 'open-recent', title: 'Open Recent', menu: true, palette: true, run: () => openRecentDialog() },
     { id: 'open-folder', title: 'Open Folder', menu: true, palette: true, run: () => openFolder() },
-    { id: 'quick-open', title: 'Quick Open', menu: true, palette: true, shortcut: 'Mod+P', run: () => revealFiles() },
+    { id: 'quick-open', title: 'Quick Open', menu: true, palette: true, shortcut: 'Mod+P', run: () => { quickOpenOpen = true; } },
+    { id: 'show-files', title: 'Show Files', palette: true, run: () => revealFiles() },
+    { id: 'pin-document', title: 'Pin or Unpin Current Document', palette: true, when: () => Boolean(active?.meta.path), run: () => void togglePinCurrentDocument() },
+    { id: 'toggle-editing', title: 'Edit or Read', palette: true, shortcut: 'Mod+E', when: () => Boolean(active), run: () => toggleEditing() },
     { id: 'toggle-left', title: 'Toggle Left Sidebar', menu: true, palette: true, run: () => { setLeftCollapsed(!leftCollapsed); } },
     { id: 'toggle-right', title: 'Toggle Right Sidebar', menu: true, palette: true, run: () => { setRightCollapsed(!rightCollapsed); } },
     { id: 'mode-rendered', title: 'Rendered View', menu: true, palette: true, run: () => { setViewMode('rendered'); } },
-    { id: 'mode-source', title: 'Source View', menu: true, palette: true, run: () => { setViewMode('source'); } },
+    { id: 'mode-source', title: 'Raw View', menu: true, palette: true, run: () => { setViewMode('source'); } },
     { id: 'mode-split', title: 'Split View', menu: true, palette: true, run: () => { setViewMode('split'); } },
     { id: 'focus-reader', title: 'Focus Reader', palette: true, shortcut: 'F11', run: () => toggleReaderFullscreen() },
     { id: 'save', title: 'Save Document', menu: true, palette: true, shortcut: 'Mod+S', run: () => saveActive() },
     { id: 'save-as', title: 'Save As…', menu: true, palette: true, shortcut: 'Mod+Shift+S', run: () => saveActiveAs() },
     { id: 'reload', title: 'Reload from Disk', menu: true, palette: true, run: () => requestReloadActive() },
     { id: 'find', title: 'Find in Document', palette: true, shortcut: 'Mod+F', run: () => openFind() },
+    { id: 'collapse-sections', title: 'Collapse All Sections', palette: true, when: () => reader.canFold && !editing, run: () => reader.collapseAll() },
+    { id: 'expand-sections', title: 'Expand All Sections', palette: true, when: () => reader.canFold && !editing, run: () => reader.expandAll() },
+    { id: 'reader-shortcuts', title: 'Keyboard Shortcuts', palette: true, run: () => { reader.shortcutsOpen = true; } },
     { id: 'check-links', title: 'Check Links', menu: true, palette: true, run: () => revealIssues('all') },
     { id: 'settings', title: 'Settings', menu: true, palette: true, run: () => { dialogs.settings = true; } },
     { id: 'check-for-updates', title: 'Check for updates', menu: true, palette: true, run: () => updater.check({ manual: true }) },
@@ -692,11 +709,15 @@
     },
   ];
   const registry = createCommandRegistry(commands);
+  // The reader's single-key shortcuts call back into the shell for these two.
+  reader.handlers = { find: () => openFind(), outline: () => revealInspect('outline') };
+  $effect(() => { reader.keysEnabled = settings.readerKeys; });
   const platformOpenShortcut = registry.shortcutLabel('open-file', isMac);
   const platformQuickOpenShortcut = registry.shortcutLabel('quick-open', isMac);
+  const platformEditShortcut = registry.shortcutLabel('toggle-editing', isMac);
   const platformPaletteShortcut = registry.shortcutLabel('command-palette', isMac, 0);
   const platformCommandsShortcut = registry.shortcutLabel('command-palette', isMac, 1);
-  let filteredPaletteCommands = $derived(registry.paletteEntries(paletteQuery));
+  let filteredPaletteCommands = $derived(registry.paletteEntries(paletteQuery, isMac));
 
   // Preference changes persist from the settings store's own setters. What is
   // left here are reactions that need document state.
@@ -762,6 +783,12 @@
   onMount(() => {
     const cleanup: (() => void)[] = [];
     let disposed = false;
+    const handleMountProgress = (event: Event) => {
+      const progress = (event as CustomEvent<MountProgress>).detail;
+      if (progress.mountedBlocks > 0 && !progress.complete) loading.renderedFirstReveal();
+    };
+    window.addEventListener(MOUNT_PROGRESS_EVENT, handleMountProgress);
+    cleanup.push(() => window.removeEventListener(MOUNT_PROGRESS_EVENT, handleMountProgress));
     const registerAppEvent = async <T>(
       name: string,
       handler: (payload: T) => void,
@@ -783,6 +810,8 @@
       registerEvents: async () => {
         await Promise.all([
           registerAppEvent<PathGrant[]>('startup-paths', (grants) => void openStartupPaths(grants)),
+          registerAppEvent<unknown>('drag-state', (payload) => { dragState = parseDragState(payload); }),
+          registerAppEvent<{ grants: PathGrant[]; skipped: number }>('drop-open', (drop) => void openDroppedPaths(drop)),
           registerAppEvent<{ workspaceId: string; ok: boolean; indexing: boolean }>('workspace-indexed', (event) => {
             if (workspace?.id !== event.workspaceId) return;
             workspace = { ...workspace, indexing: event.indexing };
@@ -811,6 +840,8 @@
           readCompatibilityTarget(),
           readRecentDocumentPaths(),
           readEditingEnabledSetting(),
+          library.load(),
+          splitLink.load(),
         ]);
         return {
           assetFolder: savedAssetFolder,
@@ -824,12 +855,14 @@
       applyRecents: (paths) => {
         recentDocuments = mergeRecentDocuments(recentDocuments, paths);
         persistRecentDocumentPaths(recentDocuments);
-        if (showWelcome && !active && recentDocuments.length > 0 && !layout.sidebarsAreDrawers) leftCollapsed = false;
+        // The welcome screen lists the recents itself; the sidebars stay collapsed until a document opens.
       },
       readVersion: getAppVersion,
       applyVersion: (version) => { appVersion = version; },
       startupPaths,
       openStartupPaths,
+      reopenLastWorkspace: reopenRememberedWorkspace,
+      resumeLastDocument: resumeRememberedDocument,
       runAcceptance: runAcceptanceIfEnabled,
       listRecovery,
       applyRecovery: (items) => {
@@ -848,11 +881,6 @@
       status.dispose();
       recoveryController.dispose();
       renderController.dispose();
-      if (paneScrollSyncFrame !== undefined) window.cancelAnimationFrame(paneScrollSyncFrame);
-      if (paneScrollSyncSecondFrame !== undefined) window.cancelAnimationFrame(paneScrollSyncSecondFrame);
-      paneScrollSyncFrame = undefined;
-      paneScrollSyncSecondFrame = undefined;
-      pendingPaneScrollSync = undefined;
       filesystemLintTimers.forEach((timer) => window.clearTimeout(timer));
       filesystemLintTimers.clear();
       cleanup.forEach((dispose) => dispose());
@@ -913,6 +941,16 @@
     });
   }
 
+  // Files dragged over the window: native code sends counts only, and one-use grants on the drop.
+  let dragState = $state<DragState>(IDLE_DRAG);
+  const dropPrompt = $derived(dropPromptFor(dragState));
+
+  async function openDroppedPaths(drop: { grants: PathGrant[]; skipped: number }) {
+    dragState = IDLE_DRAG;
+    await openStartupPaths(drop.grants);
+    if (drop.skipped > 0) status.message = `${drop.skipped} dropped ${drop.skipped === 1 ? 'item was' : 'items were'} not opened`;
+  }
+
   async function openStartupPaths(grants: PathGrant[]) {
     for (const grant of grants) {
       try {
@@ -929,7 +967,15 @@
       status.message = 'File dialogs are available in the desktop build';
       return;
     }
-    const selected = await pickMarkdownPath();
+    // A refused pick (a non-Markdown file on a phone) rejects with the reason; say so instead of
+    // leaving an unhandled rejection and a picker that closes with no explanation.
+    let selected: Awaited<ReturnType<typeof pickMarkdownPath>>;
+    try {
+      selected = await pickMarkdownPath();
+    } catch (error) {
+      status.message = invokeErrorMessage(error);
+      return;
+    }
     if (selected) await openDocumentPath(selected.token);
   }
 
@@ -965,7 +1011,7 @@
       load: () => openDocumentGrant(token, markdownProfile, compatibilityTarget),
       errorPrefix: 'Could not open document',
       status: { during: 'Opening document…', after: 'Rendered from the current source' },
-      enterEditing: true,
+      enterEditing: editsOnOpenFor(layout.kind, settings.openIn),
     });
   }
 
@@ -1015,12 +1061,30 @@
     status.message = 'Recent file history cleared';
   }
 
+  async function togglePinCurrentDocument() {
+    const path = active?.meta.path;
+    if (!path) return;
+    const pin = !library.isPinned(path);
+    const done = await library.setPinned(path, pin);
+    const name = path.split(/[\\/]/).pop() ?? path;
+    status.message = done ? (pin ? `Pinned ${name}` : `Unpinned ${name}`) : `Could not ${pin ? 'pin' : 'unpin'} ${name}`;
+  }
+
+  async function openQuickOpenItem(item: QuickOpenItem) {
+    quickOpenOpen = false;
+    if (item.node && workspace) {
+      await openTreeNode(item.node);
+      return;
+    }
+    if (item.path) await openRecent(item.path);
+  }
+
   async function openRecent(path: string) {
     if (!isTauri) {
       status.message = 'Recent files are available in the desktop build';
       return;
     }
-    if (!recentDocuments.includes(path)) return;
+    if (!recentDocuments.includes(path) && !library.isPinned(path)) return;
     if (!flushPendingVisualEdit()) return;
     openingRecentPath = path;
     const loadingGeneration = loading.begin('Opening recent document…');
@@ -1054,15 +1118,80 @@
     try {
       const nextWorkspace = await openWorkspaceGrant(token, requestedDepth);
       if (operation !== workspaceOperationGeneration) return;
-      if (showWelcome && !active && !layout.sidebarsAreDrawers) {
-        leftCollapsed = false;
-        rightCollapsed = false;
-      }
-      workspace = nextWorkspace;
-      showWelcome = false;
-      applyWorkspaceScanStatus(nextWorkspace);
+      adoptWorkspace(nextWorkspace);
     } catch (error) {
       if (operation === workspaceOperationGeneration) status.message = `Could not open workspace: ${invokeErrorMessage(error)}`;
+    } finally {
+      if (operation === workspaceOperationGeneration) {
+        workspaceLoading = false;
+        treeScanning = false;
+      }
+    }
+  }
+
+  /** Show a freshly opened workspace (the sidebars open only if nothing else was on screen). */
+  function adoptWorkspace(nextWorkspace: WorkspaceInfo) {
+    if (showWelcome && !active && !layout.sidebarsAreDrawers) {
+      leftCollapsed = false;
+      rightCollapsed = false;
+    }
+    workspace = nextWorkspace;
+    showWelcome = false;
+    applyWorkspaceScanStatus(nextWorkspace);
+  }
+
+  /**
+   * Phones, launch with nothing to open (the process was killed, or the app was swiped away): bring
+   * back the document the reader was in, at the reading position the reader session remembered.
+   * Rust decides (an "Open with"/"Share" launch, a deliberate close, cleared recents and a missing
+   * file all yield no grant); anything the reader opened meanwhile wins.
+   */
+  async function resumeRememberedDocument(): Promise<boolean> {
+    if (!isTauri || workspace || active) return false;
+    const grant = await resumeLastDocumentGrant();
+    if (!grant || grant.kind !== 'document' || workspace || active) return false;
+    const loadingGeneration = loading.begin('Reopening your last document…');
+    try {
+      armSilentResume();
+      await openDocumentPath(grant.token, loadingGeneration);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      loading.finish(loadingGeneration);
+    }
+  }
+
+  // Remember which document the reader is in so a killed process comes back to it; closing the
+  // last document on purpose forgets it. Rust only accepts documents it already lists as recent.
+  let resumeTracked = false;
+  $effect(() => {
+    if (!isTauri || !layout.sidebarsAreDrawers) return;
+    const path = active?.meta.path;
+    if (path) {
+      resumeTracked = true;
+      void setResumeDocument(path).catch(() => undefined);
+    } else if (resumeTracked && store.tabs.length === 0) {
+      resumeTracked = false;
+      void setResumeDocument(null).catch(() => undefined);
+    }
+  });
+
+  /** Launch with nothing to open: bring back the folder the reader was last in, if it is still there. */
+  async function reopenRememberedWorkspace() {
+    if (!isTauri || workspace || active || !library.reopenWorkspace) return;
+    const operation = ++workspaceOperationGeneration;
+    try {
+      workspaceLoading = true;
+      treeScanning = true;
+      status.message = 'Reopening your last folder…';
+      const remembered = await reopenLastWorkspace(scanDepth);
+      // Anything the reader or the system opened meanwhile wins.
+      if (operation !== workspaceOperationGeneration || workspace || active) return;
+      if (remembered) adoptWorkspace(remembered);
+      else status.message = STATUS_READY;
+    } catch {
+      if (operation === workspaceOperationGeneration) status.message = STATUS_READY;
     } finally {
       if (operation === workspaceOperationGeneration) {
         workspaceLoading = false;
@@ -1124,31 +1253,73 @@
   // Phone shell: sheets, subtitle, system Back.
   // ---------------------------------------------------------------------------
   const phoneShell = $derived(layout.sidebarsAreDrawers);
+  // The native window title names the active document (and marks unsaved edits) on desktop windows.
+  $effect(() => {
+    if (!phoneShell) void setWindowTitle(windowTitleFor(active?.title, active?.dirty ?? false));
+  });
   const activeSubtitle = $derived.by(() => {
     if (!active) return workspace?.name ?? '';
-    if (workspace) return workspace.name;
-    return recentDocumentSummary(active.meta.path).detail;
+    const place = workspace ? workspace.name : recentDocumentSummary(active.meta.path).detail;
+    // One quiet line: reading progress first ("42% · 3 min left"), then where the file lives.
+    return [reader.summary, place].filter(Boolean).join(' · ');
+  });
+  // Leaving the phone shell (a resize to desktop width) ends a phone full screen, whose chrome is phone-only.
+  // The Android system bars follow: hidden only while a phone full screen is on (always shown otherwise,
+  // so a reloaded page or a recreated process never starts immersive).
+  const phoneFullscreen = $derived(phoneShell && readerFullscreen);
+  $effect(() => {
+    if (!isAndroidWebview()) return;
+    const on = phoneFullscreen;
+    void setImmersive(on).catch(() => undefined);
+    if (!on) return;
+    // A rotation can bring the bars back; ask again once the new size has settled.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const again = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => void setImmersive(true).catch(() => undefined), 250);
+    };
+    window.addEventListener('resize', again);
+    return () => {
+      window.removeEventListener('resize', again);
+      if (timer !== undefined) clearTimeout(timer);
+    };
   });
   // A rotation or resize back to the desktop shell must not leave a phone sheet mounted.
   $effect(() => {
     if (!phoneShell) {
-      mobileMenuOpen = false;
+      appMenuOpen = false;
+      outlineSheetOpen = false;
       documentSwitcherOpen = false;
     }
   });
-  const anyOverlayOpen = $derived(phoneShell && (!leftCollapsed || !rightCollapsed || dialogs.stack.depth > 0));
+  const anyOverlayOpen = $derived(phoneShell && (!leftCollapsed || !rightCollapsed || dialogs.stack.depth > 0 || dialogs.palette));
+  // System Back peels one layer per press on a phone: the topmost overlay, then edit mode
+  // (back to the reader), then the app itself.
+  const backLayerOpen = $derived(anyOverlayOpen || (phoneShell && Boolean(active) && (editing || readerFullscreen)));
   const backGuard = typeof window === 'undefined' ? undefined : new BackGuard(
     windowBackGuardHost(),
-    () => { if (!dialogs.stack.closeTop() && layout.sidebarsAreDrawers) closeDrawers(); },
-    () => untrack(() => anyOverlayOpen),
+    () => {
+      // The command palette is not a stack dialog: it sits above everything, so Back closes it first.
+      if (dialogs.palette) { closePalette(); return; }
+      if (dialogs.stack.closeTop()) return;
+      if (layout.sidebarsAreDrawers && (!leftCollapsed || !rightCollapsed)) closeDrawers();
+      else if (readerFullscreen) exitReaderFullscreen();
+      else finishEditing();
+    },
+    () => untrack(() => backLayerOpen),
   );
-  $effect(() => { backGuard?.sync(anyOverlayOpen); });
+  $effect(() => { backGuard?.sync(backLayerOpen); });
   $effect(() => () => backGuard?.dispose());
-  function openMobileMenu() {
+  function openAppMenu() {
     documentSwitcherOpen = false;
-    mobileMenuOpen = true;
+    appMenuOpen = true;
   }
-  const mobileMenuActions: MobileMenuActions = {
+  /** The app bar's one-tap view toggle: Rendered -> Raw, anything else -> Rendered. Split is chosen from the app menu. */
+  function toggleRawView() {
+    if (!active || editing) return;
+    setViewMode(effectiveViewMode === 'rendered' ? 'source' : 'rendered');
+  }
+  const appMenuActions: AppMenuActions = {
     save: () => void saveActive(),
     find: () => openFind(),
     copySource: () => void copyRendered(),
@@ -1158,24 +1329,34 @@
     revealCompatibility: () => revealIssues('compatibility'),
     toggleSource: toggleSourceDrawer,
     refreshPreview: () => void retryPreview(),
+    setView: (next) => { setViewMode(next); },
+    toggleSplitLink: () => splitLink.toggle(),
+    installUpdate: () => updater.promptInstall(),
     back: goBack,
     forward: goForward,
     showDocuments: () => { documentSwitcherOpen = true; },
     showFiles: revealFiles,
-    showInspect: () => revealInspect('outline'),
+    showOutline: () => { outlineSheetOpen = true; },
+    showInspect: () => revealInspect('links'),
+    quickOpen: () => { quickOpenOpen = true; },
     openFile: () => void openFile(),
     showRecent: () => void openRecentDialog(),
     openSettings: () => { dialogs.settings = true; },
   };
-  const mobileMenuState = $derived<MobileMenuState>({
+  const appMenuState = $derived<AppMenuState>({
     hasDocument: Boolean(active),
     dirty: active?.dirty ?? false,
     editing,
     readerFocus: readerFullscreen,
     sourceVisible: sourceViewVisible,
+    viewMode: effectiveViewMode,
+    splitAllowed: layout.splitAllowed,
+    splitLink: splitLink.enabled,
+    updateLabel: updater.checkState === 'available' && updater.pending ? `Update ${formatVersionLabel(updater.pending.version)}` : '',
     canGoBack: store.canGoBack,
     canGoForward: store.canGoForward,
     documentCount: store.tabs.length,
+    headingCount: active?.headings.length ?? 0,
     compatibilityLabel: compatibilitySummary.label,
     lines: metrics.value?.lines ?? 1,
     characters: metrics.value?.characters ?? 0,
@@ -1214,6 +1395,11 @@
     const generation = (externalChangeGenerations.get(documentId) ?? 0) + 1;
     externalChangeGenerations.set(documentId, generation);
     try {
+      // Our own atomic save also trips the file watcher. Let an in-flight
+      // save publish its new revision first, or the write would be mistaken
+      // for an outside change and raise a false "file changed" conflict.
+      await Promise.allSettled([pendingSaves.get(documentId), pendingSaveAs.get(documentId)]);
+      if (externalChangeGenerations.get(documentId) !== generation) return;
       const inspection = await inspectDocument(documentId);
       // Re-read tab state after the native inspection. The user may have
       // typed, saved, or switched tabs while the filesystem check was in
@@ -1282,10 +1468,18 @@
       const sourceMap = renderedMapKey && current.renderedSource === source
         ? current.sourceMap
         : undefined;
-      const diagnostics = analyzeMarkdown(source, profile, sourceMap);
-      localDiagnosticsByTab.set(tabId, diagnostics);
-      localDiagnosticKeys.set(tabId, key);
-      localDiagnosticsVersion += 1;
+      // Time-sliced: a very large document is scanned over many short tasks and
+      // abandoned as soon as the source, profile or tab changes underneath it.
+      const stillCurrent = () => {
+        const latest = store.tabs.find((entry) => entry.id === tabId);
+        return Boolean(latest && latest.source === source && latest.renderedSource === source && markdownProfile === profile);
+      };
+      void analyzeMarkdownAsync(source, profile, sourceMap, createPace(), stillCurrent).then((diagnostics) => {
+        if (!diagnostics || !stillCurrent()) return;
+        localDiagnosticsByTab.set(tabId, diagnostics);
+        localDiagnosticKeys.set(tabId, key);
+        localDiagnosticsVersion += 1;
+      });
     }, LOCAL_DIAGNOSTIC_IDLE_MS));
   }
 
@@ -1440,9 +1634,6 @@
     const resolution = sourceSelectionMapResolution(mapped, from, to, activeSourceSelectionIndex);
     shell.selectedMapId = resolution?.mapId;
     if (resolution?.fallback && from !== to) status.message = 'Selected containing Markdown block';
-    // A collapsed source caret changes on every keystroke. It does not identify
-    // a rendered block, so avoid scheduling a two-frame cross-pane sync for it.
-    if (from !== to) schedulePaneScrollSync(Math.floor((from + to) / 2), 'source');
   }
 
   function updateSourceHover(from: number | null, to: number | null) {
@@ -1482,7 +1673,6 @@
     shell.sourceActive = false;
     if (resolvedSelection) {
       shell.editor = resolvedSelection;
-      schedulePaneScrollSync(Math.floor((resolvedSelection.from + resolvedSelection.to) / 2), 'rendered');
     }
   }
 
@@ -1617,6 +1807,7 @@
   }
 
   function toggleEditing() {
+    if (phoneShell && readerFullscreen) return;
     if (editing) {
       finishEditing();
       return;
@@ -1643,12 +1834,38 @@
     // the view, while allowing no-op clicks to leave the active caret alone.
     if (!layout.splitAllowed && next === 'split') next = 'source';
     if (next !== mode && !flushPendingVisualEdit()) return false;
+    // Phones switch between whole-screen Rendered and Raw views: keep the reader's place (as a source
+    // offset) instead of restarting at the top of the other view.
+    const carry = phoneShell && active && ((mode === 'rendered' && next === 'source') || (mode === 'source' && next === 'rendered'))
+      ? { from: mode, offset: mode === 'rendered' ? renderedTopSourceOffset(sourceSpanLookup) : rawTopSourceOffset() }
+      : null;
     view.setMode(next);
+    if (carry?.offset !== null && carry?.offset !== undefined) {
+      if (carry.from === 'rendered') revealRawSourceOffset(carry.offset);
+      else revealRenderedSourceOffset(sourceSpanLookup, carry.offset);
+    }
     return true;
   }
 
+  const sourceSpanLookup: SourceSpanLookup = (mapId) => activeSourceSelectionIndex?.byMapId.get(mapId);
+
+  // Split view's linked scrolling: both panes follow the same document position through the source map.
+  const splitScrollLink = createSplitScrollLink({
+    renderedScroller: renderedPaneElement,
+    lookup: sourceSpanLookup,
+    enabled: () => splitLink.enabled,
+  });
+  const splitLinkTabId = $derived(active?.id);
+  $effect(() => {
+    const linked = splitViewVisible && splitLink.enabled && Boolean(splitLinkTabId) && sourceEditorMounted;
+    if (!linked) return;
+    splitScrollLink.start();
+    splitScrollLink.alignWhenReady('rendered');
+    return () => splitScrollLink.stop();
+  });
+
   /** The phone app bar's Menu button: focus target when a header chip does not exist there. */
-  const PHONE_MENU_TRIGGER = '.app-toolbar .toolbar-more';
+  const PHONE_MENU_TRIGGER = '.app-toolbar .toolbar-menu';
 
   function toggleSourceDrawer() {
     if (!active) return;
@@ -1665,6 +1882,8 @@
   function enterReaderFullscreen() {
     if (!active || readerFullscreen) return;
     if (!flushPendingVisualEdit()) return;
+    // A phone's full screen is for reading only: finish editing first (exiting returns to Read).
+    if (phoneShell && editing) finishEditing();
     readerFullscreenReturnState = view.snapshot();
     readerFullscreenReturnFocus = document.activeElement instanceof HTMLElement
       ? document.activeElement
@@ -1675,7 +1894,9 @@
       return;
     }
     readerFullscreen = true;
-    void tick().then(() => focusElementById('reader-fullscreen-exit'));
+    // The phone overlay auto-hides (inert) and a programmatic focus on its button makes WebView drop a
+    // caret at the end of the document, which the selection bridge mirrors and scrolls to. Desktop only.
+    if (!phoneShell) void tick().then(() => focusElementById('reader-fullscreen-exit'));
   }
 
   function exitReaderFullscreen() {
@@ -1786,7 +2007,7 @@
       status.message = 'Started the Markdown document without reserializing it';
       return true;
     }
-    const span = active.sourceMap.spans.find((candidate) => candidate.mapId === mapId);
+    const span = mappedSpanForId(active.sourceMap, mapId);
     if (span?.kind === 'table_cell') {
       const selection = mappedSelectionFor(active, mapId);
       if (!selection) {
@@ -2167,7 +2388,12 @@
     const mapId = activeFindMapIds[0];
     if (!mapId) return;
     const element = mappedElementById(renderedPaneElement(), mapId);
-    if (element) scrollIntoViewRespectingMotion(element, 'center');
+    // Prefer the exact hit the reader painted; open any collapsed section around it.
+    const target = reader.findTarget && element?.contains(reader.findTarget) ? reader.findTarget : element;
+    if (target) {
+      reader.reveal(target);
+      scrollIntoViewRespectingMotion(target, 'center');
+    }
   }
 
   async function handleEditorPaste(event: ClipboardEvent) {
@@ -2445,7 +2671,7 @@
       math: '\n$$\nE = mc^2\n$$\n',
     };
     // Ribbon inserts are source-range edits, not view-navigation commands.
-    // Keep the user's current Render/Source/Split choice; the source drawer
+    // Keep the user's current Rendered/Raw/Split choice; the source drawer
     // remains available through its own explicit control.
     replaceSelection(blocks[kind]);
   }
@@ -2492,7 +2718,7 @@
     if (reference && isTauri) {
       try {
         if (!await validateReferenceSelection(before, shell.editor)) {
-          status.message = 'The shared reference could not be verified. Edit its definition in Source view.';
+          status.message = 'The shared reference could not be verified. Edit its definition in Raw view.';
           return;
         }
       } catch (error) { status.message = invokeErrorMessage(error); return; }
@@ -2783,13 +3009,6 @@
     if (dialogs.conflict?.tabId === id) dialogs.conflict = null;
     if (dialogs.reloadTabId === id) dialogs.closeReload();
     if (dialogs.selectedRecoveryId === id) dialogs.selectedRecoveryId = undefined;
-    if (pendingPaneScrollSync && store.activeId === id) {
-      pendingPaneScrollSync = undefined;
-      if (paneScrollSyncFrame !== undefined) window.cancelAnimationFrame(paneScrollSyncFrame);
-      if (paneScrollSyncSecondFrame !== undefined) window.cancelAnimationFrame(paneScrollSyncSecondFrame);
-      paneScrollSyncFrame = undefined;
-      paneScrollSyncSecondFrame = undefined;
-    }
     const wasActive = store.activeId === id;
     // `remove` also scrubs the tab from back/forward history and picks the
     // neighbour to the left as the next visible tab.
@@ -2929,6 +3148,12 @@
     });
     if (element) {
       activeHeadingSlug = expectedHeading?.slug ?? element.id;
+      // The reader session owns deliberate navigation: it opens folded ancestors, lands the heading on
+      // the reading line and marks the scroll as intentional so a stale source selection cannot pull
+      // the view back to it (seen on Android: the last selected block won over the chosen heading).
+      if (reader.scrollToHeading(element.id)) return;
+      // A heading inside a collapsed section opens its ancestors first.
+      reader.reveal(element);
       scrollIntoViewRespectingMotion(element, 'start');
     }
   }
@@ -3263,8 +3488,7 @@
 
   function contextCopyHeadingLink() {
     if (!active || contextSpan?.kind !== 'heading') return;
-    const headingSpans = active.sourceMap.spans
-      .filter((span) => span.kind === 'heading')
+    const headingSpans = spansOfKinds(active.sourceMap, (kind) => kind === 'heading')
       .sort((left, right) => left.sourceByteStart - right.sourceByteStart);
     const headingIndex = headingSpans.findIndex((span) => span.mapId === contextSpan?.mapId);
     const slug = headingIndex >= 0 ? active.headings[headingIndex]?.slug : undefined;
@@ -3332,7 +3556,7 @@
         status.message = `Copied ${relativePath}, but the document changed before it could be linked`;
         return;
       }
-      const currentSpan = current.sourceMap.spans.find((item) => item.mapId === mapId);
+      const currentSpan = mappedSpanForId(current.sourceMap, mapId);
       const currentSelection = currentSpan
         ? mappedSelectionFor(current, mapId)
         : null;
@@ -3344,7 +3568,7 @@
       const parsedImage = parseImageObject(current.source, currentSelection, { kind: currentSpan.kind });
       if (!await validateReferenceSelection(current.source, currentSelection)) {
         await discardStagedAsset(tabId, staged.cleanupToken);
-        status.message = 'The shared image definition could not be verified; use Source view';
+        status.message = 'The shared image definition could not be verified; use Raw view';
         return;
       }
       if (store.tabs.find((tab) => tab.id === tabId)?.source !== current.source) { await discardStagedAsset(tabId, staged.cleanupToken); return; }
@@ -3537,7 +3761,7 @@
   const headingSlugs = $derived(active?.headings.map((heading) => heading.slug) ?? []);
   const surfaceModel: DocumentSurfaceModel = {
     get showWelcome() { return showWelcome; },
-    get recentDocuments() { return recentDocuments; },
+    get recentDocuments() { return welcomeRecents(recentDocuments, library.pinned); },
     shortcuts: { open: platformOpenShortcut, quickOpen: platformQuickOpenShortcut, commands: platformCommandsShortcut },
     find,
     get editing() { return editing; },
@@ -3552,6 +3776,7 @@
     get previewError() { return previewError; },
     get markdownProfile() { return markdownProfile; },
     get spellcheckEnabled() { return spellcheckEnabled; },
+    get sourceReadOnly() { return phoneShell && !editing; },
     spellcheckLocale,
     get completionPaths() { return completionPaths; },
     get remoteImagesEnabled() { return remoteImagesEnabled; },
@@ -3565,6 +3790,8 @@
     get incrementalCommitSourceRange() { return incrementalCommitSourceRange; },
     get hoveredSourceSelection() { return hoveredSourceSelection; },
     get externalSourceSelection() { return externalSourceSelection; },
+    get renderedMirrorSelection() { return renderedMirrorSelection; },
+    get mirrorSourceSelection() { return mirrorSourceSelection; },
     get sourceSelectionActive() { return shell.sourceActive; },
     get compatibilityTarget() { return compatibilityTarget; },
     get compatibilitySummary() { return compatibilitySummary; },
@@ -3649,6 +3876,7 @@
     canGoBack={store.canGoBack}
     canGoForward={store.canGoForward}
     paletteShortcut={platformPaletteShortcut}
+    editShortcut={platformEditShortcut}
     editing={editing}
     hasActiveDocument={Boolean(active)}
     onBack={goBack}
@@ -3656,8 +3884,9 @@
     onOpenPalette={openPalette}
     onToggleEditing={toggleEditing}
     onOpenSettings={() => (dialogs.settings = true)}
-    onOpenFiles={() => setLeftCollapsed(!leftCollapsed)}
-    onOpenMenu={openMobileMenu}
+    viewMode={effectiveViewMode}
+    onToggleView={toggleRawView}
+    onOpenMenu={openAppMenu}
     onOpenSwitcher={() => { documentSwitcherOpen = true; }}
     onSave={() => void saveActive()}
   />
@@ -3681,7 +3910,8 @@
     />
   {/if}
 
-  {#if active && EditorRibbon && (editing || mode === 'source' || mode === 'split')}
+  <!-- Phones show the formatting bar only while editing; Raw is a reading view there. -->
+  {#if active && EditorRibbon && (editing || (!phoneShell && (mode === 'source' || mode === 'split')))}
     <EditorRibbon
       selection={shell.editor}
       source={active.source}
@@ -3722,6 +3952,11 @@
   {#if readerFullscreen && active}
     <ReaderFullscreenBar
       title={active.title}
+      summary={reader.summary}
+      hasOutline={active.headings.length > 0}
+      onFind={() => openFind()}
+      onOutline={() => { outlineSheetOpen = true; }}
+      onOpenSettings={() => { dialogs.settings = true; }}
       leftCollapsed={leftCollapsed}
       rightCollapsed={rightCollapsed}
       onToggleLeft={() => setLeftCollapsed(!leftCollapsed)}
@@ -3757,6 +3992,7 @@
       onRemoveRecent={removeRecentDocument}
       onClearRecent={clearRecentDocuments}
       onOpenFile={() => void openFile()}
+      onNotice={(message) => { status.message = message; }}
     />
 
     <DocumentSurface active={active ?? null} model={surfaceModel} actions={surfaceActions} />
@@ -3766,8 +4002,9 @@
       backlinksStatus={backlinks.status}
       onBacklink={openSearchResult}
       panel={rightPanel}
+      open={!rightCollapsed}
       active={active ?? null}
-      activeHeadingSlug={activeHeadingSlug}
+      activeHeadingSlug={reader.activeHeading ?? activeHeadingSlug}
       issues={visibleIssues}
       editing={editing}
       issueFilter={issueFilter}
@@ -3776,7 +4013,7 @@
       onPanelChange={(panel) => (rightPanel = panel)}
       onTablistKeydown={handleTablistKeydown}
       onCollapse={() => (rightCollapsed = true)}
-      onHeading={scrollToHeading}
+      onHeading={(slug) => { if (layout.sidebarsAreDrawers) closeDrawers(); void scrollToHeading(slug); }}
       onLink={focusLink}
       onOpenLink={openLinkTarget}
       onIssue={revealIssue}
@@ -3786,26 +4023,31 @@
     />
 
     {#if leftCollapsed && !phoneShell}
-      <button class="sidebar-restore left-restore" type="button" aria-label="Files — expand left sidebar" title="Expand left sidebar" onclick={() => setLeftCollapsed(false)}><span class="restore-glyph" aria-hidden="true"></span><span class="restore-label">Files</span><span class="restore-chevron" aria-hidden="true"></span></button>
+      <button class="sidebar-restore left-restore" type="button" aria-label="Files — expand left sidebar" title="Show files" onclick={() => setLeftCollapsed(false)}><span class="restore-glyph" aria-hidden="true"></span><span class="restore-label">Files</span><span class="restore-chevron" aria-hidden="true"><Icon name="chevronRight" size={14} strokeWidth={2} /></span></button>
     {/if}
     {#if rightCollapsed && !phoneShell}
-      <button class="sidebar-restore right-restore" type="button" aria-label="Inspect — expand right sidebar" title="Expand right sidebar" onclick={() => setRightCollapsed(false)}><span class="restore-chevron" aria-hidden="true"></span><span class="restore-label">Inspect</span><span class="restore-glyph" aria-hidden="true"></span></button>
+      <button class="sidebar-restore right-restore" type="button" aria-label="Inspect — expand right sidebar" title="Show outline and inspector" onclick={() => setRightCollapsed(false)}><span class="restore-chevron" aria-hidden="true"><Icon name="chevronRight" size={14} strokeWidth={2} /></span><span class="restore-label">Inspect</span><span class="restore-glyph" aria-hidden="true"></span></button>
     {/if}
   </div>
 
-  <footer class="bottom-bar" class:no-document={!active} class:quiet={status.ready}>
+  <footer class="bottom-bar" class:no-document={!active} class:slim={phoneShell} class:quiet={status.ready} class:toasting={!phoneShell && toastShown}>
+    {#if !phoneShell}
     <div class="view-switcher" role="tablist" aria-label="View mode">
-      {#each [['rendered', 'Render'], ['source', 'Source'], ['split', 'Split']] as const as [tabMode, tabLabel] (tabMode)}
+      {#each (['rendered', 'source', 'split'] as const).map((tabMode) => [tabMode, VIEW_MODE_LABELS[tabMode]] as const) as [tabMode, tabLabel] (tabMode)}
         {#if tabMode !== 'split' || layout.splitAllowed}
         <button id={`view-${tabMode}-tab`} class:active={effectiveViewMode === tabMode} type="button" role="tab" aria-selected={effectiveViewMode === tabMode} aria-controls={active ? 'view-mode-panel' : undefined} tabindex={effectiveViewMode === tabMode ? 0 : -1} disabled={!active} onclick={() => setViewMode(tabMode)} onkeydown={handleTablistKeydown}>{tabLabel}</button>
         {/if}
       {/each}
     </div>
+    {#if effectiveViewMode === 'split'}
+      <button id="split-link-toggle" class="split-link-toggle" type="button" aria-pressed={splitLink.enabled} title={splitLink.enabled ? 'Link scrolling is on: both panes scroll together' : 'Link scrolling is off: the panes scroll separately'} onclick={() => splitLink.toggle()}><Icon name="link" size={14} /><span>Link scrolling</span></button>
+    {/if}
+    {/if}
     <div class="status-bar">
       <span class="status-live" class:ready={status.ready} aria-hidden="true"></span>
       <span class="status-message" aria-live="polite" aria-atomic="true">{status.message}</span>
       <span class="status-spacer"></span>
-      {#if updater.checkState === 'available' && updater.pending}
+      {#if updater.checkState === 'available' && updater.pending && !updater.showBanner}
         <button type="button" class="status-update" onclick={() => updater.promptInstall()}>
           Update {formatVersionLabel(updater.pending.version)}
         </button>
@@ -3821,8 +4063,16 @@
   </footer>
 </div>
 
-{#if mobileMenuOpen}
-  <MobileMenuSheet menu={mobileMenuState} actions={mobileMenuActions} onClose={() => { mobileMenuOpen = false; }} />
+{#if appMenuOpen}
+  <AppMenuDrawer menu={appMenuState} actions={appMenuActions} onClose={() => { appMenuOpen = false; }} />
+{/if}
+{#if outlineSheetOpen && active}
+  <OutlineSheet
+    headings={active.headings}
+    activeSlug={reader.activeHeading ?? activeHeadingSlug}
+    onSelect={(slug) => void scrollToHeading(slug)}
+    onClose={() => { outlineSheetOpen = false; }}
+  />
 {/if}
 {#if documentSwitcherOpen}
   <DocumentSwitcherSheet
@@ -3838,6 +4088,14 @@
 
 {#if workspaceLoading}
   <div class="workspace-loading" role="status" aria-live="polite"><span class="loading-spinner" aria-hidden="true"></span><span>Opening workspace…</span></div>
+{/if}
+
+{#if !phoneShell && dropPrompt}
+  <DropOverlay prompt={dropPrompt} />
+{/if}
+
+{#if !phoneShell}
+  <Toast message={status.message} onDismiss={() => { status.message = STATUS_READY; }} />
 {/if}
 
 <ContextMenu
@@ -3881,6 +4139,24 @@
     onRemove={removeRecentDocument}
     onClear={clearRecentDocuments}
     onOpenFile={() => { dialogs.closeRecent(); void openFile(); }}
+  />
+{/if}
+{#if quickOpenOpen}
+  <QuickOpen
+    items={buildQuickOpenItems({ pinned: library.pinned, recent: recentDocuments, workspace })}
+    onOpen={(item) => void openQuickOpenItem(item)}
+    onClose={() => { quickOpenOpen = false; }}
+    onMissing={() => { status.message = 'That pinned file is no longer available. Remove its pin from Recent.'; }}
+  />
+{/if}
+{#if reader.shortcutsOpen}
+  <ReaderShortcuts onClose={() => { reader.shortcutsOpen = false; }} onOpenSettings={() => { reader.shortcutsOpen = false; dialogs.settings = true; }} />
+{/if}
+{#if reader.pendingExternalLink}
+  <ExternalLinkConfirm
+    url={reader.pendingExternalLink}
+    onCancel={() => { reader.pendingExternalLink = null; }}
+    onOpen={() => { const url = reader.pendingExternalLink; reader.pendingExternalLink = null; if (url) void openExternalTarget(url); }}
   />
 {/if}
 {#if dialogs.palette}

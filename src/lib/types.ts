@@ -1,3 +1,4 @@
+import type { SpanTable } from './span-table';
 export type ViewMode = 'rendered' | 'source' | 'split';
 export type Theme = 'system' | 'light' | 'dark';
 export type MarkdownProfile = 'github' | 'extended' | 'commonmarkStrict';
@@ -62,7 +63,14 @@ export interface MappedSpan {
 export interface SourceMap {
   version: number;
   sourceHash: string;
+  /**
+   * Native renders decode into typed arrays; `spans` builds the full object
+   * array on first access. Prefer `spanTableFor(map)` (span-table.ts) for
+   * indexed queries that do not materialise every span.
+   */
   spans: MappedSpan[];
+  /** Present on maps decoded from a native frame. */
+  table?: SpanTable;
 }
 
 export interface DocumentMeta {
@@ -107,6 +115,10 @@ export interface FileNode {
   relativePath: string;
   isDirectory: boolean;
   children: FileNode[];
+  /** Last-modified time of a file, seconds since the Unix epoch (absent for folders and when unknown). */
+  modified?: number;
+  /** File size in bytes (absent for folders). */
+  size?: number;
 }
 
 export interface WorkspaceWarning {

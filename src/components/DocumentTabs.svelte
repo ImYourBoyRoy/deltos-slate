@@ -19,6 +19,8 @@
 </script>
 
 <script lang="ts">
+  import Icon from './Icon.svelte';
+
   interface Props {
     tabs?: DocumentTabItem[];
     activeId?: string | undefined;
@@ -85,17 +87,16 @@
       <div class="tab-strip" role="tablist" aria-label="Open documents" style="display: contents" bind:this={stripElement}>
         {#each tabs as tab (tab.id)}
           <div class:active={activeId === tab.id} class="document-tab" role="presentation">
-            <button id={documentTabDomId(tab.id)} class="document-tab-main" type="button" role="tab" aria-selected={activeId === tab.id} aria-controls={activeId === tab.id ? panelId : undefined} tabindex={tabStopId === tab.id ? 0 : -1} aria-label={tab.title + (tab.dirty ? ' (unsaved changes)' : '')} onclick={() => onSelect(tab.id)} onkeydown={handleKeydown}><span class="tab-icon" aria-hidden="true"></span>{tab.title}<span class:dirty={tab.dirty} class="tab-state" aria-hidden="true">{tab.dirty ? '•' : ''}</span></button>
-            <button class="tab-close" type="button" tabindex="-1" aria-hidden="true" onclick={() => onClose(tab.id)}><span class="tab-close-glyph" aria-hidden="true"></span></button>
+            <button id={documentTabDomId(tab.id)} class="document-tab-main" type="button" role="tab" aria-selected={activeId === tab.id} aria-controls={activeId === tab.id ? panelId : undefined} tabindex={tabStopId === tab.id ? 0 : -1} title={tab.title} aria-label={tab.title + (tab.dirty ? ' (unsaved changes)' : '')} onclick={() => onSelect(tab.id)} onkeydown={handleKeydown}><span class="tab-title">{tab.title}</span><span class:dirty={tab.dirty} class="tab-state" aria-hidden="true">{tab.dirty ? '•' : ''}</span></button>
+            <button class="tab-close" type="button" tabindex="-1" aria-hidden="true" title="Close" onclick={() => onClose(tab.id)}><Icon name="close" size={12} strokeWidth={2} /></button>
           </div>
         {/each}
       </div>
-      <button class="new-tab" type="button" aria-label="Create a new document" onclick={onNew}><span class="new-tab-glyph" aria-hidden="true"></span></button>
+      <button class="new-tab" type="button" aria-label="Create a new document" title="New document" onclick={onNew}><Icon name="plus" size={16} /></button>
     </div>
   </div>
 {:else}
   <div class="document-tabs-bar empty-tabs-bar">
-    <button class="new-tab" type="button" aria-label="Create a new document" onclick={onNew}><span class="new-tab-glyph" aria-hidden="true"></span></button>
-    <span>No open documents</span>
+    <button class="new-tab" type="button" aria-label="Create a new document" title="New document" onclick={onNew}><Icon name="plus" size={16} /></button>
   </div>
 {/if}

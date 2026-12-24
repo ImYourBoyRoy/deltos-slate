@@ -44,6 +44,7 @@
 #![cfg_attr(not(mobile), allow(dead_code))]
 
 use crate::store::CommandError;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -321,6 +322,43 @@ pub(crate) fn resolve_name(
     }
 }
 
+/// User-facing refusal for a picked document that is not Markdown.
+pub(crate) const ONLY_MARKDOWN_MESSAGE: &str =
+    "Only Markdown files (.md, .markdown, .mdown, .mkdown) can be opened.";
+
+/// Strict check of a *provider display name* for the Android Markdown picker.
+///
+/// That picker has to admit `text/plain` and `application/octet-stream`
+/// documents (providers report Markdown under those types), so the MIME filter
+/// alone lets other files through. This is the real gate: the name must have a
+/// non-empty stem and end in a Markdown extension (case-insensitive). A name
+/// with no extension, a name that is only an extension, or one carrying a path
+/// separator, a control character or an invisible/bidirectional format
+/// character is refused instead of being sanitised into something acceptable.
+/// It runs before the document is opened, so a refusal reads and stages nothing.
+pub(crate) fn require_markdown_display_name(display: Option<&str>) -> Result<(), CommandError> {
+    let refuse = || CommandError::Invalid(ONLY_MARKDOWN_MESSAGE.to_owned());
+    let name = display.map(str::trim).filter(|name| !name.is_empty());
+    let Some(name) = name else {
+        return Err(refuse());
+    };
+    if name
+        .chars()
+        .any(|ch| matches!(ch, '/' | '\\') || ch.is_control() || is_invisible_format(ch))
+    {
+        return Err(refuse());
+    }
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return Err(refuse());
+    };
+    if stem.trim_matches('.').is_empty()
+        || !ImportKind::Markdown.accepts(&extension.to_ascii_lowercase())
+    {
+        return Err(refuse());
+    }
+    Ok(())
+}
+
 /// Name of the private copy that backs a Save As target. The exported file
 /// keeps whatever name the user chose in the picker; the private copy always
 /// has a Markdown extension so it opens like any document.
@@ -540,6 +578,173 @@ pub(crate) fn stage_import(
     Ok(target)
 }
 
+/// Sidecar inside an import folder: line 1 is the opaque key of the document the
+/// copy came from (its `content:` URI), line 2 the SHA-256 of the bytes imported.
+const SOURCE_RECORD: &str = ".import-source";
+
+fn digest_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+struct SourceRecord {
+    key: String,
+    sha256: String,
+}
+
+fn read_source_record(dir: &Path) -> Option<SourceRecord> {
+    let text = fs::read_to_string(dir.join(SOURCE_RECORD)).ok()?;
+    let mut lines = text.lines();
+    let key = lines.next()?.to_owned();
+    let sha256 = lines.next()?.to_owned();
+    (!key.is_empty() && sha256.len() == 64).then_some(SourceRecord { key, sha256 })
+}
+
+fn write_source_record(dir: &Path, key: &str, sha256: &str) {
+    // Best effort: without the record the next import simply makes a new copy.
+    let _ = fs::write(dir.join(SOURCE_RECORD), format!("{key}\n{sha256}\n"));
+}
+
+/// Replace `target` with `bytes` through a sibling temporary file, so a crash
+/// leaves either the old or the new content, never a mix.
+fn replace_file_atomically(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temporary = target.with_file_name(format!(".replace-{}", new_import_id()));
+    let write = || -> std::io::Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, target)
+    };
+    let result = write();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// One existing private copy, as seen while looking for a duplicate.
+struct ImportedCopy {
+    dir: PathBuf,
+    file: PathBuf,
+    modified: SystemTime,
+    record: Option<SourceRecord>,
+}
+
+fn imported_copies(local_data_dir: &Path) -> Vec<ImportedCopy> {
+    let Ok(entries) = fs::read_dir(imports_root(local_data_dir)) else {
+        return Vec::new();
+    };
+    let mut copies = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !is_import_id(name) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let dir = entry.path();
+        let Ok(children) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let files: Vec<_> = children
+            .flatten()
+            .filter(|child| {
+                child.file_type().is_ok_and(|kind| kind.is_file())
+                    && child.file_name() != SOURCE_RECORD
+                    && !child.file_name().to_string_lossy().starts_with(".replace-")
+            })
+            .collect();
+        // Only single-document folders are import copies; anything else is left alone.
+        let [only] = files.as_slice() else { continue };
+        let Ok(modified) = only.metadata().and_then(|meta| meta.modified()) else {
+            continue;
+        };
+        copies.push(ImportedCopy {
+            file: only.path(),
+            record: read_source_record(&dir),
+            dir,
+            modified,
+        });
+    }
+    // Newest first: a re-import should land on the copy the user touched last.
+    copies.sort_by_key(|copy| std::cmp::Reverse(copy.modified));
+    copies
+}
+
+/// Like [`stage_import`], but opening the same document again does not pile up
+/// another "Imported copy" (and another Recent row):
+///
+/// * a copy with the same name and byte-identical content is reused;
+/// * a copy made from the same source (`source_key`, the `content:` URI) is
+///   reused when the source has not changed since it was imported, even if the
+///   user has edited and saved the copy since (their edits are kept);
+/// * when the source changed but the copy was never edited, the copy is updated
+///   in place, unless `protected` names it (an unrestored recovery snapshot
+///   still describes its old content);
+/// * when both changed, nothing is overwritten: a new copy is made.
+pub(crate) fn stage_or_reuse_import(
+    local_data_dir: &Path,
+    source_key: Option<&str>,
+    name: &str,
+    bytes: &[u8],
+    protected: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, CommandError> {
+    let new_hash = digest_hex(bytes);
+    for copy in imported_copies(local_data_dir) {
+        let same_source = matches!(
+            (source_key, &copy.record),
+            (Some(key), Some(record)) if record.key == key
+        );
+        let same_name = copy
+            .file
+            .file_name()
+            .is_some_and(|existing| existing == name);
+        let length_matches = copy
+            .file
+            .metadata()
+            .is_ok_and(|meta| meta.len() == bytes.len() as u64);
+        let current = if (length_matches && (same_name || same_source)) || same_source {
+            fs::read(&copy.file).ok()
+        } else {
+            None
+        };
+        let Some(current) = current else { continue };
+        let reusable = if current == bytes {
+            same_name || same_source
+        } else if let Some(record) = copy.record.as_ref().filter(|_| same_source) {
+            if record.sha256 == new_hash {
+                true
+            } else if digest_hex(&current) == record.sha256 && !protected(&copy.file) {
+                if replace_file_atomically(&copy.file, bytes).is_err() {
+                    continue;
+                }
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !reusable {
+            continue;
+        }
+        if let Some(key) = source_key {
+            // Whichever branch matched, the source's current bytes are the ones just read.
+            write_source_record(&copy.dir, key, &new_hash);
+        }
+        return Ok(copy.file.canonicalize().unwrap_or(copy.file));
+    }
+    let staged = stage_import(local_data_dir, name, bytes)?;
+    if let (Some(key), Some(dir)) = (source_key, staged.parent()) {
+        write_source_record(dir, key, &new_hash);
+    }
+    Ok(staged)
+}
+
 /// Remove import folders whose newest timestamp is older than `max_age` and
 /// none of whose files is wanted by `keep` (e.g. still in Recent). Only
 /// directories named like our random ids are ever touched. Returns how many
@@ -669,6 +874,21 @@ mod platform {
         }
     }
 
+    /// Opaque identity of a selection, used to recognise the same document again.
+    fn selection_key(selected: &FilePath) -> String {
+        match selected {
+            FilePath::Url(url) => url.as_str().to_owned(),
+            FilePath::Path(path) => path.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// Private copies that an unrestored recovery snapshot still describes must not be
+    /// rewritten underneath it.
+    fn recovery_guard(app: &AppHandle) -> impl Fn(&Path) -> bool {
+        let recovery = crate::store::recovery_original_paths(app);
+        move |path| path_is_listed(path, &recovery)
+    }
+
     fn open_for_read(app: &AppHandle, selected: FilePath) -> Result<fs::File, CommandError> {
         let mut options = OpenOptions::new();
         options.read(true);
@@ -687,6 +907,34 @@ mod platform {
         kind: ImportKind,
     ) -> Result<PathBuf, CommandError> {
         let display = selection_name(app, &selected);
+        import_named(app, selected, kind, display)
+    }
+
+    /// Import a document chosen in the Android Markdown picker
+    /// (`mobile_intents::pick_markdown_document`). The picker admits generic
+    /// MIME types, so the display name (the provider's own, else the
+    /// URI-derived guess) must be a Markdown name *before* anything is opened,
+    /// read or staged; otherwise nothing is copied into `imports/`.
+    #[cfg(target_os = "android")]
+    pub(crate) fn import_picked_markdown(
+        app: &AppHandle,
+        url: Url,
+        provider_name: Option<String>,
+    ) -> Result<PathBuf, CommandError> {
+        let display = provider_name
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| url_name(app, &url));
+        require_markdown_display_name(display.as_deref())?;
+        import_named(app, FilePath::Url(url), ImportKind::Markdown, display)
+    }
+
+    fn import_named(
+        app: &AppHandle,
+        selected: FilePath,
+        kind: ImportKind,
+        display: Option<String>,
+    ) -> Result<PathBuf, CommandError> {
+        let key = selection_key(&selected);
         let file = open_for_read(app, selected)?;
         let bytes = read_bounded(file, kind.max_bytes(), kind.limit_message())?;
         let head = &bytes[..bytes.len().min(1024)];
@@ -694,7 +942,13 @@ mod platform {
         if kind == ImportKind::Markdown {
             name = refine_name(&name, &bytes[..bytes.len().min(TITLE_SCAN_BYTES)]);
         }
-        stage_import(&local_data_dir(app)?, &name, &bytes)
+        stage_or_reuse_import(
+            &local_data_dir(app)?,
+            Some(&key),
+            &name,
+            &bytes,
+            &recovery_guard(app),
+        )
     }
 
     /// Import a document another app handed to us (`ACTION_VIEW` / share). The
@@ -707,12 +961,19 @@ mod platform {
             .filter(|url| url.scheme() == "content")
             .ok_or_else(|| CommandError::Invalid("The shared item is not a document.".into()))?;
         let display = url_name(app, &url);
+        let key = url.as_str().to_owned();
         let file = open_for_read(app, FilePath::Url(url))?;
         let kind = ImportKind::Markdown;
         let bytes = read_bounded(file, kind.max_bytes(), kind.limit_message())?;
         let name = resolve_shared_name(display.as_deref(), &bytes[..bytes.len().min(1024)])?;
         let name = refine_name(&name, &bytes[..bytes.len().min(TITLE_SCAN_BYTES)]);
-        stage_import(&local_data_dir(app)?, &name, &bytes)
+        stage_or_reuse_import(
+            &local_data_dir(app)?,
+            Some(&key),
+            &name,
+            &bytes,
+            &recovery_guard(app),
+        )
     }
 
     /// Import text shared from another app as a new private Markdown document.
@@ -725,7 +986,13 @@ mod platform {
             &format!("{SHARED_TEXT_STEM}.md"),
             &text.as_bytes()[..text.len().min(TITLE_SCAN_BYTES)],
         );
-        stage_import(&local_data_dir(app)?, &name, text.as_bytes())
+        stage_or_reuse_import(
+            &local_data_dir(app)?,
+            None,
+            &name,
+            text.as_bytes(),
+            &recovery_guard(app),
+        )
     }
 
     /// Prepare a Save As: create the private target folder, remember the
@@ -827,7 +1094,7 @@ pub(crate) use platform::{
     begin_export, export_to_destination, import_selection, spawn_stale_import_cleanup,
 };
 #[cfg(target_os = "android")]
-pub(crate) use platform::{import_shared_text, import_shared_uri};
+pub(crate) use platform::{import_picked_markdown, import_shared_text, import_shared_uri};
 
 #[cfg(test)]
 mod tests {
@@ -892,6 +1159,62 @@ mod tests {
         assert_eq!(
             resolve_name(Some(r"..\..\x.md"), md, b"# x").unwrap(),
             "x.md"
+        );
+    }
+
+    #[test]
+    fn the_android_markdown_picker_accepts_only_markdown_display_names() {
+        for name in [
+            "notes.md",
+            "NOTES.MD",
+            "Read Me.Md",
+            "a.markdown",
+            "a.mdown",
+            "a.mkdown",
+            "a.MarkDown",
+            "v1.2.notes.md",
+            "my.png.md",
+            "  padded.md  ",
+            "é ü.md",
+        ] {
+            assert!(
+                require_markdown_display_name(Some(name)).is_ok(),
+                "{name:?} should be accepted"
+            );
+        }
+        for name in [
+            "photo.png",
+            "notes.txt",
+            "notes.md.txt",
+            "README",
+            "md",
+            ".md",
+            "..md",
+            "..md.png",
+            "a.md.png",
+            "notes.mdx",
+            "notes.md.",
+            "notes.md ~",
+            "../evil.md",
+            "dir/notes.md",
+            r"..\evil.md",
+            r"C:\notes.md",
+            "notes.md/",
+            "a.png/b.md",
+            "notes\u{0}.png",
+            "no\n.md",
+            "re\u{202E}dm.md",
+            "",
+            "   ",
+        ] {
+            let error = require_markdown_display_name(Some(name))
+                .expect_err(&format!("{name:?} should be refused"));
+            assert!(matches!(error, CommandError::Invalid(_)));
+            assert_eq!(error.to_string(), ONLY_MARKDOWN_MESSAGE);
+        }
+        assert_eq!(
+            require_markdown_display_name(None).unwrap_err().to_string(),
+            "Only Markdown files (.md, .markdown, .mdown, .mkdown) can be opened."
         );
     }
 
@@ -1105,6 +1428,127 @@ mod tests {
             fs::read_dir(imports_root(root.path())).unwrap().count(),
             before
         );
+    }
+
+    fn copies_in(root: &Path) -> usize {
+        fs::read_dir(imports_root(root)).map_or(0, |entries| entries.count())
+    }
+
+    fn never(_: &Path) -> bool {
+        false
+    }
+
+    #[test]
+    fn reopening_identical_content_reuses_the_private_copy() {
+        let root = tempdir().unwrap();
+        let first =
+            stage_or_reuse_import(root.path(), Some("content://m/1"), "a.md", b"one", &never)
+                .unwrap();
+        let again =
+            stage_or_reuse_import(root.path(), Some("content://m/1"), "a.md", b"one", &never)
+                .unwrap();
+        // The same bytes under another URI (a different app handing over the same file) too.
+        let other =
+            stage_or_reuse_import(root.path(), Some("content://n/9"), "a.md", b"one", &never)
+                .unwrap();
+        assert_eq!(first, again);
+        assert_eq!(first, other);
+        assert_eq!(copies_in(root.path()), 1);
+        // Shared text has no source key but still deduplicates on name and bytes.
+        let text =
+            stage_or_reuse_import(root.path(), None, "Shared text.md", b"hi", &never).unwrap();
+        let text_again =
+            stage_or_reuse_import(root.path(), None, "Shared text.md", b"hi", &never).unwrap();
+        assert_eq!(text, text_again);
+        assert_eq!(copies_in(root.path()), 2);
+    }
+
+    #[test]
+    fn different_content_or_name_stays_a_separate_copy() {
+        let root = tempdir().unwrap();
+        let first =
+            stage_or_reuse_import(root.path(), Some("content://m/1"), "a.md", b"one", &never)
+                .unwrap();
+        let other_bytes =
+            stage_or_reuse_import(root.path(), Some("content://m/2"), "a.md", b"two", &never)
+                .unwrap();
+        let other_name =
+            stage_or_reuse_import(root.path(), Some("content://m/3"), "b.md", b"one", &never)
+                .unwrap();
+        assert_ne!(first, other_bytes);
+        assert_ne!(first, other_name);
+        assert_eq!(copies_in(root.path()), 3);
+    }
+
+    #[test]
+    fn an_edited_copy_is_kept_while_its_source_is_unchanged() {
+        let root = tempdir().unwrap();
+        let key = Some("content://m/1");
+        let copy = stage_or_reuse_import(root.path(), key, "a.md", b"one", &never).unwrap();
+        fs::write(&copy, b"one, edited and saved").unwrap();
+        let again = stage_or_reuse_import(root.path(), key, "a.md", b"one", &never).unwrap();
+        assert_eq!(copy, again);
+        assert_eq!(fs::read(&again).unwrap(), b"one, edited and saved");
+        assert_eq!(copies_in(root.path()), 1);
+    }
+
+    #[test]
+    fn a_changed_source_updates_an_untouched_copy_in_place() {
+        let root = tempdir().unwrap();
+        let key = Some("content://m/1");
+        let copy = stage_or_reuse_import(root.path(), key, "a.md", b"one", &never).unwrap();
+        let updated = stage_or_reuse_import(root.path(), key, "a.md", b"one v2", &never).unwrap();
+        assert_eq!(copy, updated);
+        assert_eq!(fs::read(&updated).unwrap(), b"one v2");
+        assert_eq!(copies_in(root.path()), 1);
+        // No temporary file is left behind and the record follows the new bytes.
+        let names: Vec<_> = fs::read_dir(copy.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        let third = stage_or_reuse_import(root.path(), key, "a.md", b"one v2", &never).unwrap();
+        assert_eq!(copy, third);
+    }
+
+    #[test]
+    fn nothing_is_overwritten_when_both_sides_changed_or_recovery_needs_the_file() {
+        let root = tempdir().unwrap();
+        let key = Some("content://m/1");
+        let copy = stage_or_reuse_import(root.path(), key, "a.md", b"one", &never).unwrap();
+        fs::write(&copy, b"edited").unwrap();
+        let both = stage_or_reuse_import(root.path(), key, "a.md", b"two", &never).unwrap();
+        assert_ne!(copy, both);
+        assert_eq!(fs::read(&copy).unwrap(), b"edited");
+        assert_eq!(fs::read(&both).unwrap(), b"two");
+
+        // An unedited copy that an unrestored recovery snapshot names is not rewritten either.
+        let guarded =
+            stage_or_reuse_import(root.path(), Some("content://m/2"), "c.md", b"c1", &never)
+                .unwrap();
+        let protect = |path: &Path| path.canonicalize().is_ok_and(|path| path == guarded);
+        let fresh =
+            stage_or_reuse_import(root.path(), Some("content://m/2"), "c.md", b"c2", &protect)
+                .unwrap();
+        assert_ne!(guarded, fresh);
+        assert_eq!(fs::read(&guarded).unwrap(), b"c1");
+        assert_eq!(fs::read(&fresh).unwrap(), b"c2");
+    }
+
+    #[test]
+    fn folders_that_are_not_single_import_copies_are_never_reused_or_touched() {
+        let root = tempdir().unwrap();
+        let foreign = imports_root(root.path()).join("keep-me");
+        fs::create_dir_all(&foreign).unwrap();
+        fs::write(foreign.join("a.md"), b"one").unwrap();
+        let multi = imports_root(root.path()).join(new_import_id());
+        fs::create_dir_all(&multi).unwrap();
+        fs::write(multi.join("a.md"), b"one").unwrap();
+        fs::write(multi.join("b.md"), b"two").unwrap();
+        let staged = stage_or_reuse_import(root.path(), None, "a.md", b"one", &never).unwrap();
+        assert!(!staged.starts_with(&foreign) && !staged.starts_with(&multi));
+        assert_eq!(fs::read(foreign.join("a.md")).unwrap(), b"one");
     }
 
     #[test]

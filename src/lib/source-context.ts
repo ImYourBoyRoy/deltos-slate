@@ -1,6 +1,7 @@
 import { visualMapResolutionForMatch } from './find';
 import { buildSourceSelectionIndex } from './source-selection-index';
-import { sourceSelectionForSpan } from './source-map';
+import { mappedSpanForId, sourceSelectionForSpan } from './source-map';
+import { spansOfKinds } from './span-table';
 import type { SourceMap } from './types';
 
 export interface SourceSelectionRange {
@@ -67,8 +68,7 @@ export function sourceContextTargetAtPosition(
   if (!Number.isInteger(from) || !Number.isInteger(to)
     || from < 0 || to < from || to > source.length) return null;
   const pointEnd = to > from ? to : Math.min(source.length, from + 1);
-  const mappedTargets = sourceMap.spans
-    .filter((span) => span.kind === 'link' || span.kind === 'image')
+  const mappedTargets = spansOfKinds(sourceMap, (kind) => kind === 'link' || kind === 'image')
     .map((span) => {
       const selection = sourceSelectionForSpan(source, sourceMap, span.mapId, sourceMap.sourceHash);
       if (!selection || selection.to <= from || selection.from >= pointEnd) return null;
@@ -98,7 +98,7 @@ export function sourceContextTargetAtPosition(
     }
   }
 
-  const owner = syntheticSpan ?? sourceMap.spans.find((span) => span.mapId === ownerMapId);
+  const owner = syntheticSpan ?? mappedSpanForId(sourceMap, ownerMapId);
   if (!owner || !['html_block', 'html_inline', 'html_layout_table'].includes(owner.kind)) return null;
   const ownerSelection = sourceSelectionForSpan(source, sourceMap, owner.mapId, sourceMap.sourceHash);
   if (!ownerSelection) return null;

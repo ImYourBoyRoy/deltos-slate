@@ -1,0 +1,197 @@
+/*
+ * Library: pinned files, tree sort menu, Recent groups and Quick Open.
+ * Layout-agnostic rules apply everywhere; phone rules are scoped to
+ * :root[data-layout='compact'|'short'] and need review by the phone owner.
+ */
+
+/* Quick Open is a native <dialog>; like dialog.css, its panel rules are unlayered. */
+dialog.app-dialog.quick-open {
+  width: min(620px, calc(100vw - 48px));
+  margin-block: 12vh auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl, 12px);
+  box-shadow: var(--shadow-dialog, 0 24px 64px rgba(0, 0, 0, .3));
+  overflow: hidden;
+}
+dialog.app-dialog.quick-open[open] { display: flex; flex-direction: column; animation: chrome-pop var(--dur, 160ms) var(--ease-out, ease-out); }
+:root[data-layout='compact'] dialog.app-dialog.quick-open,
+:root[data-layout='short'] dialog.app-dialog.quick-open {
+  width: calc(100vw - 16px);
+  max-width: none;
+  margin-block-start: max(8px, env(safe-area-inset-top, 0px));
+}
+
+@layer utilities {
+  /* ---------- Quick Open rows ---------- */
+  .quick-open-list { max-height: min(420px, 52vh); overflow: auto; }
+  .palette-list .quick-open-option { display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-height: 44px; }
+  .quick-open-icon { display: grid; flex: none; place-items: center; width: 20px; color: var(--faint); }
+  .quick-open-option[aria-selected='true'] .quick-open-icon { color: var(--accent-strong); }
+  .quick-open-copy { display: grid; flex: 1 1 auto; min-width: 0; gap: 1px; text-align: start; }
+  .quick-open-name { overflow: hidden; color: var(--text); font-size: .875rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .quick-open-detail { overflow: hidden; color: var(--muted); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
+  .quick-open-kind { flex: none; color: var(--muted); font-size: .75rem; }
+  /* The matched characters are bold and underlined, so they never rely on colour alone. */
+  .quick-open-hit { background: transparent; color: var(--heading); font-weight: 700; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 2px; }
+  .quick-open-option.missing { opacity: .65; }
+  :root[data-layout='compact'] .palette-list .quick-open-option,
+  :root[data-layout='short'] .palette-list .quick-open-option { min-height: 52px; }
+
+  /* ---------- Pin star on file-tree rows (a pointer shortcut; Alt+P is the keyboard route) ---------- */
+  .tree-row .pin-toggle {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin-inline-start: auto;
+    border-radius: 4px;
+    color: var(--faint);
+    opacity: 0;
+    cursor: pointer;
+  }
+  .tree-row:hover .pin-toggle,
+  .tree-row:focus-visible .pin-toggle,
+  .tree-row .pin-toggle.pinned { opacity: 1; }
+  .tree-row .pin-toggle:hover { color: var(--text); background: var(--hover); }
+  .tree-row .pin-toggle.pinned { color: var(--accent-strong); }
+  .tree-row .pin-toggle.pinned svg { fill: currentColor; }
+  @media (hover: none) {
+    .tree-row .pin-toggle { opacity: .55; }
+    .tree-row .pin-toggle.pinned { opacity: 1; }
+  }
+  :root[data-layout='compact'] .tree-row .pin-toggle,
+  :root[data-layout='short'] .tree-row .pin-toggle { width: 44px; height: 44px; margin-block: -10px; margin-inline-end: -8px; }
+
+  /* ---------- Sort menu ---------- */
+  .sort-menu-wrap { position: relative; display: inline-flex; }
+  .sort-menu {
+    position: absolute;
+    inset-block-start: calc(100% + 4px);
+    inset-inline-end: 0;
+    z-index: 30;
+    min-width: 188px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    box-shadow: var(--shadow-menu, 0 8px 28px rgba(0, 0, 0, .2));
+  }
+  .sort-menu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 32px;
+    padding: 0 10px 0 6px;
+    border: 0;
+    border-radius: 6px;
+    color: var(--text);
+    background: transparent;
+    font: inherit;
+    font-size: .8125rem;
+    text-align: start;
+    cursor: pointer;
+  }
+  .sort-menu button:hover { background: var(--hover); }
+  .sort-menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .sort-check { display: grid; flex: none; place-items: center; width: 16px; color: var(--accent-strong); }
+  .sort-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+  :root[data-layout='compact'] .sort-menu button,
+  :root[data-layout='short'] .sort-menu button { min-height: 44px; font-size: 1rem; }
+  @media (forced-colors: active) {
+    .sort-menu { border-color: CanvasText; }
+    .sort-menu button:focus-visible { outline-color: Highlight; }
+  }
+
+  /* ---------- Recent: Pinned group, pin buttons, stale pins ---------- */
+  .recent-group-title { padding: 8px 8px 2px; color: var(--muted); font-size: .75rem; font-weight: 600; }
+  .recent-sidebar-pin { opacity: 0; color: var(--faint); }
+  .recent-sidebar-row:hover .recent-sidebar-pin,
+  .recent-sidebar-row:focus-within .recent-sidebar-pin,
+  .recent-sidebar-pin:focus-visible,
+  .recent-sidebar-pin.pinned { opacity: 1; }
+  .recent-sidebar-pin.pinned { color: var(--accent-strong); }
+  .recent-sidebar-pin.pinned svg { fill: currentColor; }
+  .recent-sidebar-row.missing .recent-sidebar-copy strong { color: var(--muted); font-weight: 400; }
+  .recent-missing { font-style: italic; }
+  .recent-show-all {
+    display: block;
+    margin: 4px 8px 0;
+    padding: 4px 0;
+    border: 0;
+    color: var(--accent-strong);
+    background: transparent;
+    font: inherit;
+    font-size: .8125rem;
+    text-align: start;
+    cursor: pointer;
+  }
+  .recent-show-all:hover { text-decoration: underline; }
+  .recent-show-all:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  @media (hover: none) {
+    .recent-sidebar-pin { opacity: 1; }
+  }
+  :root[data-layout='compact'] .recent-show-all,
+  :root[data-layout='short'] .recent-show-all { min-height: 44px; padding-inline: 4px; font-size: .9375rem; }
+  :root[data-layout='compact'] .recent-group-title,
+  :root[data-layout='short'] .recent-group-title { padding-block-start: 14px; font-size: .8125rem; }
+
+  /* Phone sheet: the pin sits between the row and its remove button, with the same 48px touch target. */
+  :root[data-layout='compact'] .recent-sheet-pin,
+  :root[data-layout='short'] .recent-sheet-pin {
+    display: grid;
+    flex: none;
+    align-self: center;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    color: var(--muted);
+    background: transparent;
+    cursor: pointer;
+  }
+  :root[data-layout='compact'] .recent-sheet-pin.pinned,
+  :root[data-layout='short'] .recent-sheet-pin.pinned { color: var(--accent-strong); }
+  :root[data-layout='compact'] .recent-sheet-pin.pinned svg,
+  :root[data-layout='short'] .recent-sheet-pin.pinned svg { fill: currentColor; }
+  :root[data-layout='compact'] .recent-sheet-pin:active,
+  :root[data-layout='short'] .recent-sheet-pin:active { background: var(--hover); }
+  :root[data-layout='compact'] :is(.recent-sidebar-pin, .recent-sidebar-remove),
+  :root[data-layout='short'] :is(.recent-sidebar-pin, .recent-sidebar-remove) { min-width: 44px; min-height: 44px; }
+  /* Desktop dialog rows. */
+  .recent-pin { align-self: center; flex: 0 0 auto; color: var(--faint); }
+  .recent-list-pinned { padding-block-end: 0; }
+  .recent-pin.pinned { color: var(--accent-strong); }
+  .recent-pin.pinned svg { fill: currentColor; }
+
+  /* The dialog and phone sheet lists share these row hooks. */
+  .recent-item.missing .recent-name, .recent-sheet-row.missing .recent-sheet-name { color: var(--muted); }
+}
+
+/* Windowed lists (outline, links, issues, backlinks of long documents). */
+@layer utilities {
+  .windowed-list, .windowed-rows { display: block; }
+  .windowed-spacer { pointer-events: none; }
+  /* Rows in a windowed list keep the look the phone sheet gives direct children of the panel. */
+  :root[data-layout='compact'] .windowed-item > button.backlink-row,
+  :root[data-layout='short'] .windowed-item > button.backlink-row {
+    display: block;
+    width: 100%;
+    min-height: var(--row-height);
+    padding: 8px 16px;
+    border: 0;
+    color: var(--text);
+    background: transparent;
+    text-align: start;
+  }
+  :root[data-layout='compact'] .windowed-item > button.backlink-row small,
+  :root[data-layout='short'] .windowed-item > button.backlink-row small { display: block; margin-block-start: 2px; color: var(--muted); font-size: .75rem; }
+}
+
+/* The Inspect panel body fills the sidebar below its tabs, so a long outline, link or issue list scrolls inside it (the phone layout already does this). */
+@layer utilities {
+  .right-sidebar > [role='tabpanel'] { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+}

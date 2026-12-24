@@ -5,7 +5,9 @@ vi.mock('@tauri-apps/api/core', () => core);
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 
 import { defined } from '../test-support';
-import { readImportGrant, saveClipboardImage } from './ipc';
+import { lintDocumentReferences, openDocumentGrant, readDocument, readImportGrant, renderSource, saveClipboardImage } from './ipc';
+import { encodeOpenedDocumentFrame, encodeRenderedSourceFrame } from './rendered-frame';
+import type { MappedSpan, OpenedDocument, RenderedSource } from './types';
 
 describe('binary IPC wrappers', () => {
   beforeEach(() => core.invoke.mockReset());
@@ -38,5 +40,64 @@ describe('binary IPC wrappers', () => {
     const bytes = await readImportGrant('token');
     expect(bytes).toBeInstanceOf(Uint8Array);
     expect(new TextDecoder().decode(bytes)).toBe('hi');
+  });
+});
+
+describe('rendered-output frames', () => {
+  beforeEach(() => core.invoke.mockReset());
+  const spans: MappedSpan[] = [
+    { mapId: 'map-paragraph-0-5-0', kind: 'paragraph', sourceByteStart: 0, sourceByteEnd: 5, attrs: {} },
+    { mapId: 'map-link-1-4-0', kind: 'link', sourceByteStart: 1, sourceByteEnd: 4, attrs: { target: 'a.md' } },
+    { mapId: 'map-image-6-9-0', kind: 'image', sourceByteStart: 6, sourceByteEnd: 9, attrs: { src: 'p.png' } },
+  ];
+  const rendered: RenderedSource = {
+    html: '<p data-sourcepos="1:1-1:5">hello</p>',
+    headings: [],
+    links: [],
+    issues: [],
+    sourceMap: { version: 1, sourceHash: 'h', spans },
+  };
+  const opened: OpenedDocument = {
+    ...rendered,
+    id: 'doc',
+    title: 'T',
+    source: 'hello',
+    revision: 'r',
+    meta: { path: 'a.md', fileName: 'a.md', bytes: 5, encoding: 'UTF-8', lineEnding: 'LF', finalNewline: false, profile: 'github' },
+  };
+  const asBuffer = (bytes: Uint8Array) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+
+  it('decodes binary open and render responses into the usual document shapes', async () => {
+    core.invoke.mockResolvedValueOnce(asBuffer(encodeOpenedDocumentFrame(opened)));
+    const document = await openDocumentGrant('token');
+    expect(document.source).toBe('hello');
+    expect(document.html).toBe(rendered.html);
+    expect(document.sourceMap.spans).toEqual(spans);
+
+    core.invoke.mockResolvedValueOnce(asBuffer(encodeRenderedSourceFrame(rendered)));
+    const next = await renderSource('hello');
+    expect(next.sourceMap.spans).toEqual(spans);
+    expect('source' in next).toBe(false);
+  });
+
+  it('still accepts JSON-shaped results from simulated IPC', async () => {
+    core.invoke.mockResolvedValueOnce(opened);
+    expect(await readDocument('doc')).toBe(opened);
+  });
+
+  it('rejects a frame from a newer native build with a clear error', async () => {
+    const bytes = encodeOpenedDocumentFrame(opened);
+    bytes[4] = 9;
+    core.invoke.mockResolvedValueOnce(asBuffer(bytes));
+    await expect(openDocumentGrant('token')).rejects.toThrow(/Unsupported rendered frame version 9/);
+  });
+
+  it('sends only link and image spans for the reference lint', async () => {
+    core.invoke.mockResolvedValueOnce([]);
+    await lintDocumentReferences('doc', opened.sourceMap, 'github', 'githubReadme');
+    const [, payload] = defined(core.invoke.mock.calls[0], 'invoke call');
+    const sent = (payload as { sourceMap: { spans: MappedSpan[] } }).sourceMap;
+    expect(sent.spans.map((span) => span.kind)).toEqual(['link', 'image']);
+    expect(JSON.parse(JSON.stringify(sent)).spans).toHaveLength(2);
   });
 });

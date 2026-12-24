@@ -1,8 +1,13 @@
 <script lang="ts">
   import { useAppSettings } from '../lib/app-settings.svelte';
-  import type { CompatibilityTarget, MarkdownProfile, Theme } from '../lib/types';
+  import { library } from '../lib/library.svelte';
+  import type { CompatibilityTarget, MarkdownProfile } from '../lib/types';
+  import type { OpenDocumentsIn } from '../lib/layout-policy';
   import type { StartupViewPreference } from '../lib/view-mode';
   import Dialog from './Dialog.svelte';
+  import Icon from './Icon.svelte';
+  import ReadingSettings from './ReadingSettings.svelte';
+  import ThemePicker from './ThemePicker.svelte';
 
   interface Props {
     hasActiveDocument: boolean;
@@ -34,18 +39,22 @@
 </script>
 
 <Dialog id="settings-dialog" class="settings-modal" label="Settings" {onClose}>
-  <div class="settings-header"><div><span class="eyebrow">Preferences</span><h2>Settings</h2></div><button id="settings-close" class="icon-button" type="button" aria-label="Close settings" data-autofocus onclick={onClose}><span class="settings-close-glyph" aria-hidden="true"></span></button></div>
+  <div class="settings-header"><h2>Settings</h2><button id="settings-close" class="icon-button" type="button" aria-label="Close settings" data-autofocus onclick={onClose}><Icon name="close" size={16} /></button></div>
+  <div class="settings-section settings-appearance"><h3 id="theme-heading">Theme</h3><p>Choose how the app looks. System follows your device’s light or dark setting.</p><ThemePicker /></div>
+  <div class="settings-section settings-reading"><h3 id="reading-heading">Reading</h3><p>How rendered documents are set. Changes apply to every open document.</p><ReadingSettings /></div>
   <div class="settings-grid">
-    <label for="theme-setting">Theme<select id="theme-setting" value={settings.theme} onchange={(event) => settings.setTheme(event.currentTarget.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-    <label for="startup-view-setting">Startup view<select id="startup-view-setting" value={settings.startupView} onchange={(event) => settings.setStartupView(event.currentTarget.value as StartupViewPreference)}><option value="remember">Remember last used</option><option value="rendered">Always Rendered</option><option value="source">Always Source</option><option value="split">Always Split</option></select><small>Used when Markdown Desktop launches. You can still switch views any time during a session.</small></label>
+    <label for="open-in-setting">Open documents in<select id="open-in-setting" value={settings.openIn} onchange={(event) => settings.setOpenIn(event.currentTarget.value as OpenDocumentsIn)}><option value="reading">Reading view</option><option value="editing">Editing view</option></select></label>
+    <label for="startup-view-setting">Startup view<select id="startup-view-setting" value={settings.startupView} onchange={(event) => settings.setStartupView(event.currentTarget.value as StartupViewPreference)}><option value="remember">Remember last used</option><option value="rendered">Always Rendered</option><option value="source">Always Raw</option><option value="split">Always Split</option></select><small>Used when Markdown Desktop launches. You can still switch views any time during a session.</small></label>
     <label for="profile-setting">Editor profile<select id="profile-setting" value={settings.profile} onchange={(event) => settings.setProfile(event.currentTarget.value as MarkdownProfile)}><option value="github">GitHub</option><option value="extended">Extended</option><option value="commonmarkStrict">CommonMark Strict</option></select><small>Controls local parsing, preview, and the current authoring affordances.</small></label>
     <label for="compatibility-target-setting">Check against<select id="compatibility-target-setting" value={settings.compatibilityTarget} onchange={(event) => onCompatibilityTargetChange(event.currentTarget.value as CompatibilityTarget)}><option value="githubReadme">GitHub README (advisory)</option><option value="none">None</option></select><small>Advisory only. It does not change rendering, editing, or saving.</small></label>
     <label for="spellcheck-setting">Spell check<select id="spellcheck-setting" value={settings.spellcheck ? 'enabled' : 'disabled'} onchange={(event) => settings.setSpellcheck(event.currentTarget.value === 'enabled')}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><small>Uses the platform WebView dictionary for editable text. Turn it off for sensitive text or when the operating system dictionary is unavailable.</small></label>
+    <label for="reader-keys-setting">Reader keyboard shortcuts<select id="reader-keys-setting" value={settings.readerKeys ? 'enabled' : 'disabled'} onchange={(event) => settings.setReaderKeys(event.currentTarget.value === 'enabled')}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><small>Single keys in the reading view: Space and Shift+Space to page, J and K to scroll, [ and ] for headings, / to find, O for the outline. They never act while you type. Press ? in the reader for the full list.</small></label>
+    <label for="reopen-workspace-setting">Reopen last folder on launch<select id="reopen-workspace-setting" value={library.reopenWorkspace ? 'enabled' : 'disabled'} onchange={(event) => library.setReopenWorkspace(event.currentTarget.value === 'enabled')}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><small>When Markdown Desktop starts without a file to open, it brings back the folder you were last in. If that folder is no longer available you simply see the welcome screen.</small></label>
     <label for="remote-media-setting">Remote media<select id="remote-media-setting" value={settings.remoteImages ? 'enabled' : 'disabled'} onchange={(event) => onRemoteImagesChange(event.currentTarget.value === 'enabled')}><option value="enabled">Enabled with safe fetch policy</option><option value="disabled">Disabled</option></select><small>Controls remote images, direct video files, and provider embeds. Nothing is fetched until the rendered item is near the viewport.</small></label>
     <label for="scan-depth-setting">Folder scan depth<input id="scan-depth-setting" type="number" min="1" max="12" value={settings.scanDepth} oninput={(event) => onScanDepthChange(Number(event.currentTarget.value))} /></label>
     <label for="asset-folder-setting">Default asset folder<input id="asset-folder-setting" value={settings.assetFolder} oninput={(event) => settings.setAssetFolder(event.currentTarget.value)} /><small>Document-relative, for example <code>assets</code> or <code>docs/media</code>. Images are copied or linked into this folder when you add them from the desktop app.</small></label>
   </div>
   <div class="settings-section"><h3>Assets</h3><p>Consolidate resolvable local image references into the document-relative asset folder. Files are copied, never moved or deleted; missing and skipped references are reported in the status bar.</p><button type="button" class="secondary-button" disabled={!hasActiveDocument || consolidatingAssets} onclick={onConsolidate}>{consolidatingAssets ? 'Consolidating…' : 'Consolidate referenced images'}</button></div>
-  <div class="settings-section"><h3>Integration</h3><p>The installer registers Markdown Desktop for .md, .markdown, .mdown, and .mkdown. Defaults change only after you approve — on Windows in Settings, on macOS and Linux after you confirm here.</p><button type="button" class="secondary-button" onclick={onMakeDefault}>Make Default Markdown App…</button></div>
+  <div class="settings-section settings-desktop-only"><h3>Integration</h3><p>The installer registers Markdown Desktop for .md, .markdown, .mdown, and .mkdown. Defaults change only after you approve — on Windows in Settings, on macOS and Linux after you confirm here.</p><button type="button" class="secondary-button" onclick={onMakeDefault}>Make Default Markdown App…</button></div>
   <div class="settings-section"><h3>Privacy &amp; security</h3><p>Markdown is parsed and sanitized in the Rust core. No document content is loaded as an internal web page and no generic filesystem or shell capability is exposed to the UI.</p></div>
 </Dialog>

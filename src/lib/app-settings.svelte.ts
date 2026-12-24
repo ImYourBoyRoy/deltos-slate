@@ -4,15 +4,20 @@ import {
   persistAssetFolderSetting,
   persistCompatibilityTarget,
   persistEditingEnabledSetting,
+  persistOpenDocumentsInSetting,
+  persistThemeSetting,
+  readThemeSetting,
 } from './app-settings';
 import { assetFolderSetting } from './asset-path';
 import { readBrowserSetting, writeBrowserSetting } from './browser-settings';
 import { clampScanDepth } from './invoke-error';
+import { normalizeOpenDocumentsIn, type OpenDocumentsIn } from './layout-policy';
+import { readingPrefs } from './reading-prefs.svelte';
 import { defaultSpellcheckLocale, SPELLCHECK_SETTING_KEY } from './spellcheck';
-import type { CompatibilityTarget, MarkdownProfile, Theme } from './types';
+import { applyTheme, normalizeThemeId, THEME_MIRROR_KEY, type ThemeId } from './themes';
+import type { CompatibilityTarget, MarkdownProfile } from './types';
 import { normalizeStartupViewPreference, type StartupViewPreference } from './view-mode';
 
-const THEME_KEY = 'markdown-native-theme';
 const STARTUP_VIEW_KEY = 'markdown-native-startup-view';
 const PROFILE_KEY = 'markdown-native-profile';
 const COMPATIBILITY_KEY = 'markdown-native-compatibility-target';
@@ -20,6 +25,8 @@ const REMOTE_IMAGES_KEY = 'markdown-native-remote-images';
 const ASSET_FOLDER_KEY = 'markdown-native-asset-folder';
 const SCAN_DEPTH_KEY = 'markdown-native-scan-depth';
 const EDITING_KEY = 'markdown-native-editing';
+const READER_KEYS_KEY = 'markdown-native-reader-keys';
+const OPEN_IN_KEY = 'markdown-native-open-in';
 
 export function profileFromSetting(value: string | null): MarkdownProfile {
   return value === 'extended' || value === 'commonmarkStrict' ? value : 'github';
@@ -37,7 +44,8 @@ export function compatibilityTargetFromSetting(value: string | null): Compatibil
  * browser value can never overwrite a newer native one.
  */
 export class AppSettingsStore {
-  theme = $state<Theme>((readBrowserSetting(THEME_KEY) as Theme) || 'system');
+  /** Chosen theme id (`system` follows the OS). Legacy `light`/`dark` values migrate to `paper`/`ink`. */
+  theme = $state<ThemeId>(normalizeThemeId(readBrowserSetting(THEME_MIRROR_KEY)));
   startupView = $state<StartupViewPreference>(normalizeStartupViewPreference(readBrowserSetting(STARTUP_VIEW_KEY)));
   profile = $state<MarkdownProfile>(profileFromSetting(readBrowserSetting(PROFILE_KEY)));
   compatibilityTarget = $state<CompatibilityTarget>(compatibilityTargetFromSetting(readBrowserSetting(COMPATIBILITY_KEY)));
@@ -45,24 +53,50 @@ export class AppSettingsStore {
   spellcheck = $state(readBrowserSetting(SPELLCHECK_SETTING_KEY) !== 'false');
   assetFolder = $state(assetFolderSetting(readBrowserSetting(ASSET_FOLDER_KEY)));
   scanDepth = $state(clampScanDepth(Number(readBrowserSetting(SCAN_DEPTH_KEY) || '3')));
-  /** Visual editing on/off. Opening a document turns it on without persisting. */
-  editing = $state(readBrowserSetting(EDITING_KEY) !== 'false');
+  /** Single-key reader shortcuts (Space, J, K, [ ], /, O ...); WCAG 2.1.4 lets users turn them off. */
+  readerKeys = $state(readBrowserSetting(READER_KEYS_KEY) !== 'false');
+  /** Where opened documents start. Reader-first: reading unless the user chose editing. */
+  openIn = $state<OpenDocumentsIn>(normalizeOpenDocumentsIn(readBrowserSetting(OPEN_IN_KEY)));
+  /** Visual editing on/off. Starts on only when documents are set to open in editing. */
+  editing = $state(normalizeOpenDocumentsIn(readBrowserSetting(OPEN_IN_KEY)) === 'editing' && readBrowserSetting(EDITING_KEY) !== 'false');
   /** False until the native store has been read (always true in a browser). */
   nativeReady = $state(!isTauri);
   readonly spellcheckLocale = defaultSpellcheckLocale();
+  private themeTouched = false;
 
   constructor() {
-    this.applyTheme();
+    applyTheme(this.theme);
+    void this.hydrateAppearance();
   }
 
-  private applyTheme(): void {
-    if (typeof document !== 'undefined') document.documentElement.dataset.theme = this.theme;
+  /**
+   * Native settings are authoritative for appearance. The localStorage mirror
+   * already painted the right theme and reading preferences; this reconciles
+   * them with the stored values without overriding a choice made this session.
+   */
+  private async hydrateAppearance(): Promise<void> {
+    try {
+      const saved = await readThemeSetting();
+      if (!this.themeTouched) {
+        if (saved) this.adoptTheme(saved);
+        else if (this.theme !== 'system') persistThemeSetting(this.theme);
+      }
+      await readingPrefs.hydrate();
+    } catch {
+      // Appearance falls back to the mirror; settings failures never block the editor.
+    }
   }
 
-  setTheme(theme: Theme): void {
+  private adoptTheme(theme: ThemeId): void {
     this.theme = theme;
-    this.applyTheme();
-    writeBrowserSetting(THEME_KEY, theme);
+    applyTheme(theme);
+    writeBrowserSetting(THEME_MIRROR_KEY, theme);
+  }
+
+  setTheme(theme: ThemeId): void {
+    this.themeTouched = true;
+    this.adoptTheme(normalizeThemeId(theme));
+    persistThemeSetting(this.theme);
   }
 
   setStartupView(preference: StartupViewPreference): void {
@@ -97,11 +131,22 @@ export class AppSettingsStore {
     if (this.nativeReady) persistAssetFolderSetting(normalized);
   }
 
+  setReaderKeys(enabled: boolean): void {
+    this.readerKeys = enabled;
+    writeBrowserSetting(READER_KEYS_KEY, String(enabled));
+  }
+
   setScanDepth(depth: number): number {
     const clamped = clampScanDepth(depth);
     this.scanDepth = clamped;
     writeBrowserSetting(SCAN_DEPTH_KEY, String(clamped));
     return clamped;
+  }
+
+  setOpenIn(value: OpenDocumentsIn): void {
+    this.openIn = normalizeOpenDocumentsIn(value);
+    writeBrowserSetting(OPEN_IN_KEY, this.openIn);
+    if (this.nativeReady) persistOpenDocumentsInSetting(this.openIn);
   }
 
   /** User toggled editing: remember it across launches. */
@@ -116,10 +161,17 @@ export class AppSettingsStore {
     assetFolder: string;
     compatibilityTarget: CompatibilityTarget;
     editingEnabled?: boolean | undefined;
+    openIn?: OpenDocumentsIn | undefined;
   }): void {
     this.assetFolder = values.assetFolder;
     this.compatibilityTarget = values.compatibilityTarget;
-    if (typeof values.editingEnabled === 'boolean') {
+    if (values.openIn) {
+      this.openIn = values.openIn;
+      writeBrowserSetting(OPEN_IN_KEY, values.openIn);
+    }
+    if (this.openIn === 'reading') {
+      this.editing = false;
+    } else if (typeof values.editingEnabled === 'boolean') {
       this.editing = values.editingEnabled;
       writeBrowserSetting(EDITING_KEY, values.editingEnabled ? 'true' : 'false');
     }

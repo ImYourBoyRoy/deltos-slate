@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DIALOG_STACK_CONTEXT, DialogStack } from '../lib/dialog-stack.svelte';
 import { layout } from '../lib/layout-policy.svelte';
+import { library } from '../lib/library.svelte';
 import RecentDocuments from './RecentDocuments.svelte';
 
 const IMPORT_ID = '0123456789abcdef0123456789abcdef';
@@ -71,5 +72,29 @@ describe('RecentDocuments on phones', () => {
     expect(screen.getByText('No recent documents yet.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Clear history' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Open file' })).toBeTruthy();
+  });
+});
+
+describe('RecentDocuments pinned group', () => {
+  it('lists pins first, keeps a stale pin removable but unopenable, and offers Show all past eight', async () => {
+    library.pinned = [{ path: NORMAL, exists: true }, { path: 'C:\\Docs\\Missing.md', exists: false }];
+    const many = Array.from({ length: 11 }, (_, index) => `C:\\Docs\\n${index}.md`);
+    const props = renderRecent([NORMAL, ...many]);
+    expect(screen.getByRole('group', { name: 'Pinned Markdown files' }).textContent).toContain('README.md');
+    expect((screen.getByRole('button', { name: /^Missing\.md/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Unpin README.md' }).getAttribute('aria-pressed')).toBe('true');
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove Missing.md from pinned files' }));
+    expect(props.onRemove).not.toHaveBeenCalled();
+    library.pinned = [];
+  });
+
+  it('shows eight recents on phones with a Show all control', async () => {
+    layout.kind = 'compact';
+    const many = Array.from({ length: 11 }, (_, index) => `C:\\Docs\\n${index}.md`);
+    renderRecent(many);
+    expect(screen.getAllByRole('button', { name: /^Remove n\d+ from recent files$/ })).toHaveLength(8);
+    await fireEvent.click(screen.getByRole('button', { name: 'Show all 11' }));
+    expect(screen.getAllByRole('button', { name: /^Remove n\d+ from recent files$/ })).toHaveLength(11);
+    library.showAllRecent = false;
   });
 });

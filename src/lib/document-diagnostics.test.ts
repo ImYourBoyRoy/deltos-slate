@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeMarkdown, applyIssueFix, mergeFilesystemIssues, mergeLocalIssues } from './document-diagnostics';
+import { createPace } from './cooperative';
+import { analyzeMarkdown, analyzeMarkdownAsync, applyIssueFix, mergeFilesystemIssues, mergeLocalIssues } from './document-diagnostics';
 import type { Issue } from './types';
 
 const issue = (code: string): Issue => ({ code, severity: 'warning', title: code, detail: '' });
@@ -52,5 +53,56 @@ describe('local Markdown diagnostics', () => {
     expect(result?.source).toBe('```ts\nconst value = 1;\n```');
     expect(result?.selection.from).toBe(result?.source.length);
     expect(issue && applyIssueFix(source, issue, 'stale')).toBeNull();
+  });
+});
+
+describe('diagnostics on large documents', () => {
+  it('caps the issue count without building the skipped issues', () => {
+    // 5,000 duplicate headings: only the first 100 duplicates may cost a source-map lookup.
+    const source = Array.from({ length: 5_000 }, () => '# Same\n\n').join('');
+    const issues = analyzeMarkdown(source, 'github');
+    expect(issues).toHaveLength(100);
+    expect(issues[0]?.code).toBe('markdown.heading-duplicate.3');
+    expect(issues[99]?.code).toBe('markdown.heading-duplicate.201');
+  });
+
+  it('keeps UTF-8 byte offsets and enclosing map ids exact for multibyte text', () => {
+    const source = '# Ünïcode 🎉\n\n# Ünïcode 🎉\n';
+    const encoder = new TextEncoder();
+    const secondHeadingStart = encoder.encode('# Ünïcode 🎉\n\n').byteLength;
+    const secondHeadingEnd = secondHeadingStart + encoder.encode('# Ünïcode 🎉').byteLength;
+    const sourceMap = {
+      version: 1,
+      sourceHash: 'sha256:x',
+      spans: [
+        { mapId: 'doc', kind: 'document', sourceByteStart: 0, sourceByteEnd: encoder.encode(source).byteLength, attrs: {} },
+        { mapId: 'h2', kind: 'heading', sourceByteStart: secondHeadingStart, sourceByteEnd: secondHeadingEnd, attrs: {} },
+      ],
+    };
+    const [issue] = analyzeMarkdown(source, 'github', sourceMap);
+    expect(issue?.sourceByteStart).toBe(secondHeadingStart);
+    expect(issue?.sourceByteEnd).toBe(secondHeadingEnd);
+    expect(issue?.mapId).toBe('h2');
+  });
+});
+
+describe('time-sliced diagnostics', () => {
+  const source = `${Array.from({ length: 4_000 }, (_, index) => `# Same\n\n![](a${index}.png)\n\n`).join('')}\`\`\`js\nopen\n`;
+
+  it('returns exactly the synchronous issues and really yields on a large document', async () => {
+    let tick = 0;
+    let yields = 0;
+    const pace = createPace({ now: () => { tick += 1; return tick; }, yieldToMain: async () => { yields += 1; }, inputPending: () => false }, 5);
+    const expected = analyzeMarkdown(source, 'github');
+    const sliced = await analyzeMarkdownAsync(source, 'github', undefined, pace, () => true);
+    expect(sliced).toEqual(expected);
+    expect(expected).toHaveLength(100);
+    expect(yields).toBeGreaterThan(10);
+  });
+
+  it('stops scanning when the revision is superseded', async () => {
+    let calls = 0;
+    const pace = createPace({ now: () => { calls += 1; return 1_000 * calls; }, yieldToMain: async () => undefined, inputPending: () => false }, 5);
+    expect(await analyzeMarkdownAsync(source, 'github', undefined, pace, () => false)).toBeUndefined();
   });
 });

@@ -1,12 +1,12 @@
 /*
  * Phone shell chrome for BOTH orientations: <html data-layout="compact|short">.
  *
- *   app bar     56px portrait / 48px landscape   [menu] title+subtitle [search] [edit/done] [more]
- *   document    fills; owns its scroll
- *   bottom bar  52px / 48px                      Render | Source (| Split) + one transient status line
+ *   app bar     56px portrait / 48px landscape   [menu] title+subtitle [save] [search] [Rendered/Raw] [edit/done]
+ *   document    fills; owns its scroll (the whole height below the app bar)
+ *   bottom bar  0px: no chrome of its own, it only anchors the transient status snackbar
  *
- * plus the bottom sheets (document switcher, More menu) and the Files / Inspect
- * drawers, which are plain native-style lists. The shell never shows a tab
+ * plus the bottom sheets (document switcher, outline), the app-menu drawer (the
+ * hamburger) and the Files / Inspect drawers, which are plain native-style lists. The shell never shows a tab
  * strip or floating restore chips on a phone; the markup for them is not even
  * rendered (src/App.svelte, `phoneShell`).
  *
@@ -17,13 +17,13 @@
 @layer utilities {
   :root[data-layout='compact'] {
     --bar-height: 56px;
-    --bottom-height: 52px;
+    --bottom-height: 0px;
     --bar-button: 48px;
     --row-height: 52px;
   }
   :root[data-layout='short'] {
     --bar-height: 48px;
-    --bottom-height: 48px;
+    --bottom-height: 0px;
     --bar-button: 44px;
     --row-height: 52px;
     --drawer-width: min(46vw, 380px);
@@ -31,7 +31,10 @@
 
   /* ------------------------------------------------------------------ app bar */
   :root:is([data-layout='compact'], [data-layout='short']) .app-toolbar.phone-toolbar {
-    flex: 0 0 var(--bar-height);
+    /* The bar is --bar-height at the default text size and grows with the OS font scale, so a
+       two-line title never touches its border. */
+    flex: 0 0 auto;
+    min-height: var(--bar-height);
     gap: 0;
     padding-block: 0;
     padding-inline: 4px;
@@ -57,6 +60,8 @@
   :root:is([data-layout='compact'], [data-layout='short']) .phone-toolbar .app-bar-button:active:not(:disabled) { background: var(--hover); }
   :root:is([data-layout='compact'], [data-layout='short']) .phone-toolbar .app-bar-button:disabled { opacity: .38; }
   :root:is([data-layout='compact'], [data-layout='short']) .phone-toolbar .toolbar-edit.is-editing { color: var(--accent-strong); }
+  /* While editing, Save lives in the docked formatting bar (next to the keyboard); one Save, not two. */
+  :root:is([data-layout='compact'], [data-layout='short']) .app-shell:has(> .ribbon) .phone-toolbar .toolbar-save { display: none; }
 
   :root:is([data-layout='compact'], [data-layout='short']) .app-bar-title {
     display: flex;
@@ -64,9 +69,9 @@
     flex-direction: column;
     justify-content: center;
     min-width: 0;
-    height: var(--bar-button);
+    min-height: var(--bar-button);
     margin: 0;
-    padding: 0 8px;
+    padding: 2px 8px;
     border: 0;
     border-radius: 12px;
     color: var(--text);
@@ -129,65 +134,32 @@
   :root[data-layout='short'] .app-bar-name { line-height: 1.3; }
 
   /* ---------------------------------------------------------------- bottom bar */
+  /* The view switcher moved to the app menu and the app bar's toggle, so the bar has no
+     height of its own. It stays in the tree because it holds the polite live region and
+     is the anchor the transient status snackbar floats above. */
   :root:is([data-layout='compact'], [data-layout='short']) .bottom-bar {
-    display: flex;
-    flex: 0 0 var(--bottom-height);
-    align-items: center;
-    gap: 12px;
-    padding: 0 12px;
-    background: var(--panel);
-    border-block-start: 1px solid var(--border);
-  }
-  /* Nothing to switch and nothing to say: no bar at all. */
-  :root:is([data-layout='compact'], [data-layout='short']) .bottom-bar.no-document.quiet { display: none; }
-  :root:is([data-layout='compact'], [data-layout='short']) .view-switcher {
-    flex: none;
-    align-self: center;
-    gap: 0;
+    position: relative;
+    display: block;
+    flex: 0 0 0;
+    height: 0;
+    min-height: 0;
     padding: 0;
-    overflow: hidden;
+    overflow: visible;
     border: 0;
-    border-radius: 12px;
-    /* Drawn over the segments so the 44px buttons fill the control edge to edge. */
-    outline: 1px solid var(--border);
-    outline-offset: -1px;
+    background: transparent;
   }
-  :root:is([data-layout='compact'], [data-layout='short']) .view-switcher button {
-    min-width: 76px;
-    height: 44px;
-    min-height: 44px;
-    padding: 0 16px;
-    border-radius: 0;
-    color: var(--muted);
-    font-size: .9375rem;
-    font-weight: 500;
-  }
-  :root:is([data-layout='compact'], [data-layout='short']) .view-switcher button + button { border-inline-start: 1px solid var(--border); }
-  :root:is([data-layout='compact'], [data-layout='short']) .view-switcher button:hover:not(:disabled):not(.active) { color: var(--muted); background: transparent; }
-  :root:is([data-layout='compact'], [data-layout='short']) .view-switcher button:active:not(:disabled) { background: var(--hover); }
-  :root:is([data-layout='compact'], [data-layout='short']) .view-switcher button.active {
-    color: var(--accent-strong);
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
-    font-weight: 600;
-    box-shadow: none;
-  }
+  /* The one-tap view toggle in the app bar: icon shows the view a tap switches to. */
+  :root:is([data-layout='compact'], [data-layout='short']) .phone-toolbar .toolbar-view { color: var(--text); }
+  /* Status: a message is news for a few seconds, then it is gone (the live region
+     keeps announcing it either way). src/lib/layout-policy-status.ts marks the status
+     bar `data-fresh` while a new message is on screen; it floats above the chrome
+     like a snackbar instead of taking a permanent line of the bottom bar. */
   :root:is([data-layout='compact'], [data-layout='short']) .status-bar {
-    flex: 1 1 0;
-    justify-content: flex-end;
-    min-width: 0;
-    gap: 8px;
-    padding: 0;
-    font-size: .8125rem;
+    display: contents;
+    font-size: .875rem;
   }
   :root:is([data-layout='compact'], [data-layout='short']) .status-bar :is(.status-live, .status-version, .status-meta, .status-spacer) { display: none; }
   :root:is([data-layout='compact'], [data-layout='short']) .status-message {
-    flex: 0 1 auto;
-    min-width: 0;
-    color: var(--muted);
-    text-align: end;
-  }
-  /* "Ready" is not news: keep the live region (announcements) but not the pixels. */
-  :root:is([data-layout='compact'], [data-layout='short']) .bottom-bar.quiet .status-message {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -196,7 +168,36 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+  :root:is([data-layout='compact'], [data-layout='short']) .bottom-bar:not(.quiet) .status-bar[data-fresh] .status-message {
+    inset-inline: 16px;
+    inset-block-end: calc(100% + 12px);
+    z-index: 30;
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: calc(100% - 32px);
+    height: auto;
+    margin: 0 auto;
+    padding: 12px 16px;
+    overflow: visible;
+    border-radius: 12px;
+    clip-path: none;
+    color: var(--panel);
+    background: color-mix(in srgb, var(--text) 92%, var(--panel));
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .22);
+    font-size: .875rem;
+    line-height: 1.25rem;
+    text-align: start;
+    white-space: normal;
+    pointer-events: none;
+    animation: status-in 180ms ease-out;
+  }
+  /* Editing: the snackbar clears the docked formatting bar too. */
+  :root:is([data-layout='compact'], [data-layout='short']) .app-shell:has(> .ribbon) .bottom-bar:not(.quiet) .status-bar[data-fresh] .status-message {
+    inset-block-end: calc(100% + 12px + var(--edit-bar, 48px) + 1px);
+  }
   :root:is([data-layout='compact'], [data-layout='short']) .status-update {
+    position: absolute;
+    inset-inline-end: 8px;
     min-height: 44px;
     padding: 0 12px;
     border: 0;
@@ -370,7 +371,11 @@
     border: 0;
     border-radius: 50%;
     color: var(--muted);
+    /* No hover on a touch screen: a hidden-until-hover remove button would be an invisible target. */
+    opacity: 1;
   }
+  /* The drawer rows stay two lines; "last opened" lives in the Recent sheet. */
+  :root:is([data-layout='compact'], [data-layout='short']) .recent-sidebar-copy .recent-when { display: none; }
   :root:is([data-layout='compact'], [data-layout='short']) .recent-sidebar-open { display: none; }
 
   :root:is([data-layout='compact'], [data-layout='short']) .recent-sidebar-icon::before { content: none; }
@@ -452,6 +457,11 @@
   :root:is([data-layout='compact'], [data-layout='short']) .outline-row.depth-5 { padding-inline-start: 64px; }
   :root:is([data-layout='compact'], [data-layout='short']) .outline-row.depth-6 { padding-inline-start: 80px; }
   :root:is([data-layout='compact'], [data-layout='short']) .outline-row.depth-2 { padding-inline-start: 24px; }
+  /* The Outline sheet (Menu > Outline) reuses these rows; the reading position gets a quiet fill. */
+  :root:is([data-layout='compact'], [data-layout='short']) .outline-sheet-list { padding-block-end: 8px; }
+  :root:is([data-layout='compact'], [data-layout='short']) .outline-sheet-list .outline-row { width: 100%; border: 0; border-radius: 12px; background: transparent; font: inherit; font-size: 1rem; text-align: start; }
+  :root:is([data-layout='compact'], [data-layout='short']) .outline-sheet-list .outline-row[aria-current='location'] { background: var(--hover); }
+  :root:is([data-layout='compact'], [data-layout='short']) .outline-sheet-list .muted-copy { padding-inline: 16px; }
   :root:is([data-layout='compact'], [data-layout='short']) .panel-list > button:not(.outline-row) {
     display: block;
     width: 100%;
@@ -524,17 +534,21 @@
   :root:is([data-layout='compact'], [data-layout='short']) .document-loading-copy small,
   :root:is([data-layout='compact'], [data-layout='short']) .document-loading-progress { display: none; }
   :root:is([data-layout='compact'], [data-layout='short']) .document-loading-copy h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: 0; }
-  :root:is([data-layout='compact'], [data-layout='short']) .document-loading-copy p:not(.doc-type) { margin-top: 4px; font-size: .875rem; }
+  /* Spinner and one line; the explanatory sentence stays for assistive tech only. */
+  :root:is([data-layout='compact'], [data-layout='short']) .document-loading-copy p:not(.doc-type) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
+
+/* Keyframes are global (never layered); kept here, outside the first layer block. */
+@keyframes status-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /*
  * Sheet rows. UNLAYERED on purpose: BottomSheet.svelte and dialog.css are
  * unlayered, and unlayered rules beat every layer.
  * Shared by the document switcher and the More menu.
  */
-dialog.app-dialog.bottom-sheet .nav-sheet-section { padding: 0 0 4px; }
-dialog.app-dialog.bottom-sheet .nav-sheet-section + .nav-sheet-section { border-block-start: 1px solid var(--border); }
-dialog.app-dialog.bottom-sheet .nav-sheet-heading {
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-section { padding: 0 0 4px; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-section + .nav-sheet-section { border-block-start: 1px solid var(--border); }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-heading {
   margin: 0;
   padding: 12px 12px 4px;
   color: var(--muted);
@@ -544,10 +558,10 @@ dialog.app-dialog.bottom-sheet .nav-sheet-heading {
   line-height: 16px;
   text-transform: none;
 }
-dialog.app-dialog.bottom-sheet .nav-sheet-list { margin: 0; padding: 0; list-style: none; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-list { margin: 0; padding: 0; list-style: none; }
 dialog.app-dialog.bottom-sheet .document-switcher-more { border-block-start: 1px solid var(--border); }
-dialog.app-dialog.bottom-sheet .nav-sheet-item { display: flex; align-items: center; }
-dialog.app-dialog.bottom-sheet .nav-sheet-row {
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-item { display: flex; align-items: center; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-row {
   display: flex;
   align-items: center;
   gap: 16px;
@@ -565,21 +579,21 @@ dialog.app-dialog.bottom-sheet .nav-sheet-row {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-dialog.app-dialog.bottom-sheet .nav-sheet-row:active:not(:disabled),
-dialog.app-dialog.bottom-sheet .nav-sheet-action:active { background: var(--hover); }
-dialog.app-dialog.bottom-sheet .nav-sheet-row:disabled { opacity: .38; cursor: default; }
-dialog.app-dialog.bottom-sheet .nav-sheet-item .nav-sheet-row { flex: 1 1 auto; min-width: 0; }
-dialog.app-dialog.bottom-sheet .nav-sheet-icon { display: grid; flex: none; place-items: center; width: 24px; color: var(--muted); }
-dialog.app-dialog.bottom-sheet .nav-sheet-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-dialog.app-dialog.bottom-sheet .nav-sheet-text { display: flex; flex: 1 1 auto; flex-direction: column; justify-content: center; min-width: 0; padding-block: 6px; }
-dialog.app-dialog.bottom-sheet .nav-sheet-text .nav-sheet-label { flex: none; max-width: 100%; }
-dialog.app-dialog.bottom-sheet .nav-sheet-detail { overflow: hidden; color: var(--muted); font-size: .8125rem; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
-dialog.app-dialog.bottom-sheet .nav-sheet-count { flex: none; min-width: 24px; padding: 0 8px; border-radius: 12px; color: var(--text); background: var(--hover); font-size: .8125rem; font-weight: 600; line-height: 24px; text-align: center; }
-dialog.app-dialog.bottom-sheet .nav-sheet-trailing { display: grid; flex: none; color: var(--accent-strong); }
-dialog.app-dialog.bottom-sheet .nav-sheet-item.current .nav-sheet-label { color: var(--accent-strong); font-weight: 600; }
-dialog.app-dialog.bottom-sheet .nav-sheet-item.current .nav-sheet-icon { color: var(--accent-strong); }
-dialog.app-dialog.bottom-sheet .nav-sheet-row .dirty-dot { flex: none; width: 8px; height: 8px; margin: 0; background: var(--accent); }
-dialog.app-dialog.bottom-sheet .nav-sheet-action {
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-row:active:not(:disabled),
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-action:active { background: var(--hover); }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-row:disabled { opacity: .38; cursor: default; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-item .nav-sheet-row { flex: 1 1 auto; min-width: 0; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-icon { display: grid; flex: none; place-items: center; width: 24px; color: var(--muted); }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-text { display: flex; flex: 1 1 auto; flex-direction: column; justify-content: center; min-width: 0; padding-block: 6px; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-text .nav-sheet-label { flex: none; max-width: 100%; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-detail { overflow: hidden; color: var(--muted); font-size: .8125rem; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-count { flex: none; min-width: 24px; padding: 0 8px; border-radius: 12px; color: var(--text); background: var(--hover); font-size: .8125rem; font-weight: 600; line-height: 24px; text-align: center; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-trailing { display: grid; flex: none; color: var(--accent-strong); }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-item.current .nav-sheet-label { color: var(--accent-strong); font-weight: 600; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-item.current .nav-sheet-icon { color: var(--accent-strong); }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-row .dirty-dot { flex: none; width: 8px; height: 8px; margin: 0; background: var(--accent); }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-action {
   display: grid;
   flex: none;
   place-items: center;
@@ -594,7 +608,7 @@ dialog.app-dialog.bottom-sheet .nav-sheet-action {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-dialog.app-dialog.bottom-sheet .nav-sheet-info { margin: 0; padding: 0 12px 8px; }
-dialog.app-dialog.bottom-sheet .nav-sheet-info > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; font-size: .9375rem; }
-dialog.app-dialog.bottom-sheet .nav-sheet-info dt { color: var(--muted); }
-dialog.app-dialog.bottom-sheet .nav-sheet-info dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-info { margin: 0; padding: 0 12px 8px; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-info > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; font-size: .9375rem; }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-info dt { color: var(--muted); }
+dialog.app-dialog:is(.bottom-sheet, .app-menu-drawer) .nav-sheet-info dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }

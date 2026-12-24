@@ -1,13 +1,16 @@
 import type { SourceMap } from './types';
 import { markdownSpanTooltip } from './markdown-tooltip';
+import { runSteps, runStepsSliced, type Pace, type Steps } from './cooperative';
+import { spanTableFor } from './span-table';
 
 type SpanLookup = (mapId: string) => SourceMap['spans'][number] | undefined;
 
+/** Looks spans up by id through the span table: only the spans asked for are built. */
 function spanLookupFor(sourceMap: SourceMap): SpanLookup {
-  let byId: Map<string, SourceMap['spans'][number]> | undefined;
+  const table = spanTableFor(sourceMap);
   return (mapId) => {
-    byId ??= new Map(sourceMap.spans.map((span) => [span.mapId, span]));
-    return byId.get(mapId);
+    const index = table.indexOfId(mapId);
+    return index < 0 ? undefined : table.spanAt(index);
   };
 }
 
@@ -135,18 +138,49 @@ export function decorateRenderedRoot(
   editable: boolean,
   onRevealSource: (mapId: string) => void,
 ) {
+  runSteps(decorateRenderedRootSteps(root, sourceMapForRender, editable, onRevealSource));
+}
+
+/** Time-sliced `decorateRenderedRoot`; stops early when `isCurrent` turns false. */
+export async function decorateRenderedRootAsync(
+  root: ParentNode,
+  sourceMapForRender: SourceMap,
+  editable: boolean,
+  onRevealSource: (mapId: string) => void,
+  pace: Pace,
+  isCurrent?: () => boolean,
+): Promise<void> {
+  await runStepsSliced(decorateRenderedRootSteps(root, sourceMapForRender, editable, onRevealSource), pace, isCurrent);
+}
+
+/**
+ * The decoration walk, one top-level child (a block or a chunk wrapper) at a
+ * time with a yield point after each, in the same document order as a single
+ * `querySelectorAll` over the root.
+ */
+export function* decorateRenderedRootSteps(
+  root: ParentNode,
+  sourceMapForRender: SourceMap,
+  editable: boolean,
+  onRevealSource: (mapId: string) => void,
+): Steps<void> {
   const spanFor = spanLookupFor(sourceMapForRender);
-  const nodes = [
-    ...(root instanceof Element && root.matches(DECORATION_SELECTOR) ? [root] : []),
-    ...root.querySelectorAll<HTMLElement>(DECORATION_SELECTOR),
-  ];
-  for (const node of nodes) {
+  const decorate = (node: Element) => {
     if (node instanceof HTMLInputElement) {
       labelTaskCheckbox(node);
-      continue;
+      return;
     }
     applyMapTooltip(node as HTMLElement, spanFor);
     if (node.tagName === 'PRE') decorateFence(node as HTMLPreElement, spanFor, editable, onRevealSource);
+  };
+  if (root instanceof Element && root.matches(DECORATION_SELECTOR)) decorate(root);
+  for (const child of [...root.children]) {
+    const nodes = [
+      ...(child.matches(DECORATION_SELECTOR) ? [child] : []),
+      ...child.querySelectorAll<HTMLElement>(DECORATION_SELECTOR),
+    ];
+    for (const node of nodes) decorate(node);
+    yield;
   }
 }
 

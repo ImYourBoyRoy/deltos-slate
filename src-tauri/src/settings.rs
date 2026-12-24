@@ -10,6 +10,13 @@
 //! document is opened natively; the webview can read it, reorder it, and
 //! remove entries, but it can never add a path the user did not open, and a
 //! recent grant is only issued for a path that is in the list.
+//!
+//! Two further lists follow the same rule. Pinned documents are kept
+//! separately from the (bounded, recency-ordered) recent list so a pin
+//! survives the cap; only a document that is already remembered, or one the
+//! native workspace code resolves, can be pinned. The last workspace root is
+//! remembered so the app can reopen it on launch; it is re-validated, and its
+//! grant re-issued through the normal workspace open, every time.
 
 use crate::store::{CommandError, run_blocking};
 use serde_json::{Map, Value, json};
@@ -25,13 +32,51 @@ const SETTINGS_FILE: &str = "app-settings.json";
 const LEGACY_STORE_FILE: &str = "markdown-desktop-settings.json";
 const MAX_VALUE_BYTES: usize = 64 * 1024;
 const MAX_FILE_BYTES: usize = 256 * 1024;
-const MAX_RECENT: usize = 5;
+/// Recent documents kept natively (the UI shows the newest few and offers the rest).
+pub(crate) const MAX_RECENT: usize = 30;
+/// Pinned documents kept natively.
+const MAX_PINNED: usize = 50;
 const RECENT_KEY: &str = "recentDocuments";
+const PINNED_KEY: &str = "pinnedDocuments";
+const WORKSPACE_KEY: &str = "lastWorkspace";
+const RESUME_KEY: &str = "resumeDocument";
+/// Library display preferences (tree sort order); see `validate_library_prefs`.
+const LIBRARY_SORTS: &[&str] = &["name", "modified"];
+const LIBRARY_DIRECTIONS: &[&str] = &["asc", "desc"];
+
+/// Theme ids the UI catalogue ships (src/lib/themes.ts, src/styles/themes.css).
+/// `scripts/check-theme-parity.mjs` keeps this list in step with both.
+const THEME_IDS: &[&str] = &[
+    "system",
+    "paper",
+    "sepia",
+    "mist",
+    "ink",
+    "slate",
+    "black",
+    "contrast-light",
+    "contrast-dark",
+];
+/// Ids older versions wrote, mapped to the theme that replaced them.
+const LEGACY_THEME_IDS: &[(&str, &str)] = &[("light", "paper"), ("dark", "ink")];
+
+/// Reading-preference vocabularies (src/lib/reading-prefs.svelte.ts). Parity-checked.
+const READING_FONTS: &[&str] = &["system", "literata", "serif", "atkinson"];
+const READING_LEADINGS: &[&str] = &["tight", "standard", "relaxed"];
+const READING_MEASURES: &[&str] = &["narrow", "comfortable", "wide", "full"];
+const READING_SPACINGS: &[&str] = &["tight", "standard", "loose"];
+/// Reading text size, percent of the base size.
+const READING_SIZE_RANGE: std::ops::RangeInclusive<i64> = 70..=200;
 
 #[derive(Default)]
 struct Loaded {
     settings: Map<String, Value>,
     recent: Vec<PathBuf>,
+    pinned: Vec<PathBuf>,
+    workspace: Option<PathBuf>,
+    /// The document the reader was in when the app last ran (phones reopen it
+    /// after the process is killed). Always one of the recent or pinned files.
+    resume: Option<PathBuf>,
 }
 
 /// Managed state: lazily loaded settings guarded by one lock.
@@ -85,6 +130,19 @@ fn persist(path: &Path, loaded: &Loaded) -> Result<(), CommandError> {
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
             .collect::<Vec<_>>(),
+        PINNED_KEY: loaded
+            .pinned
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>(),
+        WORKSPACE_KEY: loaded
+            .workspace
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        RESUME_KEY: loaded
+            .resume
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
     });
     let bytes = serde_json::to_vec_pretty(&document)
         .map_err(|error| CommandError::Message(error.to_string()))?;
@@ -98,6 +156,9 @@ fn persist(path: &Path, loaded: &Loaded) -> Result<(), CommandError> {
     }
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
     std::io::Write::write_all(&mut temp, &bytes)?;
+    // Flush before the rename: a crash right after it must not leave an empty
+    // settings file that the next launch reads as "first run" and resets.
+    temp.as_file().sync_all()?;
     temp.persist(path).map_err(|error| error.error)?;
     Ok(())
 }
@@ -158,6 +219,23 @@ fn read_current(path: &Path) -> Option<Loaded> {
             }
         }
     }
+    if let Some(Value::Array(items)) = document.get(PINNED_KEY) {
+        for item in items {
+            if let Some(path) = item.as_str() {
+                push_bounded(&mut loaded.pinned, remembered_markdown(path), MAX_PINNED);
+            }
+        }
+    }
+    loaded.workspace = document
+        .get(WORKSPACE_KEY)
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    loaded.resume = document
+        .get(RESUME_KEY)
+        .and_then(Value::as_str)
+        .and_then(remembered_markdown);
+    prune_resume(&mut loaded);
     Some(loaded)
 }
 
@@ -190,8 +268,12 @@ fn same_file(left: &Path, right: &Path) -> bool {
 
 /// Append to a bounded, de-duplicated list (keeps the first occurrence).
 fn push_recent(list: &mut Vec<PathBuf>, path: Option<PathBuf>) {
+    push_bounded(list, path, MAX_RECENT);
+}
+
+fn push_bounded(list: &mut Vec<PathBuf>, path: Option<PathBuf>, cap: usize) {
     if let Some(path) = path
-        && list.len() < MAX_RECENT
+        && list.len() < cap
         && !list.iter().any(|existing| same_file(existing, &path))
     {
         list.push(path);
@@ -228,13 +310,101 @@ pub(crate) fn validate_setting(key: &str, value: &Value) -> Result<Value, Comman
             Some(target @ ("none" | "githubReadme")) => Ok(Value::String(target.to_owned())),
             _ => Err(invalid("unknown compatibility target")),
         },
+        "openIn" => match value.as_str() {
+            Some(choice @ ("reading" | "editing")) => Ok(Value::String(choice.to_owned())),
+            _ => Err(invalid("documents open in reading or editing view")),
+        },
         "editingEnabled" => value
             .as_bool()
             .map(Value::Bool)
             .ok_or_else(|| invalid("expected a boolean")),
         "assistant" => validate_assistant(value),
+        "theme" => validate_theme(value),
+        "readingPrefs" => validate_reading_prefs(value),
+        "libraryPrefs" => validate_library_prefs(value),
+        "reopenWorkspace" | "splitLinkScroll" => value
+            .as_bool()
+            .map(Value::Bool)
+            .ok_or_else(|| invalid("expected a boolean")),
         _ => Err(invalid("unknown setting")),
     }
+}
+
+/// A known theme id (legacy `light`/`dark` are migrated). Anything else is rejected,
+/// so a stored unknown id (for example after a downgrade) is dropped and the UI
+/// falls back to `system`.
+fn validate_theme(value: &Value) -> Result<Value, CommandError> {
+    let id = value
+        .as_str()
+        .ok_or_else(|| invalid("expected a theme id"))?;
+    if THEME_IDS.contains(&id) {
+        return Ok(Value::String(id.to_owned()));
+    }
+    LEGACY_THEME_IDS
+        .iter()
+        .find(|(legacy, _)| *legacy == id)
+        .map(|(_, current)| Value::String((*current).to_owned()))
+        .ok_or_else(|| invalid("unknown theme"))
+}
+
+/// Tree sort preferences, rebuilt from known fields only; a field with an unknown
+/// value is omitted so the UI default applies instead of failing the write.
+fn validate_library_prefs(value: &Value) -> Result<Value, CommandError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid("library preferences must be an object"))?;
+    let mut clean = Map::new();
+    for (key, allowed) in [("sort", LIBRARY_SORTS), ("direction", LIBRARY_DIRECTIONS)] {
+        if let Some(text) = object
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| allowed.contains(text))
+        {
+            clean.insert(key.to_owned(), Value::String(text.to_owned()));
+        }
+    }
+    if let Some(folders_first) = object.get("foldersFirst").and_then(Value::as_bool) {
+        clean.insert("foldersFirst".into(), Value::Bool(folders_first));
+    }
+    clean.insert("schemaVersion".into(), json!(1));
+    Ok(Value::Object(clean))
+}
+
+/// Rebuild reading preferences from known fields only. A field with an unknown or
+/// out-of-range value is omitted (the UI default applies) instead of failing the write.
+fn validate_reading_prefs(value: &Value) -> Result<Value, CommandError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid("reading preferences must be an object"))?;
+    let choice = |key: &str, allowed: &[&str]| -> Option<Value> {
+        let text = object.get(key)?.as_str()?;
+        allowed
+            .contains(&text)
+            .then(|| Value::String(text.to_owned()))
+    };
+    let mut clean = Map::new();
+    for (key, allowed) in [
+        ("font", READING_FONTS),
+        ("leading", READING_LEADINGS),
+        ("measure", READING_MEASURES),
+        ("spacing", READING_SPACINGS),
+    ] {
+        if let Some(valid) = choice(key, allowed) {
+            clean.insert(key.to_owned(), valid);
+        }
+    }
+    if let Some(size) = object
+        .get("size")
+        .and_then(Value::as_i64)
+        .filter(|size| READING_SIZE_RANGE.contains(size))
+    {
+        clean.insert("size".into(), json!(size));
+    }
+    if let Some(justify) = object.get("justify").and_then(Value::as_bool) {
+        clean.insert("justify".into(), Value::Bool(justify));
+    }
+    clean.insert("schemaVersion".into(), json!(1));
+    Ok(Value::Object(clean))
 }
 
 fn validate_assistant(value: &Value) -> Result<Value, CommandError> {
@@ -323,7 +493,16 @@ pub async fn get_app_setting(app: AppHandle, key: String) -> Result<Option<Value
 fn validate_setting_key(key: &str) -> Result<(), CommandError> {
     if matches!(
         key,
-        "assetFolder" | "compatibilityTarget" | "editingEnabled" | "assistant"
+        "assetFolder"
+            | "compatibilityTarget"
+            | "editingEnabled"
+            | "openIn"
+            | "assistant"
+            | "theme"
+            | "readingPrefs"
+            | "libraryPrefs"
+            | "reopenWorkspace"
+            | "splitLinkScroll"
     ) {
         Ok(())
     } else {
@@ -387,8 +566,12 @@ pub async fn set_recent_documents(
         store.with(&app, |loaded| {
             let next = reorder_recent(&loaded.recent, &paths);
             let previous = std::mem::replace(&mut loaded.recent, next);
+            let previous_resume = loaded.resume.clone();
+            // Removing or clearing recents also forgets "where I was".
+            prune_resume(loaded);
             if let Err(error) = persist(&path, loaded) {
                 loaded.recent = previous;
+                loaded.resume = previous_resume;
                 return Err(error);
             }
             Ok(loaded.recent.iter().map(|path| display(path)).collect())
@@ -419,20 +602,214 @@ fn same_text(left: &str, right: &str) -> bool {
     left.replace('\\', "/").to_lowercase() == right.replace('\\', "/").to_lowercase()
 }
 
-/// True when `path` (canonical or display form) is a remembered recent file.
+/// True when `path` (canonical or display form) is a remembered recent or
+/// pinned file. Pinned files keep their grant after they age out of Recent.
 pub(crate) fn is_recent(app: &AppHandle, raw: &str) -> Result<Option<PathBuf>, CommandError> {
     let canonical = fs::canonicalize(raw).ok();
     let store = app.state::<SettingsStore>();
     store.with(app, |loaded| {
-        Ok(loaded
-            .recent
-            .iter()
-            .find(|known| match &canonical {
-                Some(canonical) => same_file(known, canonical),
-                None => same_text(&display(known), raw),
-            })
+        Ok(find_known(&loaded.recent, canonical.as_deref(), raw)
+            .or_else(|| find_known(&loaded.pinned, canonical.as_deref(), raw))
             .cloned())
     })
+}
+
+fn find_known<'a>(list: &'a [PathBuf], canonical: Option<&Path>, raw: &str) -> Option<&'a PathBuf> {
+    list.iter().find(|known| match canonical {
+        Some(canonical) => same_file(known, canonical),
+        None => same_text(&display(known), raw),
+    })
+}
+
+// ---- pinned documents -------------------------------------------------
+
+/// One pinned document as the library shows it. `exists` is false for a pin
+/// whose file is gone or unreachable right now; the pin is kept (dimmed, with
+/// a remove action) because an unplugged drive should not erase it.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedEntry {
+    pub path: String,
+    pub exists: bool,
+}
+
+fn pinned_entries(pinned: &[PathBuf]) -> Vec<PinnedEntry> {
+    pinned
+        .iter()
+        .map(|path| PinnedEntry {
+            path: display(path),
+            exists: path.is_file(),
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn get_pinned_documents(app: AppHandle) -> Result<Vec<PinnedEntry>, CommandError> {
+    run_blocking(move || {
+        let store = app.state::<SettingsStore>();
+        store.with(&app, |loaded| Ok(pinned_entries(&loaded.pinned)))
+    })
+    .await
+}
+
+/// Pin or unpin a remembered document. A path the app never opened cannot be
+/// pinned from the webview; unpinning works on any pinned entry.
+#[tauri::command]
+pub async fn set_document_pinned(
+    app: AppHandle,
+    path: String,
+    pinned: bool,
+) -> Result<Vec<PinnedEntry>, CommandError> {
+    run_blocking(move || {
+        let known = if pinned {
+            let Some(known) = is_recent(&app, &path)? else {
+                return Err(invalid("only a document you have opened can be pinned"));
+            };
+            known
+        } else {
+            PathBuf::from(&path)
+        };
+        update_pinned(&app, &known, &path, pinned)
+    })
+    .await
+}
+
+/// Pin or unpin an already-resolved native path (a workspace file the native
+/// code authorised). `raw` is the text the caller used, for unpin matching.
+pub(crate) fn update_pinned(
+    app: &AppHandle,
+    path: &Path,
+    raw: &str,
+    pinned: bool,
+) -> Result<Vec<PinnedEntry>, CommandError> {
+    let settings = settings_path(app)?;
+    let store = app.state::<SettingsStore>();
+    store.with(app, |loaded| {
+        let previous = loaded.pinned.clone();
+        apply_pin(&mut loaded.pinned, path, raw, pinned)?;
+        if let Err(error) = persist(&settings, loaded) {
+            loaded.pinned = previous;
+            return Err(error);
+        }
+        Ok(pinned_entries(&loaded.pinned))
+    })
+}
+
+fn apply_pin(
+    list: &mut Vec<PathBuf>,
+    path: &Path,
+    raw: &str,
+    pinned: bool,
+) -> Result<(), CommandError> {
+    let canonical = fs::canonicalize(path).ok();
+    let matches = |known: &PathBuf| match &canonical {
+        Some(canonical) => same_file(known, canonical),
+        None => same_file(known, path) || same_text(&display(known), raw),
+    };
+    list.retain(|known| !matches(known));
+    if pinned {
+        if list.len() >= MAX_PINNED {
+            return Err(invalid("too many pinned documents; unpin one first"));
+        }
+        // Newest pin first, stored as the canonical path like a recent entry.
+        list.insert(0, canonical.unwrap_or_else(|| path.to_path_buf()));
+    }
+    Ok(())
+}
+
+// ---- last workspace ---------------------------------------------------
+
+/// Remember the folder the user just opened as a workspace.
+pub(crate) async fn remember_workspace(app: &AppHandle, root: &Path) {
+    let app = app.clone();
+    let root = root.to_path_buf();
+    let result = run_blocking(move || {
+        let settings = settings_path(&app)?;
+        let store = app.state::<SettingsStore>();
+        store.with(&app, |loaded| {
+            if loaded
+                .workspace
+                .as_deref()
+                .is_some_and(|known| same_file(known, &root))
+            {
+                return Ok(());
+            }
+            let previous = loaded.workspace.replace(root.clone());
+            if let Err(error) = persist(&settings, loaded) {
+                loaded.workspace = previous;
+                return Err(error);
+            }
+            Ok(())
+        })
+    })
+    .await;
+    if let Err(error) = result {
+        log::warn!("could not remember the workspace: {error}");
+    }
+}
+
+/// The remembered workspace root, when reopening on launch is switched on.
+/// Callers must still validate it (it is a hint, not an authorisation).
+pub(crate) fn last_workspace_to_reopen(app: &AppHandle) -> Result<Option<PathBuf>, CommandError> {
+    let store = app.state::<SettingsStore>();
+    store.with(app, |loaded| {
+        let enabled = loaded
+            .settings
+            .get("reopenWorkspace")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        Ok(enabled.then(|| loaded.workspace.clone()).flatten())
+    })
+}
+
+// ---- resume ("where I was") -------------------------------------------
+
+/// The resume document must stay one of the remembered recent or pinned files:
+/// removing it from both (or clearing recents) forgets it.
+fn prune_resume(loaded: &mut Loaded) {
+    let keep = loaded.resume.as_ref().is_some_and(|resume| {
+        loaded.recent.iter().any(|known| same_file(known, resume))
+            || loaded.pinned.iter().any(|known| same_file(known, resume))
+    });
+    if !keep {
+        loaded.resume = None;
+    }
+}
+
+/// Point "resume" at a document the app already knows (a recent or pinned file),
+/// or clear it with `None`. The webview calls this when the reader switches to a
+/// document and when they deliberately close the last one.
+#[tauri::command]
+pub async fn set_resume_document(app: AppHandle, path: Option<String>) -> Result<(), CommandError> {
+    run_blocking(move || {
+        let settings = settings_path(&app)?;
+        let known = match path.as_deref() {
+            Some(raw) => match is_recent(&app, raw)? {
+                Some(known) => Some(known),
+                None => return Ok(()), // never adopt a path the app did not record itself
+            },
+            None => None,
+        };
+        let store = app.state::<SettingsStore>();
+        store.with(&app, |loaded| {
+            if loaded.resume == known {
+                return Ok(());
+            }
+            let previous = std::mem::replace(&mut loaded.resume, known);
+            if let Err(error) = persist(&settings, loaded) {
+                loaded.resume = previous;
+                return Err(error);
+            }
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// The remembered resume document (a hint: callers re-validate before opening).
+pub(crate) fn resume_document(app: &AppHandle) -> Result<Option<PathBuf>, CommandError> {
+    let store = app.state::<SettingsStore>();
+    store.with(app, |loaded| Ok(loaded.resume.clone()))
 }
 
 /// Record an opened document as most recent. Awaited by the open commands, so
@@ -447,6 +824,7 @@ pub(crate) async fn remember_recent(app: &AppHandle, path: &Path) {
             loaded.recent.retain(|existing| !same_file(existing, &path));
             loaded.recent.insert(0, path.clone());
             loaded.recent.truncate(MAX_RECENT);
+            loaded.resume = Some(path.clone());
             persist(&settings, loaded)
         })
     })
@@ -475,8 +853,62 @@ mod tests {
         assert!(validate_setting("compatibilityTarget", &json!("weird")).is_err());
         assert!(validate_setting("editingEnabled", &json!(true)).is_ok());
         assert!(validate_setting("editingEnabled", &json!("yes")).is_err());
+        assert!(validate_setting("openIn", &json!("reading")).is_ok());
+        assert!(validate_setting("openIn", &json!("editing")).is_ok());
+        assert!(validate_setting("openIn", &json!("split")).is_err());
         assert!(validate_setting("recovery/anything", &json!(1)).is_err());
         assert!(validate_setting("recentDocuments", &json!(["C:/x.md"])).is_err());
+    }
+
+    #[test]
+    fn themes_accept_known_and_legacy_ids_and_reject_unknown_ones() {
+        for id in THEME_IDS {
+            assert_eq!(validate_setting("theme", &json!(id)).unwrap(), json!(id));
+        }
+        assert_eq!(
+            validate_setting("theme", &json!("light")).unwrap(),
+            json!("paper")
+        );
+        assert_eq!(
+            validate_setting("theme", &json!("dark")).unwrap(),
+            json!("ink")
+        );
+        assert!(validate_setting("theme", &json!("neon")).is_err());
+        assert!(validate_setting("theme", &json!("")).is_err());
+        assert!(validate_setting("theme", &json!(3)).is_err());
+        assert!(validate_setting_key("theme").is_ok());
+    }
+
+    #[test]
+    fn reading_prefs_keep_valid_fields_and_drop_the_rest() {
+        let clean = validate_setting(
+            "readingPrefs",
+            &json!({
+                "font": "literata", "size": 115, "leading": "relaxed", "measure": "wide",
+                "spacing": "loose", "justify": true, "extra": "dropped"
+            }),
+        )
+        .unwrap();
+        assert_eq!(clean["font"], "literata");
+        assert_eq!(clean["size"], 115);
+        assert_eq!(clean["leading"], "relaxed");
+        assert_eq!(clean["measure"], "wide");
+        assert_eq!(clean["spacing"], "loose");
+        assert_eq!(clean["justify"], true);
+        assert!(clean.get("extra").is_none());
+
+        let partial = validate_setting(
+            "readingPrefs",
+            &json!({ "font": "comic", "size": 9999, "leading": 3, "justify": "yes", "measure": "full" }),
+        )
+        .unwrap();
+        assert!(partial.get("font").is_none());
+        assert!(partial.get("size").is_none());
+        assert!(partial.get("leading").is_none());
+        assert!(partial.get("justify").is_none());
+        assert_eq!(partial["measure"], "full");
+        assert!(validate_setting("readingPrefs", &json!("literata")).is_err());
+        assert!(validate_setting_key("readingPrefs").is_ok());
     }
 
     #[test]
@@ -610,12 +1042,196 @@ mod tests {
     fn recent_list_is_bounded_and_deduplicated() {
         let dir = tempfile::tempdir().unwrap();
         let mut list = Vec::new();
-        for index in 0..8 {
+        for index in 0..(MAX_RECENT + 3) {
             let path = dir.path().join(format!("{index}.md"));
             fs::write(&path, "x").unwrap();
             push_recent(&mut list, Some(path.clone()));
             push_recent(&mut list, Some(path));
         }
         assert_eq!(list.len(), MAX_RECENT);
+    }
+
+    #[test]
+    fn library_preferences_keep_known_values_and_drop_the_rest() {
+        let clean = validate_setting(
+            "libraryPrefs",
+            &json!({ "sort": "modified", "direction": "desc", "foldersFirst": false, "x": 1 }),
+        )
+        .unwrap();
+        assert_eq!(clean["sort"], "modified");
+        assert_eq!(clean["direction"], "desc");
+        assert_eq!(clean["foldersFirst"], false);
+        assert!(clean.get("x").is_none());
+        let partial = validate_setting(
+            "libraryPrefs",
+            &json!({ "sort": "size", "direction": 3, "foldersFirst": "yes" }),
+        )
+        .unwrap();
+        assert!(partial.get("sort").is_none());
+        assert!(partial.get("direction").is_none());
+        assert!(partial.get("foldersFirst").is_none());
+        assert!(validate_setting("libraryPrefs", &json!("name")).is_err());
+        assert!(validate_setting("reopenWorkspace", &json!(false)).is_ok());
+        assert!(validate_setting("reopenWorkspace", &json!("no")).is_err());
+        assert!(validate_setting_key("libraryPrefs").is_ok());
+        assert!(validate_setting_key("reopenWorkspace").is_ok());
+    }
+
+    /// Split view's "Link scrolling" preference is a plain boolean; nothing else is stored under it.
+    #[test]
+    fn split_link_scroll_accepts_only_a_boolean() {
+        assert_eq!(
+            validate_setting("splitLinkScroll", &json!(false)).unwrap(),
+            json!(false)
+        );
+        assert_eq!(
+            validate_setting("splitLinkScroll", &json!(true)).unwrap(),
+            json!(true)
+        );
+        for bad in [json!("on"), json!(1), json!(null), json!({ "on": true })] {
+            assert!(validate_setting("splitLinkScroll", &bad).is_err());
+        }
+        assert!(validate_setting_key("splitLinkScroll").is_ok());
+    }
+
+    #[test]
+    fn pins_are_deduplicated_bounded_newest_first_and_removable() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("a.md");
+        let second = dir.path().join("b.md");
+        fs::write(&first, "x").unwrap();
+        fs::write(&second, "x").unwrap();
+        let mut list = Vec::new();
+        apply_pin(&mut list, &first, "a", true).unwrap();
+        apply_pin(&mut list, &second, "b", true).unwrap();
+        apply_pin(&mut list, &first, "a", true).unwrap();
+        assert_eq!(
+            list,
+            vec![
+                first.canonicalize().unwrap(),
+                second.canonicalize().unwrap()
+            ]
+        );
+        apply_pin(&mut list, &first, "a", false).unwrap();
+        assert_eq!(list, vec![second.canonicalize().unwrap()]);
+        // Unpinning something that is not pinned is a quiet no-op.
+        apply_pin(&mut list, &first, "a", false).unwrap();
+        assert_eq!(list.len(), 1);
+
+        let mut full: Vec<PathBuf> = (0..MAX_PINNED)
+            .map(|index| dir.path().join(format!("p{index}.md")))
+            .collect();
+        assert!(apply_pin(&mut full, &first, "a", true).is_err());
+        assert_eq!(full.len(), MAX_PINNED);
+    }
+
+    #[test]
+    fn a_missing_pin_can_still_be_removed_by_its_displayed_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("gone.md");
+        let mut list = vec![gone.clone()];
+        apply_pin(&mut list, &gone, &display(&gone), false).unwrap();
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn the_resume_document_survives_a_reload_and_only_while_it_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("note.md");
+        fs::write(&note, "x").unwrap();
+        let other = dir.path().join("other.md");
+        fs::write(&other, "y").unwrap();
+        let current = dir.path().join("app-settings.json");
+        let write = |resume: &Path, recent: &[&Path]| {
+            fs::write(
+                &current,
+                json!({
+                    "version": 1,
+                    "settings": {},
+                    "recentDocuments": recent.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
+                    "resumeDocument": resume.to_string_lossy(),
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+        write(&note, &[&note, &other]);
+        let loaded = load_for_test(&current, None);
+        assert_eq!(loaded.resume, Some(note.canonicalize().unwrap()));
+        persist(&current, &loaded).unwrap();
+        assert_eq!(load_for_test(&current, None).resume, loaded.resume);
+        // Not among the remembered files (cleared recents): forgotten.
+        write(&note, &[&other]);
+        assert!(load_for_test(&current, None).resume.is_none());
+        write(&note, &[]);
+        assert!(load_for_test(&current, None).resume.is_none());
+        // A missing file stays out of "resume" because it is no longer remembered either.
+        fs::remove_file(&note).unwrap();
+        write(&note, &[&other]);
+        assert!(load_for_test(&current, None).resume.is_none());
+    }
+
+    #[test]
+    fn clearing_recents_drops_the_resume_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("note.md");
+        fs::write(&note, "x").unwrap();
+        let canonical = note.canonicalize().unwrap();
+        let mut loaded = Loaded {
+            recent: vec![canonical.clone()],
+            resume: Some(canonical.clone()),
+            ..Loaded::default()
+        };
+        prune_resume(&mut loaded);
+        assert_eq!(loaded.resume.as_ref(), Some(&canonical));
+        loaded.recent.clear();
+        prune_resume(&mut loaded);
+        assert!(loaded.resume.is_none());
+        // A pinned file keeps "resume" alive even after it ages out of Recent.
+        loaded.pinned.push(canonical.clone());
+        loaded.resume = Some(canonical.clone());
+        prune_resume(&mut loaded);
+        assert_eq!(loaded.resume, Some(canonical));
+    }
+
+    #[test]
+    fn pinned_documents_and_the_last_workspace_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let pinned = dir.path().join("pinned.md");
+        fs::write(&pinned, "x").unwrap();
+        let offline = dir.path().join("offline").join("keep.md");
+        let current = dir.path().join("app-settings.json");
+        fs::write(
+            &current,
+            json!({
+                "version": 1,
+                "settings": {},
+                "pinnedDocuments": [
+                    pinned.to_string_lossy(),
+                    offline.to_string_lossy(),
+                    "relative/path.md",
+                    dir.path().join("note.txt").to_string_lossy(),
+                    42
+                ],
+                "lastWorkspace": dir.path().to_string_lossy(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let loaded = load_for_test(&current, None);
+        assert_eq!(loaded.pinned.len(), 2);
+        assert_eq!(loaded.pinned[0], pinned.canonicalize().unwrap());
+        assert_eq!(loaded.pinned[1], offline);
+        assert_eq!(loaded.workspace.as_deref(), Some(dir.path()));
+        let entries = pinned_entries(&loaded.pinned);
+        assert!(entries[0].exists);
+        assert!(!entries[1].exists);
+        persist(&current, &loaded).unwrap();
+        let again = load_for_test(&current, None);
+        assert_eq!(again.pinned, loaded.pinned);
+        assert_eq!(again.workspace, loaded.workspace);
+        // A relative remembered workspace is not trusted.
+        fs::write(&current, json!({ "lastWorkspace": "relative" }).to_string()).unwrap();
+        assert!(load_for_test(&current, None).workspace.is_none());
     }
 }

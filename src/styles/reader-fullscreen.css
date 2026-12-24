@@ -6,19 +6,22 @@
   .app-shell.reader-fullscreen > .bottom-bar { display: none; }
   .app-shell.reader-fullscreen { height: 100%; }
   .app-shell.reader-fullscreen .workspace-grid { flex: 1 1 auto; }
-  .app-shell.reader-fullscreen .document-header { padding-block-start: 20px; }
+  .app-shell.reader-fullscreen .document-header-inner { padding-block-start: 14px; }
   .app-shell.reader-fullscreen .document-views { overflow: auto; }
   .app-shell.reader-fullscreen .markdown-view { padding-block-start: 28px; }
   .reader-fullscreen-bar { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; min-height: 50px; padding: 7px 14px; border-block-end: 1px solid var(--border); background: color-mix(in srgb, var(--app-bg) 90%, var(--accent) 10%); }
-  .reader-fullscreen-title { display: grid; flex: 1 1 14rem; min-width: 0; gap: 2px; }
-  .reader-fullscreen-title .eyebrow { margin: 0; font-size: .6875rem; }
-  .reader-fullscreen-title strong { overflow: hidden; color: var(--heading); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
-  .reader-fullscreen-actions { display: flex; flex: 0 1 auto; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
-  .reader-fullscreen-actions button { border: 1px solid var(--border); border-radius: 7px; padding: 6px 9px; color: var(--muted); background: var(--panel); font-size: .75rem; cursor: pointer; }
-  .reader-fullscreen-actions button:hover, .reader-fullscreen-actions button:focus-visible { border-color: var(--accent); color: var(--text); background: var(--hover); }
-  .reader-fullscreen-actions button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 62%, var(--border)); color: var(--text); }
-  .reader-fullscreen-actions .reader-fullscreen-exit { color: var(--action-text); background: var(--action-bg); }
-  .reader-fullscreen-actions kbd { margin-inline-start: 4px; }
-  /* The former (max-width: 720px) media query is replaced by flex-wrap: it could
-     never match (html min-width is 860px), and wrapping follows the real bar width. */
+  /* Desktop reader bar: one quiet 40px row; the phone bar (.reader-fullscreen-bar-phone) is styled in mobile-edit.css. */
+  .reader-fullscreen-bar:not(.reader-fullscreen-bar-phone) { flex-wrap: nowrap; gap: 12px; min-height: 40px; padding: 5px 12px 5px 16px; background: var(--app-bg); }
+  .reader-fullscreen-title { display: flex; flex: 1 1 auto; align-items: baseline; gap: 10px; min-width: 0; }
+  .reader-fullscreen-title .eyebrow { margin: 0; color: var(--muted); font-size: .75rem; font-weight: 500; letter-spacing: 0; text-transform: none; white-space: nowrap; }
+  .reader-fullscreen-title strong { min-width: 0; overflow: hidden; color: var(--heading); font-size: .8125rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .reader-fullscreen-actions { display: flex; flex: 0 0 auto; align-items: center; justify-content: flex-end; gap: 2px; }
+  .reader-fullscreen-actions button { display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; color: var(--muted); background: transparent; font: inherit; font-size: .8125rem; font-weight: 500; white-space: nowrap; cursor: pointer; transition: color 120ms ease, background-color 120ms ease; }
+  .reader-fullscreen-actions button:hover { color: var(--text); background: var(--hover); }
+  .reader-fullscreen-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .reader-fullscreen-actions .reader-fullscreen-exit { margin-inline-start: 6px; border-color: var(--border); color: var(--text); background: transparent; }
+  .reader-fullscreen-actions .reader-fullscreen-exit:hover { background: var(--hover); }
+  .reader-fullscreen-actions kbd { margin: 0; padding: 0; border: 0; color: var(--muted); background: transparent; font: inherit; font-size: .75rem; }
+  @media (prefers-reduced-motion: reduce) { .reader-fullscreen-actions button { transition: none; } }
+  /* No narrow tier: html min-width is 860px, and the title truncates before the actions can wrap. */
 }

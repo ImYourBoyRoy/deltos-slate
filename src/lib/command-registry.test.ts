@@ -63,6 +63,9 @@ describe('command registry', () => {
     const registry = createCommandRegistry(commands());
     expect(registry.paletteEntries().map(([title]) => title)).toEqual(['New Document', 'Save Document', 'Insert Math Block']);
     expect(registry.paletteEntries('SAVE').map(([title]) => title)).toEqual(['Save Document']);
+    // The third element is the first shortcut as the platform shows it ('' when a command has none).
+    expect(registry.paletteEntries().map(([, , shortcut]) => shortcut)).toEqual(['Ctrl+N', 'Ctrl+S', '']);
+    expect(registry.paletteEntries('new', true).map(([, , shortcut]) => shortcut)).toEqual(['⌘N']);
   });
 
   it('runs palette rows with the palette invocation source', () => {

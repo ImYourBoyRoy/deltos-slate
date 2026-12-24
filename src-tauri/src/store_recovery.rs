@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{OpenedDocument, RecoveryInfo, RecoverySnapshot};
+use crate::model::{RecoveryInfo, RecoverySnapshot};
 use crate::source_format::encode_source;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -211,7 +211,7 @@ pub async fn restore_recovery(
     document_id: String,
     profile: Option<String>,
     compatibility_target: Option<String>,
-) -> Result<OpenedDocument, CommandError> {
+) -> Result<tauri::ipc::Response, CommandError> {
     let snapshot = read_recovery(app.clone(), document_id).await?;
     let profile = profile.unwrap_or_else(|| "github".into());
     let compatibility_target =
@@ -222,7 +222,7 @@ pub async fn restore_recovery(
         // disk, while the snapshot text is what gets rendered. Saving the
         // recovered edits must compare against the disk revision they were
         // based on, not the revision observed at restoration.
-        return open_path_with_source(
+        let opened = open_path_with_source(
             app,
             state,
             original,
@@ -233,7 +233,8 @@ pub async fn restore_recovery(
                 base_revision: snapshot.base_revision,
             }),
         )
-        .await;
+        .await?;
+        return crate::render_frame::response_for_opened(&opened);
     }
 
     // The original path can disappear between the recovery snapshot and the
@@ -261,7 +262,7 @@ pub async fn restore_recovery(
     lock_state(&state)
         .documents
         .insert(record.id.clone(), record);
-    Ok(opened)
+    crate::render_frame::response_for_opened(&opened)
 }
 
 /// Original document paths named by the recovery snapshots on disk. The mobile

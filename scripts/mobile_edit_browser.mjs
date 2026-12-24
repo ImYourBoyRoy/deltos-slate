@@ -5,18 +5,18 @@
  * Runs the real application UI with simulated IPC (scripts/fixtures/mobile-edit-fixture.*)
  * in touch Chromium and asserts the editing contract:
  *
- *   - the formatting bar is ONE row, docked directly above the bottom bar, every
+ *   - the formatting bar is ONE row, docked at the bottom edge (there is no bottom bar), every
  *     button >= 44x44, no ribbon tabs or group labels, no Done (the top bar owns it);
- *   - every command of the desktop ribbon (Home, Insert, Layout, Review) is reachable
+ *   - every command of the desktop ribbon (the toolbar row and its More popover) is reachable
  *     from the bar or the "More" sheet under its desktop accessible name;
  *   - commands work: Bold on a selected word edits the source, Undo/Redo restore it,
  *     the heading picker applies a style, an insert sheet inserts, focus stays in the
  *     editor (the soft keyboard would stay up), Save is present;
  *   - with the viewport shrunk like a soft keyboard (interactive-widget=resizes-content)
  *     the bar rides the bottom edge and never covers the caret;
- *   - the reader focus bar and the media preview are 44px+ touch controls and can be
+ *   - the full-screen reader overlay and the media preview are 44px+ touch controls and can be
  *     dismissed by touch;
- *   - the desktop ribbon (1280x800) is unchanged.
+ *   - the desktop ribbon (1280x800) is ONE slim toolbar row with a More popover, no tabs.
  *
  *   node scripts/mobile_edit_browser.mjs
  *   EDIT_SHOTS=<dir>      also write screenshots of every state
@@ -126,6 +126,15 @@ async function enterEditing(page) {
   await page.waitForTimeout(250);
 }
 
+/** Switch the view through the app menu (the app bar toggle is hidden while editing). */
+async function viewViaMenu(page, name) {
+  await page.getByRole('button', { name: 'Open menu', exact: true }).tap();
+  await page.getByRole('dialog', { name: 'Menu' }).waitFor();
+  await page.waitForTimeout(350);
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('radio', { name, exact: true }).tap();
+  await page.waitForTimeout(450);
+}
+
 async function barNames(page) {
   return page.evaluate(() => [...document.querySelectorAll('.ribbon-phone button')].map((el) => el.getAttribute('aria-label') ?? ''));
 }
@@ -165,29 +174,36 @@ async function desktopCommandNames(browser, origin) {
   if ((await page.locator('.toolbar-edit').getAttribute('aria-label'))?.startsWith('Edit')) await page.locator('.toolbar-edit').click();
   await page.locator('.ribbon').waitFor();
   const names = new Set();
-  const tabNames = await page.evaluate(() => [...document.querySelectorAll('.ribbon-tabs [role=tab]')].map((tab) => tab.textContent.trim()));
-  const record = async () => {
-    for (const name of await page.evaluate(() => [...document.querySelectorAll('.ribbon-command-scroll button, .ribbon-command-scroll select')]
-      .map((el) => (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().replace(/\s+/g, ' ')))) {
+  // Desktop is ONE toolbar row plus a "More" popover; every command lives in one of the two.
+  const record = async (selector) => {
+    for (const name of await page.evaluate((sel) => [...document.querySelectorAll(sel)]
+      .map((el) => (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().replace(/\s+/g, ' ')), selector)) {
       if (name) names.add(name);
     }
   };
-  for (const tab of tabNames) {
-    if (tab === 'Block') continue; // contextual: covered by the unit tests and the Block checks below
-    await page.getByRole('tab', { name: tab }).click();
-    await record();
-  }
-  const desktop = await page.evaluate(() => ({
-    tabs: [...document.querySelectorAll('.ribbon-tabs [role=tab]')].map((tab) => tab.textContent.trim()),
-    labels: [...document.querySelectorAll('.ribbon-label')].length,
-    context: document.querySelector('.ribbon-context')?.textContent ?? '',
-    phoneBar: Boolean(document.querySelector('.ribbon-phone')),
-    done: Boolean(document.querySelector('.ribbon-done')),
-    save: document.querySelector('.ribbon-save')?.textContent ?? '',
-    ribbonAboveGrid: (document.querySelector('.ribbon')?.getBoundingClientRect().bottom ?? 0) <= (document.querySelector('.workspace-grid')?.getBoundingClientRect().top ?? 0) + 1,
-  }));
+  await record('.ribbon-desk .rb-scroll button, .ribbon-desk .rb-scroll select');
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.locator('.ribbon-popover').waitFor();
+  // The Block group is contextual (covered by the unit tests and the Block checks below).
+  await record('.ribbon-popover .rp-item');
+  await page.keyboard.press('Escape');
+  const desktop = await page.evaluate(() => {
+    const ribbon = document.querySelector('.ribbon');
+    const rect = ribbon?.getBoundingClientRect();
+    return {
+      tabs: [...document.querySelectorAll('[role=tab]')].filter((tab) => tab.closest('.ribbon')).length,
+      labels: [...document.querySelectorAll('.ribbon-label, .ribbon-context')].filter((el) => el.closest('.ribbon-desk') && !el.closest('.ribbon-popover')).length,
+      uppercase: [...(ribbon?.querySelectorAll('*') ?? [])].some((el) => getComputedStyle(el).textTransform === 'uppercase'),
+      toolbar: Boolean(document.querySelector('.ribbon-desk [role=toolbar]')),
+      height: rect ? Math.round(rect.height) : 0,
+      phoneBar: Boolean(document.querySelector('.ribbon-phone')),
+      done: Boolean(document.querySelector('.ribbon-done')),
+      save: document.querySelector('.ribbon-save')?.textContent ?? '',
+      ribbonAboveGrid: (rect?.bottom ?? 0) <= (document.querySelector('.workspace-grid')?.getBoundingClientRect().top ?? 0) + 1,
+    };
+  });
   await context.close();
-  return { names: [...names], tabNames, desktop };
+  return { names: [...names], desktop };
 }
 
 async function phoneRun(browser, origin, [width, height], desktopNames) {
@@ -231,6 +247,16 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
     return { client: el.clientWidth, scroll: el.scrollWidth, overflowX: getComputedStyle(el).overflowX };
   });
   check(scope, 'the row scrolls horizontally instead of wrapping', scrolls.overflowX === 'auto' && (width >= 640 || scrolls.scroll > scrolls.client), JSON.stringify(scrolls));
+  // The row is cut by the pinned group: no button may be left as a sliver that reads as a stray glyph.
+  const slivers = await page.evaluate(() => {
+    const row = document.querySelector('.phone-scroll');
+    if (!row) return [];
+    const edge = row.getBoundingClientRect().right;
+    return [...row.querySelectorAll('button')]
+      .map((b) => ({ name: b.getAttribute('aria-label'), shown: Math.round(Math.min(b.getBoundingClientRect().right, edge) - b.getBoundingClientRect().left), full: Math.round(b.getBoundingClientRect().width) }))
+      .filter((b) => b.shown > 0 && b.shown < b.full && b.shown < 24);
+  });
+  check(scope, 'no half-hidden bar button shows only a sliver of its icon', slivers.length === 0, JSON.stringify(slivers));
 
   const chrome = await page.evaluate(() => {
     const ribbon = /** @type {HTMLElement} */ (document.querySelector('.ribbon-phone'));
@@ -299,12 +325,13 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
   await page.getByRole('button', { name: 'Close Format and insert' }).tap();
   await page.locator('#ribbon-more-sheet').waitFor({ state: 'detached' });
 
-  // ---------------- Source mode ----------------
-  await page.getByRole('tab', { name: 'Source' }).tap();
+  // ---------------- Raw mode ----------------
+  check(scope, 'the app bar view toggle is hidden while editing (the menu owns the view)', (await page.locator('.toolbar-view').count()) === 0);
+  await viewViaMenu(page, 'Raw');
   await page.locator('.cm-content').waitFor();
   await page.waitForTimeout(300);
   s = await page.evaluate(shellSnapshot);
-  check(scope, 'bar stays docked above the bottom bar in Source', Boolean(s.ribbon) && Math.abs(s.ribbon.bottom - s.bottom.top) <= 1.5);
+  check(scope, 'bar stays docked at the bottom edge in Raw', Boolean(s.ribbon) && Math.abs(s.ribbon.bottom - s.bottom.top) <= 1.5);
   check(scope, 'no horizontal overflow (source)', s.scrollWidth <= s.innerWidth && s.bodyScrollWidth <= s.innerWidth && s.ribbon.right <= s.innerWidth + 0.5, `${s.scrollWidth}/${s.bodyScrollWidth} vs ${s.innerWidth}`);
   const editor = await page.evaluate(() => {
     const content = document.querySelector('.cm-content');
@@ -412,30 +439,31 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
   }
 
   // ---------------- Reader focus ----------------
-  await page.getByRole('tab', { name: 'Render' }).tap();
-  await page.waitForTimeout(250);
+  await viewViaMenu(page, 'Rendered');
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', bubbles: true, cancelable: true })));
   await page.locator('.reader-fullscreen-bar').waitFor();
   await page.waitForTimeout(300);
   const reader = await page.evaluate(() => {
     const bar = document.querySelector('.reader-fullscreen-bar');
     const r = bar.getBoundingClientRect();
+    const position = getComputedStyle(bar).position;
     const buttons = [...bar.querySelectorAll('button')].map((b) => ({ name: b.getAttribute('aria-label') ?? b.textContent.trim(), w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height }));
     return {
       height: r.height,
       top: r.top,
+      position,
       buttons,
       eyebrow: Boolean(bar.querySelector('.eyebrow')),
       kbd: Boolean(bar.querySelector('kbd')),
       ribbonShown: Boolean(document.querySelector('.ribbon-phone') && getComputedStyle(document.querySelector('.ribbon-phone')).display !== 'none'),
-      title: bar.querySelector('strong')?.textContent ?? '',
+      title: bar.querySelector('.reader-fullscreen-doc strong')?.textContent ?? '',
       scrollWidth: document.documentElement.scrollWidth,
       innerWidth,
     };
   });
-  check(scope, 'reader focus bar is 48px', Math.abs(reader.height - 48) <= 1, `${reader.height}`);
-  check(scope, 'reader focus buttons are >= 44px icon buttons', reader.buttons.length === 3 && reader.buttons.every((b) => b.w >= 43.5 && b.h >= 43.5), JSON.stringify(reader.buttons));
-  check(scope, 'reader focus keeps its accessible names', reader.buttons.map((b) => b.name).join('|').includes('Exit focus') && /Show|Hide/.test(reader.buttons.map((b) => b.name).join('|')));
+  check(scope, 'full-screen overlay is a 56px translucent bar floating over the page', Math.abs(reader.height - 56) <= 1 && reader.position === 'absolute' && reader.top <= 0.5, JSON.stringify(reader));
+  check(scope, 'full-screen buttons are >= 44px', reader.buttons.length === 4 && reader.buttons.every((b) => b.w >= 43.5 && b.h >= 43.5), JSON.stringify(reader.buttons));
+  check(scope, 'full-screen overlay names Exit full screen, Find, Outline and Reading text size', ['Exit full screen', 'Find in document', 'Outline', 'Reading text size'].every((name) => reader.buttons.some((b) => b.name === name)), reader.buttons.map((b) => b.name).join('|'));
   check(scope, 'reader focus has no eyebrow label or shortcut hint', !reader.eyebrow && !reader.kbd);
   check(scope, 'reader focus names the document', reader.title.length > 0, reader.title);
   check(scope, 'the formatting bar is hidden in reader focus', !reader.ribbonShown);
@@ -443,7 +471,7 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
   await shot(page, label, 'reader-focus');
   await page.locator('#reader-fullscreen-exit').tap();
   await page.waitForTimeout(300);
-  check(scope, 'tapping Exit focus returns to the document', await page.evaluate(() => !document.querySelector('.reader-fullscreen-bar') && !document.querySelector('.app-shell.reader-fullscreen')));
+  check(scope, 'tapping Exit full screen returns to the document', await page.evaluate(() => !document.querySelector('.reader-fullscreen-bar') && !document.querySelector('.app-shell.reader-fullscreen')));
 
   check(scope, 'no page errors', errors.length === 0, errors.join('; '));
   await context.close();
@@ -533,8 +561,7 @@ async function mediaRun(browser, origin, [width, height]) {
 
 async function desktopRun(browser, origin, desktop) {
   const scope = 'desktop 1280x800';
-  check(scope, 'ribbon tabs are Home / Insert / Layout / Block / Review', desktop.tabs.join('|') === 'Home|Insert|Layout|Block|Review', desktop.tabs.join('|'));
-  check(scope, 'ribbon keeps its EDITOR context label and group labels', desktop.context === 'EDITOR' && desktop.labels > 0, `${desktop.context} ${desktop.labels}`);
+  check(scope, 'desktop ribbon is ONE slim toolbar row: no tabs, no group labels, no uppercase, <= 44px', desktop.toolbar && desktop.tabs === 0 && desktop.labels === 0 && !desktop.uppercase && desktop.height <= 44, JSON.stringify(desktop));
   check(scope, 'no phone formatting bar on desktop', !desktop.phoneBar);
   check(scope, 'desktop keeps Done and Save buttons', desktop.done && desktop.save === 'Save');
   check(scope, 'desktop ribbon stays above the document', desktop.ribbonAboveGrid);
@@ -546,23 +573,20 @@ async function desktopRun(browser, origin, desktop) {
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', bubbles: true, cancelable: true })));
   await page.locator('.reader-fullscreen-bar').waitFor();
   const reader = await page.evaluate(() => ({
-    eyebrow: document.querySelector('.reader-fullscreen-bar .eyebrow')?.textContent,
     exit: document.querySelector('#reader-fullscreen-exit')?.textContent.replace(/\s+/g, ' ').trim(),
     phone: Boolean(document.querySelector('.reader-fullscreen-bar-phone')),
   }));
-  check(scope, 'reader focus bar keeps its desktop markup', reader.eyebrow === 'Reader focus' && reader.exit === 'Exit focus F11' && !reader.phone, JSON.stringify(reader));
+  check(scope, 'reader focus bar keeps its desktop markup (exit button with its F11 hint)', /^Exit focus/.test(reader.exit ?? '') && /F11/.test(reader.exit ?? '') && !reader.phone, JSON.stringify(reader));
   await context.close();
   const mediaContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   const mediaPage = await mediaContext.newPage();
   await mediaPage.goto(`${origin}${FIXTURE}?media=image`);
   await mediaPage.locator('dialog.media-preview-dialog').waitFor();
   const media = await mediaPage.evaluate(() => ({
-    eyebrow: document.querySelector('.media-preview-heading .eyebrow')?.textContent,
-    close: document.querySelector('.media-preview-close')?.textContent,
-    hint: Boolean(document.querySelector('.media-preview-hint')),
+    close: Boolean(document.querySelector('.media-preview-close')),
     width: document.querySelector('dialog.media-preview-dialog').getBoundingClientRect().width,
   }));
-  check(scope, 'media preview keeps its desktop markup and size', media.eyebrow === 'Preview' && media.close === '×' && media.hint && media.width < 1280, JSON.stringify(media));
+  check(scope, 'media preview keeps its desktop dialog (close control, narrower than the window)', media.close && media.width < 1280, JSON.stringify(media));
   await mediaContext.close();
 }
 

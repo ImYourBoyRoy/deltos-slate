@@ -6,8 +6,10 @@
  * derives precise link/image sub-ranges from the source literal so selection,
  * hover, and DOM binding can target individual badges and anchors.
  */
+import { runSteps, type Steps } from './cooperative';
 import type { TextSelection } from './formatting';
 import { utf8ByteOffsetToUtf16 } from './source-map';
+import { spanTableFor, spansOfKinds as spansMatching } from './span-table';
 import type { MappedSpan, SourceMap } from './types';
 
 const encoder = new TextEncoder();
@@ -123,17 +125,28 @@ export function buildHtmlSubSpans(
   return subSpans;
 }
 
-/** Ordered DOM-binding descriptors for Markdown links/images and raw HTML tags. */
-export function mappedHtmlElementDescriptors(source: string, sourceMap: SourceMap): MappedHtmlElementDescriptor[] {
-  const descriptors: MappedHtmlElementDescriptor[] = [];
-  const parentsWithRustChildren = new Set(
-    sourceMap.spans
-      .filter((span) => ['html_link', 'html_image', 'html_video', 'html_iframe'].includes(span.kind))
+const HTML_CHILD_KINDS = ['html_link', 'html_image', 'html_video', 'html_iframe'];
+
+/** Spans of the given kinds, in source-map order, without touching any other span. */
+function spansOfKinds(sourceMap: SourceMap, kinds: readonly string[]): MappedSpan[] {
+  return spansMatching(sourceMap, (kind) => kinds.includes(kind));
+}
+
+function parentIdsWithRustChildren(sourceMap: SourceMap): Set<string> {
+  return new Set(
+    spansOfKinds(sourceMap, HTML_CHILD_KINDS)
       .map((span) => span.attrs.parentMapId)
       .filter((value): value is string => typeof value === 'string' && value.length > 0),
   );
-  const spanKindById = new Map(sourceMap.spans.map((span) => [span.mapId, span.kind]));
-  const spans = [...sourceMap.spans].sort((left, right) => left.sourceByteStart - right.sourceByteStart);
+}
+
+/** Ordered DOM-binding descriptors for Markdown links/images and raw HTML tags. */
+export function mappedHtmlElementDescriptors(source: string, sourceMap: SourceMap): MappedHtmlElementDescriptor[] {
+  const descriptors: MappedHtmlElementDescriptor[] = [];
+  const parentsWithRustChildren = parentIdsWithRustChildren(sourceMap);
+  const table = spanTableFor(sourceMap);
+  const spans = spansOfKinds(sourceMap, [...HTML_CHILD_KINDS, 'link', 'image', 'html_block', 'html_inline', 'html_layout_table'])
+    .sort((left, right) => left.sourceByteStart - right.sourceByteStart);
   for (const span of spans) {
     if (['html_link', 'html_image', 'html_video', 'html_iframe'].includes(span.kind)) {
       const attribute = span.kind === 'html_link'
@@ -142,7 +155,8 @@ export function mappedHtmlElementDescriptors(source: string, sourceMap: SourceMa
       const value = typeof attribute === 'string' ? attribute : null;
       if (!value) continue;
       const parentMapId = typeof span.attrs.parentMapId === 'string' ? span.attrs.parentMapId : span.mapId;
-      const parentKind = spanKindById.get(parentMapId) ?? 'html_block';
+      const parentIndex = table.indexOfId(parentMapId);
+      const parentKind = parentIndex < 0 ? 'html_block' : table.kindAt(parentIndex);
       descriptors.push({
         mapId: span.mapId,
         kind: span.kind,
@@ -199,13 +213,20 @@ export function augmentSourceSelectionIndexWithHtmlSubSpans(
   spansByMapId: Map<string, MappedSpan>,
   entries: { mapId: string; kind: string; selection: TextSelection; spanLength: number }[],
 ): void {
-  const parentsWithRustChildren = new Set(
-    sourceMap.spans
-      .filter((span) => ['html_link', 'html_image', 'html_video', 'html_iframe'].includes(span.kind))
-      .map((span) => span.attrs.parentMapId)
-      .filter((value): value is string => typeof value === 'string' && value.length > 0),
-  );
-  for (const span of sourceMap.spans) {
+  runSteps(augmentSourceSelectionIndexWithHtmlSubSpansSteps(source, sourceMap, byMapId, spansByMapId, entries));
+}
+
+/** Same merge, yielding between spans so a time-sliced driver can pace it. */
+export function* augmentSourceSelectionIndexWithHtmlSubSpansSteps(
+  source: string,
+  sourceMap: SourceMap,
+  byMapId: Map<string, TextSelection>,
+  spansByMapId: Map<string, MappedSpan>,
+  entries: { mapId: string; kind: string; selection: TextSelection; spanLength: number }[],
+): Steps<void> {
+  const parentsWithRustChildren = parentIdsWithRustChildren(sourceMap);
+  for (const span of spansOfKinds(sourceMap, [...HTML_CHILD_KINDS, 'html_block', 'html_inline', 'html_layout_table'])) {
+    yield;
     if (['html_link', 'html_image', 'html_video', 'html_iframe'].includes(span.kind)) {
       if (byMapId.has(span.mapId)) continue;
       const from = utf8ByteOffsetToUtf16(source, span.sourceByteStart);

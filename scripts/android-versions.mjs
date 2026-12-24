@@ -9,7 +9,9 @@
  * after every init: `pnpm android:init`. Idempotent; fails loudly if a template
  * changes shape so a stale pin is never silently skipped.
  *
- * It also installs the "Open with" / "Share to" support the generated project
+ * It also installs the launcher/splash artwork, splash themes, the predictive-back
+ * opt-in and the system-chrome plugin (ARCHITECTURE.md, "Android system chrome"), and
+ * the "Open with" / "Share to" support the generated project
  * lacks: the intent filters in AndroidManifest.xml and the Kotlin half of the
  * file-intent plugin (src-tauri/mobile-android/FileIntentPlugin.kt, consumed by
  * src-tauri/src/mobile_intents.rs). See ARCHITECTURE.md, "Mobile file handling".
@@ -18,7 +20,7 @@
  * beta or RC). Last reviewed against Google Maven, Maven Central and
  * services.gradle.org on 2026-12-19.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const ANDROID_VERSIONS = {
@@ -30,6 +32,7 @@ export const ANDROID_VERSIONS = {
   activityKtx: '1.13.1',
   material: '1.14.0',
   lifecycleProcess: '2.11.1',
+  coreSplashscreen: '1.2.0',
   testJunit: '1.3.0',
   espresso: '3.7.0',
   java: '17',
@@ -134,21 +137,167 @@ export function patchManifest(xml) {
   return `${xml.slice(0, close).trimEnd()}\n${indent}${block.trimStart()}\n        ${xml.slice(close)}`;
 }
 
-/** Copy the file-intent plugin into the generated app module (package must match MainActivity). */
-function installFileIntentPlugin(root, changed) {
-  const source = readFileSync(new URL('../src-tauri/mobile-android/FileIntentPlugin.kt', import.meta.url), 'utf8');
+/**
+ * Copy a Kotlin source from src-tauri/mobile-android into the generated app module
+ * (its package must match the generated MainActivity).
+ */
+function installKotlinSource(root, name, changed) {
+  const source = readFileSync(new URL(`../src-tauri/mobile-android/${name}`, import.meta.url), 'utf8');
   const sourcePackage = /^package\s+([\w.]+)/m.exec(source)?.[1];
   const javaRoot = new URL('app/src/main/java/', root);
   const mainActivity = sourcePackage && new URL(`${sourcePackage.replaceAll('.', '/')}/MainActivity.kt`, javaRoot);
   if (!sourcePackage || !mainActivity || !existsSync(mainActivity)) {
-    throw new Error(`FileIntentPlugin.kt package (${sourcePackage ?? 'none'}) does not match the generated MainActivity; re-run \`pnpm tauri android init --ci\``);
+    throw new Error(`${name} package (${sourcePackage ?? 'none'}) does not match the generated MainActivity; re-run \`pnpm tauri android init --ci\``);
   }
-  const target = new URL('FileIntentPlugin.kt', new URL(`${sourcePackage.replaceAll('.', '/')}/`, javaRoot));
+  const target = new URL(name, new URL(`${sourcePackage.replaceAll('.', '/')}/`, javaRoot));
   mkdirSync(new URL('./', target), { recursive: true });
   const existing = existsSync(target) ? readFileSync(target, 'utf8') : undefined;
   if (existing !== source) {
     writeFileSync(target, source);
-    changed.push(`app/src/main/java/${sourcePackage.replaceAll('.', '/')}/FileIntentPlugin.kt`);
+    changed.push(`app/src/main/java/${sourcePackage.replaceAll('.', '/')}/${name}`);
+  }
+}
+
+const THEME_BEGIN = '<!-- markdown-desktop-window:begin (managed by scripts/android-versions.mjs; do not edit) -->';
+const THEME_END = '<!-- markdown-desktop-window:end -->';
+/** App background colours (src/styles/app-shell.css --app-bg), painted before the webview. */
+export const WINDOW_BACKGROUNDS = { light: '#FFF2EFE8', dark: '#FF111214' };
+
+/**
+ * The window shows its theme background until the webview paints its first frame;
+ * the Material default is a lavender surface that flashes on every cold start.
+ * Pure and idempotent: replaces the managed block, or the template's placeholder comment.
+ */
+export function patchTheme(xml, color) {
+  const block = [
+    THEME_BEGIN,
+    `        <item name="android:windowBackground">${color}</item>`,
+    `        <item name="android:colorBackground">${color}</item>`,
+    `        ${THEME_END}`,
+  ].join('\n');
+  const managed = /<!-- markdown-desktop-window:begin[\s\S]*?markdown-desktop-window:end -->/;
+  if (managed.test(xml)) return xml.replace(managed, () => block);
+  if (xml.includes('markdown-desktop-window:begin')) throw new Error('themes.xml: unterminated window block');
+  const placeholder = /<!-- Customize your theme here\. -->/;
+  if (!placeholder.test(xml)) throw new Error('themes.xml: template changed, no placeholder to patch');
+  return xml.replace(placeholder, () => block);
+}
+
+/** Add (or re-pin) the splash-screen dependency after the lifecycle one. Pure and idempotent. */
+export function ensureSplashDependency(gradle) {
+  const line = `implementation("androidx.core:core-splashscreen:${ANDROID_VERSIONS.coreSplashscreen}")`;
+  if (/androidx\.core:core-splashscreen:[\d.]+/.test(gradle)) {
+    return gradle.replace(/implementation\("androidx\.core:core-splashscreen:[\d.]+"\)/, line);
+  }
+  const anchor = /^([ \t]*)implementation\("androidx\.lifecycle:lifecycle-process:[\d.]+"\)/m;
+  if (!anchor.test(gradle)) throw new Error('app/build.gradle.kts: template changed, no dependency anchor for core-splashscreen');
+  return gradle.replace(anchor, (match, indent) => `${match}\n${indent}${line}`);
+}
+
+const BACK_ATTRIBUTE = 'android:enableOnBackInvokedCallback="true"';
+const STARTING_THEME = '@style/Theme.markdown_desktop.Starting';
+
+/**
+ * Manifest attributes this app owns: predictive back (the Back gesture shows the
+ * system animation whenever the web back-guard has nothing to close, and the
+ * back-guard's history entries make Tauri's AppPlugin take the gesture while an
+ * overlay is open) and the splash theme on the activity. Pure and idempotent.
+ */
+export function patchManifestAttributes(xml) {
+  let next = xml;
+  const application = /<application\b[^>]*>/.exec(next);
+  const activity = /<activity\b[^>]*>/.exec(next);
+  if (!application || !activity) throw new Error('AndroidManifest.xml: template changed, no <application>/<activity> to patch');
+  if (!application[0].includes('android:enableOnBackInvokedCallback')) {
+    const tag = application[0].replace(/\s*>$/, `\n        ${BACK_ATTRIBUTE}>`);
+    next = next.replace(application[0], () => tag);
+  } else if (!application[0].includes(BACK_ATTRIBUTE)) {
+    throw new Error('AndroidManifest.xml: enableOnBackInvokedCallback must be "true"');
+  }
+  const currentActivity = /<activity\b[^>]*>/.exec(next)[0];
+  if (/android:theme="/.test(currentActivity)) {
+    next = next.replace(currentActivity, () => currentActivity.replace(/android:theme="[^"]*"/, `android:theme="${STARTING_THEME}"`));
+  } else {
+    next = next.replace(currentActivity, () => currentActivity.replace(/\s*>$/, `\n            android:theme="${STARTING_THEME}">`));
+  }
+  // A system font-size or display-size change must not recreate the activity: that
+  // reloads the WebView and drops the open document. The WebView applies both itself.
+  const withConfig = /<activity\b[^>]*>/.exec(next)[0];
+  const configChanges = /android:configChanges="([^"]*)"/.exec(withConfig);
+  if (configChanges) {
+    const present = new Set(configChanges[1].split('|'));
+    const missing = ['fontScale', 'density', 'layoutDirection'].filter((name) => !present.has(name));
+    if (missing.length) {
+      next = next.replace(withConfig, () => withConfig.replace(configChanges[0], `android:configChanges="${[...present, ...missing].join('|')}"`));
+    }
+  }
+  return next;
+}
+
+/**
+ * Splash palettes, nearest page colour wins on Android 13+ (the Kotlin
+ * `SystemChrome.SPLASH_PALETTE` carries the same ids and colours; a test
+ * compares them). These are the `--app-bg` values in src/styles/themes.css; `Light` and
+ * `Dark` are also the day/night default below.
+ */
+export const SPLASH_PALETTE = [
+  ['Light', '#F2EFE8'], // paper (and System by day)
+  ['Sepia', '#EBE1C9'],
+  ['Mist', '#E9EDF2'],
+  ['White', '#FFFFFF'], // high contrast light
+  ['Dark', '#111214'], // ink (and System at night)
+  ['Slate', '#12161C'],
+  ['Black', '#000000'], // black and high contrast dark
+];
+
+const argb = (hex) => `#FF${hex.slice(1)}`;
+
+/** `values/splash.xml`: the starting theme (icon on the theme background) plus one variant per palette entry. */
+export function splashStyles() {
+  const variants = SPLASH_PALETTE.map(
+    ([id, hex]) => `    <style name="Theme.markdown_desktop.Starting.${id}">\n        <item name="windowSplashScreenBackground">${argb(hex)}</item>\n    </style>`,
+  ).join('\n');
+  return `<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated by scripts/android-versions.mjs; do not edit. -->
+<resources>
+    <color name="splash_background">${WINDOW_BACKGROUNDS.light}</color>
+    <!-- One splash on every API level (androidx core-splashscreen): the app icon on the theme background. -->
+    <style name="Theme.markdown_desktop.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_icon</item>
+        <item name="postSplashScreenTheme">@style/Theme.markdown_desktop</item>
+    </style>
+${variants}
+</resources>
+`;
+}
+
+export function splashNightColors() {
+  return `<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated by scripts/android-versions.mjs; do not edit. -->
+<resources>
+    <color name="splash_background">${WINDOW_BACKGROUNDS.dark}</color>
+</resources>
+`;
+}
+
+/** Copy the committed launcher/splash resources (scripts/android-icons.mjs) into the generated app. */
+function installResources(root, changed) {
+  const source = new URL('../src-tauri/mobile-android/res/', import.meta.url);
+  if (!existsSync(source)) throw new Error('src-tauri/mobile-android/res is missing; run `node scripts/android-icons.mjs`');
+  const target = new URL('app/src/main/res/', root);
+  cpSync(source, target, { recursive: true, force: true });
+  changed.push('app/src/main/res (launcher and splash artwork)');
+  for (const [relative, text] of [
+    ['values/splash.xml', splashStyles()],
+    ['values-night/splash.xml', splashNightColors()],
+  ]) {
+    const file = new URL(relative, target);
+    mkdirSync(new URL('./', file), { recursive: true });
+    if (!existsSync(file) || readFileSync(file, 'utf8') !== text) {
+      writeFileSync(file, text);
+      changed.push(`app/src/main/res/${relative}`);
+    }
   }
 }
 
@@ -170,14 +319,36 @@ export function applyAndroidVersions(root = project) {
       changed.push(relative);
     }
   }
+  const gradleFile = new URL('app/build.gradle.kts', root);
+  const gradleBefore = readFileSync(gradleFile, 'utf8');
+  const gradleAfter = ensureSplashDependency(gradleBefore);
+  if (gradleAfter !== gradleBefore) {
+    writeFileSync(gradleFile, gradleAfter);
+    changed.push('app/build.gradle.kts');
+  }
   const manifest = new URL('app/src/main/AndroidManifest.xml', root);
   const manifestBefore = readFileSync(manifest, 'utf8');
-  const manifestAfter = patchManifest(manifestBefore);
+  const manifestAfter = patchManifestAttributes(patchManifest(manifestBefore));
   if (manifestAfter !== manifestBefore) {
     writeFileSync(manifest, manifestAfter);
     changed.push('app/src/main/AndroidManifest.xml');
   }
-  installFileIntentPlugin(root, changed);
+  for (const [relative, color] of [
+    ['app/src/main/res/values/themes.xml', WINDOW_BACKGROUNDS.light],
+    ['app/src/main/res/values-night/themes.xml', WINDOW_BACKGROUNDS.dark],
+  ]) {
+    const file = new URL(relative, root);
+    const before = readFileSync(file, 'utf8');
+    const after = patchTheme(before, color);
+    if (after !== before) {
+      writeFileSync(file, after);
+      changed.push(relative);
+    }
+  }
+  installResources(root, changed);
+  installKotlinSource(root, 'FileIntentPlugin.kt', changed);
+  installKotlinSource(root, 'SystemChromePlugin.kt', changed);
+  installKotlinSource(root, 'MainActivity.kt', changed);
   return changed;
 }
 

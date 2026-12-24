@@ -99,6 +99,15 @@ export class DocumentLoadingController {
     this.finish(generation);
   }
 
+  /**
+   * The rendered pane showed its first screenful while the rest of the document
+   * is still mounting: dismiss the loading card so the reader can start reading
+   * and scrolling. Mapped interactions follow once the map is ready.
+   */
+  renderedFirstReveal(): void {
+    this.renderedMapReady();
+  }
+
   /** The rendered pane reported its source map ready. */
   renderedMapReady(): void {
     const waiter = this.#waiter;

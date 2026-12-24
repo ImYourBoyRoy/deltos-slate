@@ -5,3 +5,10 @@ interface Window {
   blockDragResult?: any;
   mountMediaFixture?: any;
 }
+// Split view gates: pane-position probe + simulated settings (scripts/fixtures/split-probe.ts),
+// the in-page latency probe and the optional pointer-event debug log of scripts/split_browser.mjs.
+interface Window {
+  __splitGate?: any;
+  __latency?: any;
+  __log?: any;
+}

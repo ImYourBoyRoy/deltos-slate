@@ -46,11 +46,13 @@ describe('MarkdownView visual editing', () => {
     });
 
     await waitFor(() => {
-      expect(container.querySelectorAll('.markdown-view > p')).toHaveLength(blocks.length);
+      expect(container.querySelectorAll('.markdown-view p')).toHaveLength(blocks.length);
       expect(onMapReady).toHaveBeenCalledTimes(1);
+      // Blocks after the first screenful sit in content-visibility chunk wrappers.
+      expect(container.querySelectorAll('.markdown-view > [data-mount-chunk]').length).toBeGreaterThan(0);
     }, { timeout: 5_000 });
 
-    expect([...container.querySelectorAll<HTMLElement>('.markdown-view > p')]
+    expect([...container.querySelectorAll<HTMLElement>('.markdown-view p')]
       .map((element) => element.textContent)).toEqual(
       blocks.map((block) => block.html.replace(/<[^>]+>/g, '')),
     );

@@ -60,24 +60,33 @@
   }
   :root[data-layout='compact'] .welcome-phone .primary-button,
   :root[data-layout='short'] .welcome-phone .primary-button {
-    width: 100%;
-    max-width: 320px;
-    min-height: 52px;
-    padding: 0 24px;
+    /* A native-weight primary action: a tonal fill that sits in the page instead of a
+       full-width block of accent colour. The accent stays in the label and icon. */
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: auto;
+    min-width: 168px;
+    min-height: 48px;
+    padding: 0 24px 0 20px;
     border: 0;
     border-radius: 12px;
-    color: var(--app-bg);
-    background: var(--accent);
+    color: var(--accent-strong);
+    background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+    box-shadow: none;
     font-size: 1rem;
     font-weight: 600;
     line-height: 1.375rem;
-    transition: filter 150ms ease-out;
+    transition: background-color 150ms ease-out;
   }
   :root[data-layout='compact'] .welcome-phone .primary-button:active,
   :root[data-layout='short'] .welcome-phone .primary-button:active {
-    background: var(--accent);
-    filter: brightness(.88);
+    background: color-mix(in srgb, var(--accent) 26%, var(--panel));
+    filter: none;
   }
+  :root[data-layout='compact'] .welcome-phone .primary-button:focus-visible,
+  :root[data-layout='short'] .welcome-phone .primary-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   :root[data-layout='compact'] .welcome-phone .welcome-recent,
   :root[data-layout='short'] .welcome-phone .welcome-recent {
@@ -386,15 +395,18 @@
     /* ch follows this font size, so the measure below is real characters. */
     max-width: calc(70ch + 2 * var(--doc-gutter));
     padding: 20px var(--doc-gutter) 96px;
-    font-size: 1.0625rem;
-    line-height: 1.6;
+    /* Settings -> Reading owns family/size/leading; a phone reads 1/16 larger than desktop
+     * at the default size, and rem keeps the OS font scale in play. */
+    font-family: var(--reader-font);
+    font-size: calc(var(--reader-size) * 1.0625);
+    line-height: var(--reader-leading);
     overflow-wrap: break-word;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }
   :root[data-layout='short'] .markdown-view { padding-block-end: 72px; }
   @media (max-width: 374px) {
-    :root[data-layout='compact'] .markdown-view { font-size: 1rem; }
+    :root[data-layout='compact'] .markdown-view { font-size: var(--reader-size); }
   }
   /* Split view: each pane is already half the screen; use all of it. */
   :root[data-layout='short'] .document-views.split .markdown-view { max-width: none; padding-inline: 16px; }
@@ -407,9 +419,9 @@
   :root[data-layout='short'] .markdown-view > :first-child { margin-block-start: 0; }
 
   :root[data-layout='compact'] .markdown-view :is(p, li),
-  :root[data-layout='short'] .markdown-view :is(p, li) { font-size: 1em; line-height: 1.6; }
+  :root[data-layout='short'] .markdown-view :is(p, li) { font-size: 1em; line-height: var(--reader-leading); text-align: var(--reader-align); hyphens: var(--reader-hyphens); }
   :root[data-layout='compact'] .markdown-view p,
-  :root[data-layout='short'] .markdown-view p { margin-block: 0 1em; }
+  :root[data-layout='short'] .markdown-view p { margin-block: 0 var(--reader-para-gap); }
 
   /* Headings: a real hierarchy, tight above their own text, loose above the section. */
   :root[data-layout='compact'] .markdown-view :is(h1, h2, h3, h4, h5, h6),
@@ -422,15 +434,15 @@
     scroll-margin-top: 16px;
   }
   :root[data-layout='compact'] .markdown-view h1,
-  :root[data-layout='short'] .markdown-view h1 { margin-block: 0 .6em; font-size: 1.75rem; line-height: 1.2; letter-spacing: -.015em; }
+  :root[data-layout='short'] .markdown-view h1 { margin-block: 0 .6em; font-size: 1.75em; line-height: 1.2; letter-spacing: -.015em; }
   :root[data-layout='compact'] .markdown-view h2,
-  :root[data-layout='short'] .markdown-view h2 { margin-block: 1.75em .5em; font-size: 1.375rem; line-height: 1.3; letter-spacing: -.01em; }
+  :root[data-layout='short'] .markdown-view h2 { margin-block: 1.75em .5em; font-size: 1.375em; line-height: 1.3; letter-spacing: -.01em; }
   :root[data-layout='compact'] .markdown-view h3,
-  :root[data-layout='short'] .markdown-view h3 { font-size: 1.1875rem; line-height: 1.35; font-weight: 650; }
+  :root[data-layout='short'] .markdown-view h3 { font-size: 1.1875em; line-height: 1.35; font-weight: 650; }
   :root[data-layout='compact'] .markdown-view h4,
-  :root[data-layout='short'] .markdown-view h4 { font-size: 1.0625rem; line-height: 1.4; font-weight: 650; }
+  :root[data-layout='short'] .markdown-view h4 { font-size: 1.0625em; line-height: 1.4; font-weight: 650; }
   :root[data-layout='compact'] .markdown-view :is(h5, h6),
-  :root[data-layout='short'] .markdown-view :is(h5, h6) { font-size: .9375rem; line-height: 1.4; font-weight: 650; }
+  :root[data-layout='short'] .markdown-view :is(h5, h6) { font-size: .9375em; line-height: 1.4; font-weight: 650; }
   :root[data-layout='compact'] .markdown-view h6,
   :root[data-layout='short'] .markdown-view h6 { color: var(--muted); }
   :root[data-layout='compact'] .markdown-view :is(h1, h2, h3, h4, h5, h6) + :is(h2, h3, h4, h5, h6),
@@ -721,6 +733,10 @@
   :root[data-layout='compact'] .markdown-view .block-insertion-zone:focus-within,
   :root[data-layout='short'] .markdown-view .block-insertion-zone:focus,
   :root[data-layout='short'] .markdown-view .block-insertion-zone:focus-within { min-height: 44px; border-width: 1px; }
+
+  /* The map tooltip ("Paragraph") is a hover affordance: on touch a tap leaves it stuck on top of the text. */
+  :root[data-layout='compact'] .markdown-map-tooltip,
+  :root[data-layout='short'] .markdown-map-tooltip { display: none; }
 
   /* The selected block is marked by a soft tint, not a double outline. */
   :root[data-layout='compact'] .markdown-view .map-selected,

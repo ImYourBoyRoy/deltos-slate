@@ -131,9 +131,15 @@ pub(crate) fn copy_image_source(
     write_asset_file_with_path(record, asset_folder, stem, &extension, &bytes)
 }
 
+/// Longest asset file stem kept (in characters). Windows rejects path
+/// components over 255 UTF-16 units and whole paths near 260, so a very long
+/// source file name must not make the asset copy fail outright.
+const MAX_ASSET_STEM_CHARS: usize = 100;
+
 pub(crate) fn safe_asset_stem(value: &str) -> String {
     let stem = value
         .chars()
+        .take(MAX_ASSET_STEM_CHARS)
         .map(|character| {
             if character.is_alphanumeric() || matches!(character, '-' | '_' | '.' | ' ') {
                 character
@@ -477,5 +483,16 @@ mod tests {
         }
         assert_eq!(safe_asset_stem("a:b"), "a_b");
         assert_eq!(safe_asset_stem("..."), "image");
+    }
+
+    #[test]
+    fn very_long_stems_are_clipped_on_a_character_boundary() {
+        let long = "é".repeat(300);
+        let stem = safe_asset_stem(&long);
+        assert_eq!(stem.chars().count(), MAX_ASSET_STEM_CHARS);
+        assert!(stem.chars().all(|character| character == 'é'));
+        // Clipping must not leave a trailing dot or space (invalid on Windows).
+        let padded = format!("{}. . .tail", "a".repeat(MAX_ASSET_STEM_CHARS - 1));
+        assert!(!safe_asset_stem(&padded).ends_with(['.', ' ']));
     }
 }

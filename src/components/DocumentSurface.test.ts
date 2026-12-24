@@ -4,6 +4,7 @@ import type { Tab } from '../lib/app-shell';
 import type { DocumentSurfaceActions, DocumentSurfaceModel } from '../lib/document-surface';
 import { FindState } from '../lib/find-state.svelte';
 import { layout } from '../lib/layout-policy.svelte';
+import { reader } from '../lib/reader-state.svelte';
 import DocumentSurface from './DocumentSurface.svelte';
 
 const IMPORT_ID = '0123456789abcdef0123456789abcdef';
@@ -25,6 +26,7 @@ function makeModel(overrides: Partial<DocumentSurfaceModel> = {}): DocumentSurfa
     renderedViewVisible: false,
     renderedViewBusy: false,
     sourceEditorMounted: false,
+    sourceReadOnly: false,
     readerFullscreen: false,
     loading: null,
     previewError: undefined,
@@ -53,8 +55,8 @@ describe('DocumentSurface welcome', () => {
     const actions = makeActions();
     render(DocumentSurface, { props: { active: null, model: makeModel({ showWelcome: true, recentDocuments: [FOLDER_FILE] }), actions } });
     expect(screen.getByText('Markdown Desktop')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Open Markdown' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Open Workspace' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open file' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open folder' })).toBeTruthy();
     expect(screen.getByText('Quick open')).toBeTruthy();
     expect(screen.getByRole('button', { name: /entry\.md/ }).getAttribute('title')).toBe(FOLDER_FILE);
   });
@@ -93,17 +95,80 @@ describe('DocumentSurface welcome', () => {
 });
 
 describe('DocumentSurface chrome', () => {
-  it('renders the desktop header with its action chips and refresh strip', async () => {
+  it('renders the desktop header as a title, one quiet status and one document menu', async () => {
     const actions = makeActions();
-    render(DocumentSurface, { props: { active: tab, model: makeModel({ renderedViewVisible: true }), actions } });
-    expect(screen.getByText('MARKDOWN DOCUMENT')).toBeTruthy();
-    for (const name of ['Copy source', 'Export HTML', 'Focus reader']) {
-      await fireEvent.click(screen.getByRole('button', { name }));
+    const { container } = render(DocumentSurface, { props: { active: tab, model: makeModel({ renderedViewVisible: true, editing: true }), actions } });
+    expect(screen.queryByText('MARKDOWN DOCUMENT')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Field notes');
+    // No chip row and no refresh strip: the commands live in the menu.
+    for (const name of ['Copy source', 'Export HTML', 'Focus reader', 'Show source', 'Refresh preview']) {
+      expect(screen.queryByRole('button', { name }), name).toBeNull();
+      expect(screen.queryByRole('menuitem', { name }), name).toBeNull();
     }
+    expect(container.querySelector('.preview-retry')).toBeNull();
+    // The compatibility status is one quiet button: dot + label, with a text name.
+    const status = screen.getByRole('button', { name: 'GitHub README · No advisories' });
+    expect(status.querySelector('.compatibility-indicator-dot')).toBeTruthy();
+    await fireEvent.click(status);
+    expect(actions.revealCompatibilityIssues).toHaveBeenCalledOnce();
+
+    const trigger = screen.getByRole('button', { name: 'Document actions' });
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    await fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.replace(/\s+/g, ' ').trim()))
+      .toEqual(['Copy source', 'Export HTML', 'Focus readerF11', 'Show source', 'Refresh preview', 'Compatibility report']);
+
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Copy source' }));
     expect(actions.copySource).toHaveBeenCalledOnce();
-    expect(actions.exportHtml).toHaveBeenCalledOnce();
-    expect(actions.toggleReaderFullscreen).toHaveBeenCalledOnce();
-    expect(screen.getByRole('button', { name: 'Refresh preview' })).toBeTruthy();
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    for (const [name, action] of [['Export HTML', 'exportHtml'], ['Focus reader', 'toggleReaderFullscreen'], ['Show source', 'toggleSource'], ['Refresh preview', 'retryPreview'], ['Compatibility report', 'revealCompatibilityIssues']] as const) {
+      await fireEvent.click(screen.getByRole('button', { name: 'Document actions' }));
+      await fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${name}`) }));
+      expect(actions[action], name).toHaveBeenCalled();
+    }
+  });
+
+  it('offers Show source only while editing and a read-only refresh only with a rendered view', async () => {
+    render(DocumentSurface, { props: { active: tab, model: makeModel({ renderedViewVisible: false, editing: false }), actions: makeActions() } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Document actions' }));
+    const labels = screen.getAllByRole('menuitem').map((item) => item.textContent?.replace(/\s+/g, ' ').trim());
+    expect(labels).toEqual(['Copy source', 'Export HTML', 'Focus readerF11', 'Compatibility report']);
+  });
+
+  it('supports the menu keyboard contract: arrows, Escape returns focus, outside press closes', async () => {
+    render(DocumentSurface, { props: { active: tab, model: makeModel({ renderedViewVisible: true }), actions: makeActions() } });
+    const trigger = screen.getByRole('button', { name: 'Document actions' });
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    const items = screen.getAllByRole('menuitem');
+    await Promise.resolve();
+    expect(document.activeElement).toBe(items[0]);
+    await fireEvent.keyDown(items[0]!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[1]);
+    await fireEvent.keyDown(items[1]!, { key: 'End' });
+    expect(document.activeElement).toBe(items.at(-1));
+    await fireEvent.keyDown(items.at(-1)!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[0]);
+    await fireEvent.keyDown(items[0]!, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(trigger);
+
+    await fireEvent.click(trigger);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    await fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('keeps the preview error banner with its retry on desktop', async () => {
+    const actions = makeActions();
+    render(DocumentSurface, { props: { active: tab, model: makeModel({ previewError: 'Render failed' }), actions } });
+    expect(screen.getByRole('alert').textContent).toContain('Render failed');
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry preview' }));
+    expect(actions.retryPreview).toHaveBeenCalledOnce();
   });
 
   it('drops the document header and the refresh strip on phones', () => {
@@ -183,3 +248,57 @@ describe('DocumentSurface find bar', () => {
     expect(actions.findClose).toHaveBeenCalledOnce();
   });
 });
+
+describe('DocumentSurface reader affordances', () => {
+  afterEach(() => reader.reset());
+
+  it('offers to continue a remembered position, and the offer can be dismissed or taken', async () => {
+    render(DocumentSurface, { props: { active: tab, model: makeModel({ renderedViewVisible: true }), actions: makeActions() } });
+    // The mounted runtime is the attached reader; observe it rather than replace it.
+    const attached = reader.controller as unknown as Record<'continueReading' | 'dismissContinue', () => void>;
+    const continueReading = vi.spyOn(attached, 'continueReading').mockImplementation(() => undefined);
+    const dismissContinue = vi.spyOn(attached, 'dismissContinue').mockImplementation(() => undefined);
+    expect(screen.queryByRole('button', { name: 'Continue where you left off' })).toBeNull();
+    reader.canContinue = true;
+    await Promise.resolve();
+    await fireEvent.click(await screen.findByRole('button', { name: 'Continue where you left off' }));
+    expect(continueReading).toHaveBeenCalledOnce();
+    await fireEvent.click(screen.getByRole('button', { name: 'Stay at the top' }));
+    expect(dismissContinue).toHaveBeenCalledOnce();
+  });
+
+  it('draws the progress hairline as decoration and shows the reading summary', async () => {
+    const { container } = render(DocumentSurface, { props: { active: tab, model: makeModel({ renderedViewVisible: true }), actions: makeActions() } });
+    const hairline = container.querySelector('.reader-progress');
+    expect(hairline?.getAttribute('aria-hidden')).toBe('true');
+    reader.readMinutes = 8;
+    reader.progress = 0.25;
+    await Promise.resolve();
+    expect((await screen.findByTitle('Estimated reading time and progress')).textContent).toBe('25% · 6 min left');
+  });
+
+  it('adds fold commands to the document menu only while reading with foldable headings', async () => {
+    render(DocumentSurface, { props: { active: tab, model: makeModel({ renderedViewVisible: true }), actions: makeActions() } });
+    const collapseAll = vi.spyOn(reader.controller as unknown as { collapseAll: () => void }, 'collapseAll').mockImplementation(() => undefined);
+    reader.foldableCount = 4;
+    await Promise.resolve();
+    await fireEvent.click(screen.getByRole('button', { name: 'Document actions' }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Collapse all sections' }));
+    expect(collapseAll).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menuitem', { name: 'Collapse all sections' })).toBeNull();
+  });
+});
+
+describe('DocumentSurface header title', () => {
+  it('drops the repeated title on desktop when the document opens with its own H1', () => {
+    const withHeading = { ...tab, html: '<h1 id="field-notes">Field notes</h1><p>Body</p>' } as unknown as Tab;
+    const { container, unmount } = render(DocumentSurface, { props: { active: withHeading, model: makeModel({ renderedViewVisible: true }), actions: makeActions() } });
+    expect(container.querySelector('.document-header h1')).toBeNull();
+    expect(container.querySelector('.document-header .doc-more')).toBeTruthy();
+    unmount();
+    const without = { ...tab, html: '<p>No heading</p>' } as unknown as Tab;
+    const second = render(DocumentSurface, { props: { active: without, model: makeModel({ renderedViewVisible: true }), actions: makeActions() } });
+    expect(second.container.querySelector('.document-header h1')?.textContent).toBe('Field notes');
+  });
+});
+

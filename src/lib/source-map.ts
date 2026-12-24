@@ -1,7 +1,9 @@
 import type { MappedSpan, SourceMap } from './types';
+import { spanTableFor, type SpanTable } from './span-table';
 import type { TextSelection } from './formatting';
 import { mappedHtmlElementDescriptors, normalizeMarkupAttribute } from './html-sub-spans';
 import { performanceSpan } from './performance';
+import { runSteps, runStepsSliced, sortInSlices, type Pace, type Steps } from './cooperative';
 
 const encoder = new TextEncoder();
 const SUPPORTED_SOURCE_MAP_VERSION = 1;
@@ -21,9 +23,30 @@ export function sourceMapMatchesHash(sourceMap: SourceMap, expectedSourceHash: s
   return sourceMap.version === SUPPORTED_SOURCE_MAP_VERSION && sourceMap.sourceHash === expectedSourceHash;
 }
 
+/** Sources shorter than this are walked directly; longer ones use the checkpoint index. */
+const DIRECT_BYTE_WALK_MAX_CHARS = 2048;
+let lastByteIndex: SourceByteIndex | undefined;
+
+/**
+ * Checkpoint index for the most recently converted source. Callers convert many
+ * offsets of one source in a row (per image, per raw-HTML tag, per issue), and
+ * walking from the start each time made a 1 MiB document spend seconds here.
+ */
+function byteIndexForSource(source: string): SourceByteIndex {
+  if (lastByteIndex?.source === source) {
+    // Equal content, possibly a different string object: adopt the caller's so
+    // the next comparison is a pointer check instead of a document-sized one.
+    lastByteIndex.source = source;
+    return lastByteIndex;
+  }
+  lastByteIndex = buildSourceByteIndex(source);
+  return lastByteIndex;
+}
+
 /** Convert a UTF-8 byte offset into a JavaScript UTF-16 string offset. */
 export function utf8ByteOffsetToUtf16(source: string, byteOffset: number): number | null {
   if (!Number.isInteger(byteOffset) || byteOffset < 0) return null;
+  if (source.length > DIRECT_BYTE_WALK_MAX_CHARS) return indexedByteOffsetToUtf16(byteIndexForSource(source), byteOffset);
 
   let bytes = 0;
   let utf16Offset = 0;
@@ -36,8 +59,95 @@ export function utf8ByteOffsetToUtf16(source: string, byteOffset: number): numbe
   return bytes === byteOffset ? utf16Offset : null;
 }
 
+interface SourceByteIndex {
+  source: string;
+  readonly byteLength: number;
+  /** Parallel arrays: UTF-8 byte offset and UTF-16 offset at sampled code points. */
+  readonly checkpointBytes: number[];
+  readonly checkpointUnits: number[];
+}
+
+/** Code points between sampled byte/UTF-16 checkpoints. */
+const BYTE_CHECKPOINT_INTERVAL = 1024;
+const sourceByteIndexes = new WeakMap<SourceMap, SourceByteIndex>();
+
+/**
+ * Span lookup by map id. Native maps are typed-array tables that resolve an id
+ * by parsing it (kind/start/end/occurrence) and binary searching the start
+ * column; ordinary span arrays get a lazily built, cached id index. The first
+ * span with an id wins, exactly like the linear `find` both replace. Per-block
+ * callers on large documents were otherwise quadratic.
+ */
+export function mappedSpanForId(sourceMap: SourceMap, mapId: string): MappedSpan | null {
+  const table = spanTableFor(sourceMap);
+  const index = table.indexOfId(mapId);
+  return index < 0 ? null : table.spanAt(index);
+}
+
+function spansAtRange(table: SpanTable, start: number, end: number): MappedSpan[] {
+  return table.indicesAtRange(start, end).map((index) => table.spanAt(index));
+}
+
+function spansOfKind(table: SpanTable, kind: string): MappedSpan[] {
+  return table.indicesOfKind(kind).map((index) => table.spanAt(index));
+}
+
 function spanForId(sourceMap: SourceMap, mapId: string): MappedSpan | null {
-  return sourceMap.spans.find((span) => span.mapId === mapId) ?? null;
+  return mappedSpanForId(sourceMap, mapId);
+}
+
+/**
+ * One pass over the source records sampled byte/UTF-16 checkpoints so each
+ * byte-offset conversion walks at most one interval instead of the whole
+ * document, and the UTF-8 length is known without re-encoding the source.
+ */
+function sourceByteIndexFor(source: string, sourceMap: SourceMap): SourceByteIndex {
+  const cached = sourceByteIndexes.get(sourceMap);
+  if (cached && cached.source === source) return cached;
+  const index = byteIndexForSource(source);
+  sourceByteIndexes.set(sourceMap, index);
+  return index;
+}
+
+function buildSourceByteIndex(source: string): SourceByteIndex {
+  const checkpointBytes = [0];
+  const checkpointUnits = [0];
+  let bytes = 0;
+  let units = 0;
+  let count = 0;
+  while (units < source.length) {
+    const codePoint = source.codePointAt(units) ?? 0;
+    bytes += utf8ByteLength(codePoint);
+    units += codePoint > 0xffff ? 2 : 1;
+    count += 1;
+    if (count % BYTE_CHECKPOINT_INTERVAL === 0) {
+      checkpointBytes.push(bytes);
+      checkpointUnits.push(units);
+    }
+  }
+  return { source, byteLength: bytes, checkpointBytes, checkpointUnits };
+}
+
+function indexedByteOffsetToUtf16(index: SourceByteIndex, byteOffset: number): number | null {
+  if (!Number.isInteger(byteOffset) || byteOffset < 0) return null;
+  let low = 0;
+  let high = index.checkpointBytes.length - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if ((index.checkpointBytes[middle] ?? 0) <= byteOffset) low = middle;
+    else high = middle - 1;
+  }
+  let bytes = index.checkpointBytes[low] ?? 0;
+  let units = index.checkpointUnits[low] ?? 0;
+  const source = index.source;
+  for (;;) {
+    if (bytes === byteOffset) return units;
+    if (units >= source.length) return null;
+    const codePoint = source.codePointAt(units) ?? 0;
+    bytes += utf8ByteLength(codePoint);
+    units += codePoint > 0xffff ? 2 : 1;
+    if (bytes > byteOffset) return null;
+  }
 }
 
 /**
@@ -439,7 +549,11 @@ export function createVisibleTextSourceSelectionProjection(
   const structuralPrefix = structuralPrefixLength(kind, bodySource);
   const contentSource = bodySource.slice(structuralPrefix);
   const contentProjection = inlineProjection(contentSource);
-  if (!contentProjection || contentProjection.text !== visibleText) {
+  // A rendered task item keeps the space that followed its checkbox as the first visible
+  // character once the checkbox itself is gone; the marker already owns that space in source.
+  const leadingSpace = kind === 'task_item' && contentProjection && visibleText.startsWith(' ')
+    && contentProjection.text === visibleText.slice(1);
+  if (!contentProjection || (contentProjection.text !== visibleText && !leadingSpace)) {
     return {
       sourceToVisible: () => null,
       visibleToSource: () => null,
@@ -448,10 +562,14 @@ export function createVisibleTextSourceSelectionProjection(
     };
   }
   const projection: VisibleTextProjection = {
-    text: contentProjection.text,
+    text: visibleText,
     sourceStarts: contentProjection.sourceStarts.map((offset) => offset + structuralPrefix),
     sourceEnds: contentProjection.sourceEnds.map((offset) => offset + structuralPrefix),
   };
+  if (leadingSpace) {
+    projection.sourceStarts.unshift(0);
+    projection.sourceEnds.unshift(0);
+  }
   // A caret/selection at visible offset 0 owns the structural prefix too
   // (`# `, list markers) so rendered "select all" matches the mapped block.
   if (structuralPrefix > 0) {
@@ -555,10 +673,11 @@ export function sourceSelectionForSpan(
   const span = spanForId(sourceMap, mapId);
   if (!span || !Number.isInteger(span.sourceByteStart) || !Number.isInteger(span.sourceByteEnd)) return null;
   if (span.sourceByteStart < 0 || span.sourceByteStart > span.sourceByteEnd) return null;
-  if (span.sourceByteEnd > encoder.encode(source).byteLength) return null;
+  const index = sourceByteIndexFor(source, sourceMap);
+  if (span.sourceByteEnd > index.byteLength) return null;
 
-  const from = utf8ByteOffsetToUtf16(source, span.sourceByteStart);
-  const to = utf8ByteOffsetToUtf16(source, span.sourceByteEnd);
+  const from = indexedByteOffsetToUtf16(index, span.sourceByteStart);
+  const to = indexedByteOffsetToUtf16(index, span.sourceByteEnd);
   if (from === null || to === null || from > to) return null;
   return { from, to };
 }
@@ -733,25 +852,51 @@ function lowerBound(values: readonly number[], target: number): number {
  * `data-sourcepos` is only a lookup hint; no user-provided ID is accepted.
  */
 export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: SourceMap): number {
+  return runSteps(attachSourceMapIdsSteps(host, source, sourceMap));
+}
+
+/** Cooperative pacing for `attachSourceMapIdsAsync`. */
+export type AttachPace = Pace;
+
+/**
+ * Same binding as `attachSourceMapIds`, run in time slices so a document with
+ * tens of thousands of mapped nodes never holds the main thread for one long
+ * task. Both entry points drive the same generator, so there is one algorithm.
+ */
+export async function attachSourceMapIdsAsync(
+  host: ParentNode,
+  source: string,
+  sourceMap: SourceMap,
+  pace: AttachPace,
+): Promise<number> {
+  return (await runStepsSliced(attachSourceMapIdsSteps(host, source, sourceMap), pace)) ?? 0;
+}
+
+/**
+ * Every descendant of `host` matching `selector`, in document order, gathered
+ * one top-level child (block or chunk wrapper) at a time with a yield point
+ * after each: one `querySelectorAll` over a million-node tree is a long task.
+ */
+function* collectDescendants(host: ParentNode, selector: string): Steps<HTMLElement[]> {
+  const found: HTMLElement[] = [];
+  for (const child of [...host.children]) {
+    if (child.matches(selector)) found.push(child as HTMLElement);
+    for (const element of child.querySelectorAll<HTMLElement>(selector)) found.push(element);
+    yield;
+  }
+  return found;
+}
+
+function* attachSourceMapIdsSteps(host: ParentNode, source: string, sourceMap: SourceMap): Steps<number> {
   const finishMapping = performanceSpan('source-map.attach', {
     sourceBytes: source.length,
-    mappedSpans: sourceMap.spans.length,
+    mappedSpans: spanTableFor(sourceMap).length,
   });
   // Never honor a data-map-id that arrived in user-authored HTML.
-  host.querySelectorAll<HTMLElement>('[data-map-id]').forEach((element) => element.removeAttribute('data-map-id'));
-  const byRange = new Map<string, MappedSpan[]>();
-  const byMapId = new Map<string, MappedSpan>();
-  const byKind = new Map<string, MappedSpan[]>();
-  for (const span of sourceMap.spans) {
-    const key = `${span.sourceByteStart}:${span.sourceByteEnd}`;
-    const spans = byRange.get(key) ?? [];
-    spans.push(span);
-    byRange.set(key, spans);
-    byMapId.set(span.mapId, span);
-    const kindSpans = byKind.get(span.kind) ?? [];
-    kindSpans.push(span);
-    byKind.set(span.kind, kindSpans);
-  }
+  for (const element of yield* collectDescendants(host, '[data-map-id]')) element.removeAttribute('data-map-id');
+  // Typed-array tables answer range/id/kind queries on demand, so only the
+  // spans this render actually binds are ever materialised as objects.
+  const table = spanTableFor(sourceMap);
   const sourceLineStarts = lineStartsInBytes(source);
   const sourceBytes = encoder.encode(source).byteLength;
   const used = new Set<string>();
@@ -777,7 +922,7 @@ export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: 
     normalizeMarkupAttribute(tag === 'a'
       ? (element.getAttribute('href') ?? '')
       : (element.dataset.source ?? element.dataset.mediaSrc ?? element.getAttribute('src') ?? ''));
-  const rawElements = [...host.querySelectorAll<HTMLElement>('a[href], img[src], img[data-media-src], video[src], video[data-media-src], iframe[src], iframe[data-media-src], video > source[src], video > source[data-media-src]')]
+  const rawElements = (yield* collectDescendants(host, 'a[href], img[src], img[data-media-src], video[src], video[data-media-src], iframe[src], iframe[data-media-src], video > source[src], video > source[data-media-src]'))
     .filter((element) => !element.dataset.mapId);
   let descriptorCursor = 0;
   for (const element of rawElements) {
@@ -787,6 +932,11 @@ export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: 
     const exactCandidates = descriptorIndicesByKey.get(`${tag}:${value}`) ?? [];
     const exactPosition = lowerBound(exactCandidates, descriptorCursor);
     const exactIndex = exactCandidates[exactPosition] ?? -1;
+    // The renderer itself writes in-document anchors (heading permalinks, footnote references and
+    // back-references). With no source link carrying that exact target they are not authored links, and
+    // the loose per-tag fallback below would hand each one the next Markdown link's span, so every later
+    // link in the document would drift by one.
+    if (tag === 'a' && value.startsWith('#') && exactIndex < 0) continue;
     const fallbackCandidates = descriptorIndicesByTag.get(tag) ?? [];
     const fallbackPosition = lowerBound(fallbackCandidates, descriptorCursor);
     const fallbackIndex = exactIndex >= 0
@@ -819,16 +969,17 @@ export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: 
     used.add(descriptor.mapId);
     descriptorCursor = fallbackIndex + 1;
     attached += 1;
+    yield;
   }
 
-  const nodes = [...host.querySelectorAll<HTMLElement>('[data-sourcepos]')];
+  const nodes = yield* collectDescendants(host, '[data-sourcepos]');
   for (const element of nodes) {
     const position = element.getAttribute('data-sourcepos');
     if (!position) continue;
     const range = sourcePositionToByteRange(source, position, sourceLineStarts, sourceBytes);
     if (!range) continue;
     const preferredKind = preferredKindForElement(element);
-    const candidates = byRange.get(`${range[0]}:${range[1]}`) ?? [];
+    const candidates = spansAtRange(table, range[0], range[1]);
     const span = candidates.find((candidate) => !used.has(candidate.mapId)
       && (!preferredKind || candidate.kind === preferredKind))
       ?? candidates.find((candidate) => !used.has(candidate.mapId));
@@ -837,6 +988,7 @@ export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: 
     element.dataset.mapKind = span.kind;
     used.add(span.mapId);
     attached += 1;
+    yield;
   }
 
   // Comrak deliberately omits inline sourcepos from HTML. A document-wide
@@ -849,17 +1001,21 @@ export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: 
     'heading', 'paragraph', 'list_item', 'task_item', 'blockquote', 'code_block',
     'table', 'table_row', 'table_cell', 'details', 'html_block', 'html_inline',
   ]);
-  const mappedBlockOwners = [...host.querySelectorAll<HTMLElement>('[data-map-id][data-map-kind]')]
-    .map((element) => {
-      const mapId = element.dataset.mapId;
-      const kind = element.dataset.mapKind;
-      const span = mapId ? byMapId.get(mapId) : undefined;
-      return mapId && kind && mappedBlockKinds.has(kind) && span
-        ? { mapId, sourceByteStart: span.sourceByteStart, sourceByteEnd: span.sourceByteEnd }
-        : null;
-    })
-    .filter((owner): owner is { mapId: string; sourceByteStart: number; sourceByteEnd: number } => owner !== null)
-    .sort((left, right) => left.sourceByteStart - right.sourceByteStart || right.sourceByteEnd - left.sourceByteEnd);
+  const ownerElements = yield* collectDescendants(host, '[data-map-id][data-map-kind]');
+  const unsortedOwners: { mapId: string; sourceByteStart: number; sourceByteEnd: number }[] = [];
+  for (const [position, element] of ownerElements.entries()) {
+    const mapId = element.dataset.mapId;
+    const kind = element.dataset.mapKind;
+    const span = mapId ? mappedSpanForId(sourceMap, mapId) : null;
+    if (mapId && kind && mappedBlockKinds.has(kind) && span) {
+      unsortedOwners.push({ mapId, sourceByteStart: span.sourceByteStart, sourceByteEnd: span.sourceByteEnd });
+    }
+    if ((position & 1023) === 1023) yield;
+  }
+  const mappedBlockOwners = yield* sortInSlices(
+    unsortedOwners,
+    (left, right) => left.sourceByteStart - right.sourceByteStart || right.sourceByteEnd - left.sourceByteEnd,
+  );
   const mappedBlockPrefixMaxEnd: number[] = [];
   let mappedBlockMaxEnd = -1;
   mappedBlockOwners.forEach((owner, index) => {
@@ -905,9 +1061,10 @@ export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: 
     }
     return best?.mapId ?? null;
   };
-  const assignGeneratedByOwner = (kind: string, selector: string) => {
-    const remaining = (byKind.get(kind) ?? []).filter((span) => !used.has(span.mapId));
-    const elements = [...host.querySelectorAll<HTMLElement>(selector)]
+  const assignGeneratedByOwner = function* (kind: string, selector: string): Generator<void, void, void> {
+    const remaining = spansOfKind(table, kind).filter((span) => !used.has(span.mapId));
+    yield;
+    const elements = (yield* collectDescendants(host, selector))
       .filter((element) => !element.dataset.mapId);
     const spansByOwner = new Map<string, MappedSpan[]>();
     const elementsByOwner = new Map<string, HTMLElement[]>();
@@ -917,12 +1074,14 @@ export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: 
       const group = spansByOwner.get(owner) ?? [];
       group.push(span);
       spansByOwner.set(owner, group);
+      yield;
     }
     for (const element of elements) {
       const owner = groupKey(ownerForElement(element));
       const group = elementsByOwner.get(owner) ?? [];
       group.push(element);
       elementsByOwner.set(owner, group);
+      yield;
     }
     const owners = new Set([...spansByOwner.keys(), ...elementsByOwner.keys()]);
     for (const owner of owners) {
@@ -940,27 +1099,29 @@ export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: 
         used.add(span.mapId);
         attached += 1;
       }
+      yield;
     }
   };
 
-  assignGeneratedByOwner('link', 'a[href]');
-  assignGeneratedByOwner('image', 'img[src], img[data-media-src]');
+  yield* assignGeneratedByOwner('link', 'a[href]');
+  yield* assignGeneratedByOwner('image', 'img[src], img[data-media-src]');
 
   // Comrak intentionally does not add sourcepos to raw HTML blocks. Bind the
   // safe details representation by trusted source-map/DOM order instead of
   // trusting attributes from user-authored HTML.
   for (const kind of ['details']) {
-    const remaining = (byKind.get(kind) ?? []).filter((span) => !used.has(span.mapId));
-    const elements = [...host.querySelectorAll<HTMLElement>('details')]
+    const remaining = spansOfKind(table, kind).filter((span) => !used.has(span.mapId));
+    const elements = (yield* collectDescendants(host, 'details'))
       .filter((element) => !element.dataset.mapId);
-    elements.forEach((element, index) => {
+    for (const [index, element] of elements.entries()) {
       const span = remaining[index];
-      if (!span) return;
+      if (!span) continue;
       element.dataset.mapId = span.mapId;
       element.dataset.mapKind = span.kind;
       used.add(span.mapId);
       attached += 1;
-    });
+      yield;
+    }
   }
 
   // Inline source positions are not emitted by Comrak's HTML formatter, so
@@ -978,14 +1139,15 @@ export function attachSourceMapIds(host: ParentNode, source: string, sourceMap: 
     inline_code: ':not(pre) > code',
   };
   for (const [kind, selector] of Object.entries(inlineSelectors)) {
-    assignGeneratedByOwner(kind, selector);
+    yield* assignGeneratedByOwner(kind, selector);
   }
 
-  host.querySelectorAll<HTMLImageElement>('img[data-map-id]').forEach((image) => {
-    const span = byMapId.get(image.dataset.mapId ?? '');
+  for (const image of (yield* collectDescendants(host, 'img[data-map-id]')) as HTMLImageElement[]) {
+    const span = mappedSpanForId(sourceMap, image.dataset.mapId ?? '');
     const literal = span ? sourceSliceForMappedSpan(source, span) : null;
     if (literal) image.dataset.markdownSource = literal;
-  });
+    yield;
+  }
   finishMapping();
   return attached;
 }

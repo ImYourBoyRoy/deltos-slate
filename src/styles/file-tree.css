@@ -1,16 +1,20 @@
 /* Workspace file tree. */
 @layer components {
-  .tree-row { display: flex; align-items: center; gap: 7px; width: 100%; min-block-size: 2rem; padding: 5px 10px; border: 0; border-radius: 7px; color: var(--muted); background: transparent; text-align: start; font-size: .75rem; cursor: pointer; }
+  /* Folders show a chevron, files just their name: the tree is all Markdown, so
+     a per-file icon would only add noise. File names line up with folder names. */
+  .tree-row { display: flex; align-items: center; gap: 6px; width: 100%; min-block-size: var(--ctl-h); padding: 0 8px; border: 0; border-radius: var(--ctl-radius); color: var(--muted); background: transparent; text-align: start; font-size: .8125rem; cursor: pointer; }
+  .tree-row.file { padding-inline-start: 28px; }
   .tree-row:hover, .tree-row:focus-visible { background: var(--hover); color: var(--text); }
-  /* Selected row: ARIA state set by FileTree.svelte (plus a legacy .active hook). */
-  .tree-row[aria-selected="true"], .tree-row.active { background: var(--hover); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+  /* Selected row: ARIA state set by FileTree.svelte (plus a legacy .active hook).
+     The accent bar is a shape cue, so selection never relies on colour alone. */
+  .tree-row[aria-selected="true"], .tree-row.active { background: var(--accent-wash); color: var(--heading); box-shadow: inset 2px 0 0 var(--accent); }
   /* Inset ring: rows sit flush inside the scrolling .file-tree, so an outer ring would clip. */
   .tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .folder { color: var(--text); font-weight: 600; }
-  .tree-children { margin-inline-start: 15px; padding-inline-start: 9px; border-inline-start: 1px solid var(--border); }
-  .chevron { width: 12px; color: var(--muted); transform: rotate(0deg); transition: transform 120ms ease; }
+  .folder { color: var(--text); font-weight: 500; }
+  .tree-children { margin-inline-start: 15px; padding-inline-start: 0; border-inline-start: 1px solid color-mix(in srgb, var(--border) 80%, transparent); }
+  .chevron { display: grid; place-items: center; width: 14px; flex: none; color: var(--faint); transform: rotate(0deg); transition: transform 120ms ease; }
   .chevron.open { transform: rotate(90deg); }
-  .file-icon { width: 15px; color: var(--accent); text-align: center; font-size: .6875rem; }
-  .folder .file-icon { color: var(--gold); }
+  .file-icon { width: 15px; color: var(--faint); text-align: center; font-size: .6875rem; }
   .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .search-input-icon { display: grid; place-items: center; flex: none; }
 }

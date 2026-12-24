@@ -261,7 +261,7 @@ async fn fetch_remote_data_uri(
         })
         .await?
     };
-    let mut builder = reqwest::Client::builder()
+    let mut builder = crate::remote_tls::apply(reqwest::Client::builder())
         .timeout(spec.timeout)
         .redirect(reqwest::redirect::Policy::none());
     if let Some((domain, address)) = &target.pinned {
@@ -787,7 +787,7 @@ pub(crate) fn consolidate_source_image_references(
             relative
         };
 
-        replacements.push((from, to, relative_path));
+        replacements.push((from, to, markdown_destination_path(&relative_path)));
     }
 
     replacements.sort_by_key(|replacement| std::cmp::Reverse(replacement.0));
@@ -801,6 +801,31 @@ pub(crate) fn consolidate_source_image_references(
         result.source.replace_range(from..to, &replacement);
     }
     Ok(result)
+}
+
+/// Percent-encode the characters of a document-relative path that would end a
+/// bare Markdown link destination early or change its meaning (spaces,
+/// parentheses, angle brackets, quotes, `%`, `#`, `?`, backslashes, brackets,
+/// and control characters). Everything else, including non-ASCII letters,
+/// stays readable; local-reference resolution percent-decodes it again.
+fn markdown_destination_path(path: &str) -> String {
+    let mut encoded = String::with_capacity(path.len());
+    for character in path.chars() {
+        if character.is_control()
+            || matches!(
+                character,
+                ' ' | '%' | '(' | ')' | '<' | '>' | '"' | '#' | '?' | '\\' | '[' | ']'
+            )
+        {
+            let mut buffer = [0u8; 4];
+            for byte in character.encode_utf8(&mut buffer).bytes() {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            encoded.push(character);
+        }
+    }
+    encoded
 }
 
 #[tauri::command]
@@ -999,6 +1024,50 @@ mod tests {
         assert_eq!(
             fs::read(document_dir.join("assets/source.png")).unwrap(),
             png
+        );
+    }
+
+    #[test]
+    fn consolidation_percent_encodes_destinations_so_the_link_stays_valid() {
+        let dir = tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        let document_dir = workspace.join("docs");
+        fs::create_dir_all(workspace.join("assets")).unwrap();
+        fs::create_dir_all(&document_dir).unwrap();
+        let path = document_dir.join("README.md");
+        fs::write(&path, b"placeholder").unwrap();
+        let record = build_document_record(&path, None).unwrap();
+        let png = b"\x89PNG\r\n\x1a\nvalid";
+        fs::write(workspace.join("assets/my shot.png"), png).unwrap();
+        let source = "![Shot](../assets/my%20shot.png)\n";
+
+        let result = consolidate_source_image_references(
+            &record,
+            source,
+            "github",
+            "assets",
+            Some(&workspace),
+        )
+        .unwrap();
+
+        assert_eq!(result.copied, vec!["assets/my shot.png"]);
+        assert_eq!(
+            result.source, "![Shot](assets/my%20shot.png)\n",
+            "a bare destination may not contain spaces"
+        );
+        // The patched source must still render as an image and resolve back.
+        let rendered = markdown::render(&result.source, "github");
+        assert!(rendered.html.contains("<img"), "{}", rendered.html);
+        let resolved = crate::asset_ops::resolve_local_reference(
+            &document_dir.canonicalize().unwrap(),
+            None,
+            "assets/my%20shot.png",
+        )
+        .unwrap();
+        assert!(resolved.ends_with("my shot.png"));
+        assert_eq!(
+            markdown_destination_path("a b/c(d)#e?%f<g>\"h\\i[j].png"),
+            "a%20b/c%28d%29%23e%3F%25f%3Cg%3E%22h%5Ci%5Bj%5D.png"
         );
     }
 

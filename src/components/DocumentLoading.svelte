@@ -1,4 +1,8 @@
 <script lang="ts">
+  // ./src/components/DocumentLoading.svelte
+  // Desktop loading state: a calm spinner and one line over a dimmed page. No
+  // card, no progress rail, never a fabricated percentage. The phone variant is
+  // restyled in mobile CSS from the same markup.
   import { formatDocumentBytes, type DocumentLoadingState } from '../lib/document-loading';
 
   let { loading }: { loading: DocumentLoadingState } = $props();
@@ -10,11 +14,10 @@
       <span class="loading-spinner"></span>
     </div>
     <div class="document-loading-copy">
-      <p class="doc-type">{loading.phase === 'opening' ? 'OPENING MARKDOWN' : 'PREPARING PREVIEW'}</p>
       <h2>{loading.title}</h2>
       <p>{loading.detail}</p>
       {#if loading.sourceBytes !== undefined}
-        <small>{formatDocumentBytes(loading.sourceBytes)} source · source mapping stays active while this finishes</small>
+        <small>{formatDocumentBytes(loading.sourceBytes)}</small>
       {/if}
     </div>
     <div class="document-loading-progress" aria-hidden="true"><span></span></div>

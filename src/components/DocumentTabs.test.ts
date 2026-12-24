@@ -73,3 +73,27 @@ describe('DocumentTabs tablist', () => {
     expect(onClose).toHaveBeenCalledWith('b');
   });
 });
+
+describe('DocumentTabs quiet styling hooks', () => {
+  it('shows the title in its own ellipsis span, a bullet (not colour alone) for unsaved tabs and no decorative icon', () => {
+    mount();
+    const beta = screen.getByRole('tab', { name: 'Beta (unsaved changes)' });
+    expect(beta.querySelector('.tab-title')?.textContent).toBe('Beta');
+    expect(beta.querySelector('.tab-state.dirty')?.textContent).toBe('•');
+    expect(document.querySelector('.tab-icon')).toBeNull();
+    expect(document.querySelectorAll('.tab-close svg.icon')).toHaveLength(3);
+  });
+});
+
+describe('DocumentTabs empty strip', () => {
+  it('keeps only the new-tab button, no filler text', () => {
+    render(DocumentTabs, { props: { tabs: [], activeId: '', panelId: 'p', onSelect: vi.fn(), onClose: vi.fn(), onNew: vi.fn() } });
+    expect(screen.getByRole('button', { name: 'Create a new document' }).getAttribute('title')).toBe('New document');
+    expect(document.querySelector('.empty-tabs-bar')?.textContent?.trim()).toBe('');
+  });
+
+  it('gives every tab a tooltip with its full title', () => {
+    mount();
+    expect(screen.getAllByRole('tab').every((tab) => Boolean(tab.getAttribute('title')))).toBe(true);
+  });
+});

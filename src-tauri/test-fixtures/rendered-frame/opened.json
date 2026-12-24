@@ -1,0 +1,785 @@
+{
+  "blocks": [
+    {
+      "html": "<h2 data-sourcepos=\"2:1-3:3\">title: Frame fixture<a href=\"#title-frame-fixture\" rel=\"noopener noreferrer\"></a></h2>\n",
+      "mapId": "map-thematic_break-0-3-0"
+    },
+    {
+      "html": "<h1 data-sourcepos=\"5:1-5:19\">Frame fixture ✨<a href=\"#frame-fixture-\" rel=\"noopener noreferrer\"></a></h1>\n",
+      "mapId": "map-heading-4-28-0"
+    },
+    {
+      "html": "<p data-sourcepos=\"7:1-8:92\">A paragraph with <strong data-sourcepos=\"7:18-7:25\">bold</strong>, <code data-sourcepos=\"7:28-7:33\">code</code>, a <a data-sourcepos=\"7:38-7:66\" href=\"./other.md#part\" rel=\"noopener noreferrer\">local link</a>, an\n<a data-sourcepos=\"8:1-8:42\" href=\"https://example.com/a?b=1\" rel=\"noopener noreferrer\">external link</a> and an image <img data-sourcepos=\"8:57-8:91\" src=\"images/pic.png\" alt=\"alt text\" title=\"Title\">.</p>\n<h2 data-sourcepos=\"10:1-10:11\">Repeated<a href=\"#repeated\" rel=\"noopener noreferrer\"></a></h2>\n<h2 data-sourcepos=\"12:1-12:11\">Repeated<a href=\"#repeated-1\" rel=\"noopener noreferrer\"></a></h2>\n<blockquote data-sourcepos=\"14:1-16:16\">\n<p data-sourcepos=\"14:3-14:7\">quote</p>\n<blockquote data-sourcepos=\"16:3-16:16\">\n<p data-sourcepos=\"16:5-16:16\">nested quote</p>\n</blockquote>\n</blockquote>\n<ul data-sourcepos=\"18:1-21:15\">\n<li data-sourcepos=\"18:1-19:32\">item one\n<ul data-sourcepos=\"19:3-19:32\">\n<li data-sourcepos=\"19:3-19:32\">nested <a data-sourcepos=\"19:12-19:32\" href=\"docs/guide.md\" rel=\"noopener noreferrer\">link</a></li>\n</ul>\n</li>\n<li data-sourcepos=\"20:1-20:15\"> done task</li>\n<li data-sourcepos=\"21:1-21:15\"> open task</li>\n</ul>\n<table data-sourcepos=\"23:1-26:17\">\n<thead>\n<tr data-sourcepos=\"23:1-23:16\">\n<th data-sourcepos=\"23:2-23:7\">Name</th>\n<th data-sourcepos=\"23:9-23:15\">Value</th>\n</tr>\n</thead>\n<tbody>\n<tr data-sourcepos=\"25:1-25:13\">\n<td data-sourcepos=\"25:2-25:8\">café</td>\n<td data-sourcepos=\"25:10-25:12\">1</td>\n</tr>\n<tr data-sourcepos=\"26:1-26:17\">\n<td data-sourcepos=\"26:2-26:12\">日本語</td>\n<td data-sourcepos=\"26:14-26:16\">2</td>\n</tr>\n</tbody>\n</table>\n<pre data-sourcepos=\"28:1-30:3\"><code class=\"\">fn main() { println!(\"héllo\"); }\n</code></pre>\n<p data-sourcepos=\"32:1-32:88\"><a href=\"https://example.org/raw\" rel=\"noopener noreferrer\">raw anchor</a> and <img src=\"raw.png\" alt=\"raw image\"></p>\n<div>\n<a href=\"docs/raw.md\" rel=\"noopener noreferrer\"><img src=\"logo.png\" alt=\"logo\"></a>\n</div>\n<p data-sourcepos=\"38:1-38:23\">Footnote reference<sup data-sourcepos=\"38:19-38:22\"><a href=\"#fn-1\" rel=\"noopener noreferrer\">1</a></sup>.</p>\n<div class=\"markdown-alert markdown-alert-note\" data-sourcepos=\"42:1-43:17\">\n<p class=\"markdown-alert-title\">Note</p>\n<p data-sourcepos=\"43:3-43:17\">An alert block.</p>\n</div>\n<p data-sourcepos=\"45:1-47:2\"><span data-math-style=\"display\" data-sourcepos=\"45:1-47:2\">\nx^2 + y^2\n</span></p>\n\n<ol>\n<li data-sourcepos=\"40:1-40:24\">\n<p data-sourcepos=\"40:7-40:24\">The footnote text. <a href=\"#fnref-1\" rel=\"noopener noreferrer\">↩</a></p>\n</li>\n</ol>\n\n",
+      "mapId": "map-text-4-24-0"
+    }
+  ],
+  "headings": [
+    {
+      "level": 2,
+      "slug": "title-frame-fixture",
+      "text": "title: Frame fixture"
+    },
+    {
+      "level": 1,
+      "slug": "frame-fixture",
+      "text": "Frame fixture ✨"
+    },
+    {
+      "level": 2,
+      "slug": "repeated",
+      "text": "Repeated"
+    },
+    {
+      "level": 2,
+      "slug": "repeated-2",
+      "text": "Repeated"
+    }
+  ],
+  "html": "<hr data-sourcepos=\"1:1-1:3\">\n<h2 data-sourcepos=\"2:1-3:3\">title: Frame fixture<a href=\"#title-frame-fixture\" rel=\"noopener noreferrer\"></a></h2>\n<h1 data-sourcepos=\"5:1-5:19\">Frame fixture ✨<a href=\"#frame-fixture-\" rel=\"noopener noreferrer\"></a></h1>\n<p data-sourcepos=\"7:1-8:92\">A paragraph with <strong data-sourcepos=\"7:18-7:25\">bold</strong>, <code data-sourcepos=\"7:28-7:33\">code</code>, a <a data-sourcepos=\"7:38-7:66\" href=\"./other.md#part\" rel=\"noopener noreferrer\">local link</a>, an\n<a data-sourcepos=\"8:1-8:42\" href=\"https://example.com/a?b=1\" rel=\"noopener noreferrer\">external link</a> and an image <img data-sourcepos=\"8:57-8:91\" src=\"images/pic.png\" alt=\"alt text\" title=\"Title\">.</p>\n<h2 data-sourcepos=\"10:1-10:11\">Repeated<a href=\"#repeated\" rel=\"noopener noreferrer\"></a></h2>\n<h2 data-sourcepos=\"12:1-12:11\">Repeated<a href=\"#repeated-1\" rel=\"noopener noreferrer\"></a></h2>\n<blockquote data-sourcepos=\"14:1-16:16\">\n<p data-sourcepos=\"14:3-14:7\">quote</p>\n<blockquote data-sourcepos=\"16:3-16:16\">\n<p data-sourcepos=\"16:5-16:16\">nested quote</p>\n</blockquote>\n</blockquote>\n<ul data-sourcepos=\"18:1-21:15\">\n<li data-sourcepos=\"18:1-19:32\">item one\n<ul data-sourcepos=\"19:3-19:32\">\n<li data-sourcepos=\"19:3-19:32\">nested <a data-sourcepos=\"19:12-19:32\" href=\"docs/guide.md\" rel=\"noopener noreferrer\">link</a></li>\n</ul>\n</li>\n<li data-sourcepos=\"20:1-20:15\"> done task</li>\n<li data-sourcepos=\"21:1-21:15\"> open task</li>\n</ul>\n<table data-sourcepos=\"23:1-26:17\">\n<thead>\n<tr data-sourcepos=\"23:1-23:16\">\n<th data-sourcepos=\"23:2-23:7\">Name</th>\n<th data-sourcepos=\"23:9-23:15\">Value</th>\n</tr>\n</thead>\n<tbody>\n<tr data-sourcepos=\"25:1-25:13\">\n<td data-sourcepos=\"25:2-25:8\">café</td>\n<td data-sourcepos=\"25:10-25:12\">1</td>\n</tr>\n<tr data-sourcepos=\"26:1-26:17\">\n<td data-sourcepos=\"26:2-26:12\">日本語</td>\n<td data-sourcepos=\"26:14-26:16\">2</td>\n</tr>\n</tbody>\n</table>\n<pre data-sourcepos=\"28:1-30:3\"><code class=\"\">fn main() { println!(\"héllo\"); }\n</code></pre>\n<p data-sourcepos=\"32:1-32:88\"><a href=\"https://example.org/raw\" rel=\"noopener noreferrer\">raw anchor</a> and <img src=\"raw.png\" alt=\"raw image\"></p>\n<div>\n<a href=\"docs/raw.md\" rel=\"noopener noreferrer\"><img src=\"logo.png\" alt=\"logo\"></a>\n</div>\n<p data-sourcepos=\"38:1-38:23\">Footnote reference<sup data-sourcepos=\"38:19-38:22\"><a href=\"#fn-1\" rel=\"noopener noreferrer\">1</a></sup>.</p>\n<div class=\"markdown-alert markdown-alert-note\" data-sourcepos=\"42:1-43:17\">\n<p class=\"markdown-alert-title\">Note</p>\n<p data-sourcepos=\"43:3-43:17\">An alert block.</p>\n</div>\n<p data-sourcepos=\"45:1-47:2\"><span data-math-style=\"display\" data-sourcepos=\"45:1-47:2\">\nx^2 + y^2\n</span></p>\n\n<ol>\n<li data-sourcepos=\"40:1-40:24\">\n<p data-sourcepos=\"40:7-40:24\">The footnote text. <a href=\"#fnref-1\" rel=\"noopener noreferrer\">↩</a></p>\n</li>\n</ol>\n\n",
+  "id": "doc-golden",
+  "issues": [
+    {
+      "code": "heading.duplicate-anchor",
+      "detail": "GitHub will disambiguate the anchor for \"Repeated\"; links should target the generated suffix.",
+      "learnMore": null,
+      "mapId": "map-heading-229-240-0",
+      "profile": "github",
+      "scope": "compatibility",
+      "severity": "info",
+      "sourceByteEnd": 240,
+      "sourceByteStart": 229,
+      "target": "githubReadme",
+      "title": "Duplicate heading anchor"
+    }
+  ],
+  "links": [
+    {
+      "kind": "local",
+      "label": "local link",
+      "mapId": "map-link-88-117-0",
+      "status": "unverified",
+      "target": "./other.md#part"
+    },
+    {
+      "kind": "external",
+      "label": "external link",
+      "mapId": "map-link-122-164-0",
+      "status": "external",
+      "target": "https://example.com/a?b=1"
+    },
+    {
+      "kind": "local",
+      "label": "link",
+      "mapId": "map-link-292-313-0",
+      "status": "unverified",
+      "target": "docs/guide.md"
+    }
+  ],
+  "meta": {
+    "bytes": 734,
+    "encoding": "UTF-8",
+    "fileName": "fixture.md",
+    "finalNewline": true,
+    "lineEnding": "\n",
+    "modifiedAt": null,
+    "path": "fixture.md",
+    "profile": "github"
+  },
+  "revision": "rev-golden",
+  "source": "---\ntitle: Frame fixture\n---\n\n# Frame fixture ✨\n\nA paragraph with **bold**, `code`, a [local link](./other.md#part), an\n[external link](https://example.com/a?b=1) and an image ![alt text](images/pic.png \"Title\").\n\n## Repeated\n\n## Repeated\n\n> quote\n>\n> > nested quote\n\n- item one\n  - nested [link](docs/guide.md)\n- [x] done task\n- [ ] open task\n\n| Name | Value |\n| ---- | ----- |\n| café | 1 |\n| 日本語 | 2 |\n\n```rust\nfn main() { println!(\"héllo\"); }\n```\n\n<a href=\"https://example.org/raw\">raw anchor</a> and <img src=\"raw.png\" alt=\"raw image\">\n\n<div align=\"center\">\n<a href=\"docs/raw.md\"><img src=\"logo.png\" alt=\"logo\"></a>\n</div>\n\nFootnote reference[^1].\n\n[^1]: The footnote text.\n\n> [!NOTE]\n> An alert block.\n\n$$\nx^2 + y^2\n$$\n",
+  "sourceMap": {
+    "sourceHash": "sha256:rTclqC2BOht/g5BGW7yPBsU2gFNU0VQLfSGpJ3XtQvE=",
+    "spans": [
+      {
+        "attrs": {},
+        "kind": "thematic_break",
+        "mapId": "map-thematic_break-0-3-0",
+        "sourceByteEnd": 3,
+        "sourceByteStart": 0
+      },
+      {
+        "attrs": {
+          "level": 2,
+          "setext": true
+        },
+        "kind": "heading",
+        "mapId": "map-heading-4-28-0",
+        "sourceByteEnd": 28,
+        "sourceByteStart": 4
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-4-24-0",
+        "sourceByteEnd": 24,
+        "sourceByteStart": 4
+      },
+      {
+        "attrs": {
+          "level": 1,
+          "setext": false
+        },
+        "kind": "heading",
+        "mapId": "map-heading-30-49-0",
+        "sourceByteEnd": 49,
+        "sourceByteStart": 30
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-32-49-0",
+        "sourceByteEnd": 49,
+        "sourceByteStart": 32
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-51-214-0",
+        "sourceByteEnd": 214,
+        "sourceByteStart": 51
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-51-68-0",
+        "sourceByteEnd": 68,
+        "sourceByteStart": 51
+      },
+      {
+        "attrs": {},
+        "kind": "strong",
+        "mapId": "map-strong-68-76-0",
+        "sourceByteEnd": 76,
+        "sourceByteStart": 68
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-70-74-0",
+        "sourceByteEnd": 74,
+        "sourceByteStart": 70
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-76-78-0",
+        "sourceByteEnd": 78,
+        "sourceByteStart": 76
+      },
+      {
+        "attrs": {},
+        "kind": "inline_code",
+        "mapId": "map-inline_code-78-84-0",
+        "sourceByteEnd": 84,
+        "sourceByteStart": 78
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-84-88-0",
+        "sourceByteEnd": 88,
+        "sourceByteStart": 84
+      },
+      {
+        "attrs": {
+          "target": "./other.md#part",
+          "title": ""
+        },
+        "kind": "link",
+        "mapId": "map-link-88-117-0",
+        "sourceByteEnd": 117,
+        "sourceByteStart": 88
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-89-99-0",
+        "sourceByteEnd": 99,
+        "sourceByteStart": 89
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-117-121-0",
+        "sourceByteEnd": 121,
+        "sourceByteStart": 117
+      },
+      {
+        "attrs": {},
+        "kind": "soft_break",
+        "mapId": "map-soft_break-121-122-0",
+        "sourceByteEnd": 122,
+        "sourceByteStart": 121
+      },
+      {
+        "attrs": {
+          "target": "https://example.com/a?b=1",
+          "title": ""
+        },
+        "kind": "link",
+        "mapId": "map-link-122-164-0",
+        "sourceByteEnd": 164,
+        "sourceByteStart": 122
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-123-136-0",
+        "sourceByteEnd": 136,
+        "sourceByteStart": 123
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-164-178-0",
+        "sourceByteEnd": 178,
+        "sourceByteStart": 164
+      },
+      {
+        "attrs": {
+          "alt": "alt text",
+          "src": "images/pic.png",
+          "title": "Title"
+        },
+        "kind": "image",
+        "mapId": "map-image-178-213-0",
+        "sourceByteEnd": 213,
+        "sourceByteStart": 178
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-180-188-0",
+        "sourceByteEnd": 188,
+        "sourceByteStart": 180
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-213-214-0",
+        "sourceByteEnd": 214,
+        "sourceByteStart": 213
+      },
+      {
+        "attrs": {
+          "level": 2,
+          "setext": false
+        },
+        "kind": "heading",
+        "mapId": "map-heading-216-227-0",
+        "sourceByteEnd": 227,
+        "sourceByteStart": 216
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-219-227-0",
+        "sourceByteEnd": 227,
+        "sourceByteStart": 219
+      },
+      {
+        "attrs": {
+          "level": 2,
+          "setext": false
+        },
+        "kind": "heading",
+        "mapId": "map-heading-229-240-0",
+        "sourceByteEnd": 240,
+        "sourceByteStart": 229
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-232-240-0",
+        "sourceByteEnd": 240,
+        "sourceByteStart": 232
+      },
+      {
+        "attrs": {},
+        "kind": "blockquote",
+        "mapId": "map-blockquote-242-268-0",
+        "sourceByteEnd": 268,
+        "sourceByteStart": 242
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-244-249-0",
+        "sourceByteEnd": 249,
+        "sourceByteStart": 244
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-244-249-0",
+        "sourceByteEnd": 249,
+        "sourceByteStart": 244
+      },
+      {
+        "attrs": {},
+        "kind": "blockquote",
+        "mapId": "map-blockquote-254-268-0",
+        "sourceByteEnd": 268,
+        "sourceByteStart": 254
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-256-268-0",
+        "sourceByteEnd": 268,
+        "sourceByteStart": 256
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-256-268-0",
+        "sourceByteEnd": 268,
+        "sourceByteStart": 256
+      },
+      {
+        "attrs": {
+          "ordered": false,
+          "taskList": true,
+          "tight": true
+        },
+        "kind": "list",
+        "mapId": "map-list-270-345-0",
+        "sourceByteEnd": 345,
+        "sourceByteStart": 270
+      },
+      {
+        "attrs": {},
+        "kind": "list_item",
+        "mapId": "map-list_item-270-313-0",
+        "sourceByteEnd": 313,
+        "sourceByteStart": 270
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-272-280-0",
+        "sourceByteEnd": 280,
+        "sourceByteStart": 272
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-272-280-0",
+        "sourceByteEnd": 280,
+        "sourceByteStart": 272
+      },
+      {
+        "attrs": {
+          "ordered": false,
+          "taskList": false,
+          "tight": true
+        },
+        "kind": "list",
+        "mapId": "map-list-283-313-0",
+        "sourceByteEnd": 313,
+        "sourceByteStart": 283
+      },
+      {
+        "attrs": {},
+        "kind": "list_item",
+        "mapId": "map-list_item-283-313-0",
+        "sourceByteEnd": 313,
+        "sourceByteStart": 283
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-285-313-0",
+        "sourceByteEnd": 313,
+        "sourceByteStart": 285
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-285-292-0",
+        "sourceByteEnd": 292,
+        "sourceByteStart": 285
+      },
+      {
+        "attrs": {
+          "target": "docs/guide.md",
+          "title": ""
+        },
+        "kind": "link",
+        "mapId": "map-link-292-313-0",
+        "sourceByteEnd": 313,
+        "sourceByteStart": 292
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-293-297-0",
+        "sourceByteEnd": 297,
+        "sourceByteStart": 293
+      },
+      {
+        "attrs": {
+          "checked": true,
+          "symbol": "x"
+        },
+        "kind": "task_item",
+        "mapId": "map-task_item-314-329-0",
+        "sourceByteEnd": 329,
+        "sourceByteStart": 314
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-320-329-0",
+        "sourceByteEnd": 329,
+        "sourceByteStart": 320
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-320-329-0",
+        "sourceByteEnd": 329,
+        "sourceByteStart": 320
+      },
+      {
+        "attrs": {
+          "checked": false
+        },
+        "kind": "task_item",
+        "mapId": "map-task_item-330-345-0",
+        "sourceByteEnd": 345,
+        "sourceByteStart": 330
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-336-345-0",
+        "sourceByteEnd": 345,
+        "sourceByteStart": 336
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-336-345-0",
+        "sourceByteEnd": 345,
+        "sourceByteStart": 336
+      },
+      {
+        "attrs": {
+          "columns": 2,
+          "rows": 3
+        },
+        "kind": "table",
+        "mapId": "map-table-347-412-0",
+        "sourceByteEnd": 412,
+        "sourceByteStart": 347
+      },
+      {
+        "attrs": {
+          "header": true
+        },
+        "kind": "table_row",
+        "mapId": "map-table_row-347-363-0",
+        "sourceByteEnd": 363,
+        "sourceByteStart": 347
+      },
+      {
+        "attrs": {},
+        "kind": "table_cell",
+        "mapId": "map-table_cell-348-354-0",
+        "sourceByteEnd": 354,
+        "sourceByteStart": 348
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-349-353-0",
+        "sourceByteEnd": 353,
+        "sourceByteStart": 349
+      },
+      {
+        "attrs": {},
+        "kind": "table_cell",
+        "mapId": "map-table_cell-355-362-0",
+        "sourceByteEnd": 362,
+        "sourceByteStart": 355
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-356-361-0",
+        "sourceByteEnd": 361,
+        "sourceByteStart": 356
+      },
+      {
+        "attrs": {
+          "header": false
+        },
+        "kind": "table_row",
+        "mapId": "map-table_row-381-394-0",
+        "sourceByteEnd": 394,
+        "sourceByteStart": 381
+      },
+      {
+        "attrs": {},
+        "kind": "table_cell",
+        "mapId": "map-table_cell-382-389-0",
+        "sourceByteEnd": 389,
+        "sourceByteStart": 382
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-383-388-0",
+        "sourceByteEnd": 388,
+        "sourceByteStart": 383
+      },
+      {
+        "attrs": {},
+        "kind": "table_cell",
+        "mapId": "map-table_cell-390-393-0",
+        "sourceByteEnd": 393,
+        "sourceByteStart": 390
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-391-392-0",
+        "sourceByteEnd": 392,
+        "sourceByteStart": 391
+      },
+      {
+        "attrs": {
+          "header": false
+        },
+        "kind": "table_row",
+        "mapId": "map-table_row-395-412-0",
+        "sourceByteEnd": 412,
+        "sourceByteStart": 395
+      },
+      {
+        "attrs": {},
+        "kind": "table_cell",
+        "mapId": "map-table_cell-396-407-0",
+        "sourceByteEnd": 407,
+        "sourceByteStart": 396
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-397-406-0",
+        "sourceByteEnd": 406,
+        "sourceByteStart": 397
+      },
+      {
+        "attrs": {},
+        "kind": "table_cell",
+        "mapId": "map-table_cell-408-411-0",
+        "sourceByteEnd": 411,
+        "sourceByteStart": 408
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-409-410-0",
+        "sourceByteEnd": 410,
+        "sourceByteStart": 409
+      },
+      {
+        "attrs": {
+          "fenced": true,
+          "info": "rust",
+          "language": "rust"
+        },
+        "kind": "code_block",
+        "mapId": "map-code_block-414-459-0",
+        "sourceByteEnd": 459,
+        "sourceByteStart": 414
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-461-549-0",
+        "sourceByteEnd": 549,
+        "sourceByteStart": 461
+      },
+      {
+        "attrs": {},
+        "kind": "html_inline",
+        "mapId": "map-html_inline-461-495-0",
+        "sourceByteEnd": 495,
+        "sourceByteStart": 461
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-495-505-0",
+        "sourceByteEnd": 505,
+        "sourceByteStart": 495
+      },
+      {
+        "attrs": {},
+        "kind": "html_inline",
+        "mapId": "map-html_inline-505-509-0",
+        "sourceByteEnd": 509,
+        "sourceByteStart": 505
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-509-514-0",
+        "sourceByteEnd": 514,
+        "sourceByteStart": 509
+      },
+      {
+        "attrs": {},
+        "kind": "html_inline",
+        "mapId": "map-html_inline-514-549-0",
+        "sourceByteEnd": 549,
+        "sourceByteStart": 514
+      },
+      {
+        "attrs": {},
+        "kind": "html_block",
+        "mapId": "map-html_block-551-636-0",
+        "sourceByteEnd": 636,
+        "sourceByteStart": 551
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-638-661-0",
+        "sourceByteEnd": 661,
+        "sourceByteStart": 638
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-638-656-0",
+        "sourceByteEnd": 656,
+        "sourceByteStart": 638
+      },
+      {
+        "attrs": {
+          "name": "1"
+        },
+        "kind": "footnote_reference",
+        "mapId": "map-footnote_reference-656-660-0",
+        "sourceByteEnd": 660,
+        "sourceByteStart": 656
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-660-661-0",
+        "sourceByteEnd": 661,
+        "sourceByteStart": 660
+      },
+      {
+        "attrs": {
+          "type": "note"
+        },
+        "kind": "alert",
+        "mapId": "map-alert-689-716-0",
+        "sourceByteEnd": 716,
+        "sourceByteStart": 689
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-701-716-0",
+        "sourceByteEnd": 716,
+        "sourceByteStart": 701
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-701-716-0",
+        "sourceByteEnd": 716,
+        "sourceByteStart": 701
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-718-733-0",
+        "sourceByteEnd": 733,
+        "sourceByteStart": 718
+      },
+      {
+        "attrs": {
+          "display": true
+        },
+        "kind": "math",
+        "mapId": "map-math-718-733-0",
+        "sourceByteEnd": 733,
+        "sourceByteStart": 718
+      },
+      {
+        "attrs": {
+          "name": "1"
+        },
+        "kind": "footnote_definition",
+        "mapId": "map-footnote_definition-663-687-0",
+        "sourceByteEnd": 687,
+        "sourceByteStart": 663
+      },
+      {
+        "attrs": {},
+        "kind": "paragraph",
+        "mapId": "map-paragraph-669-687-0",
+        "sourceByteEnd": 687,
+        "sourceByteStart": 669
+      },
+      {
+        "attrs": {},
+        "kind": "text",
+        "mapId": "map-text-669-687-0",
+        "sourceByteEnd": 687,
+        "sourceByteStart": 669
+      },
+      {
+        "attrs": {
+          "href": "https://example.org/raw",
+          "parentMapId": "map-html_inline-461-495-0"
+        },
+        "kind": "html_link",
+        "mapId": "map-html_inline-461-495-0#html-link-0",
+        "sourceByteEnd": 495,
+        "sourceByteStart": 461
+      },
+      {
+        "attrs": {
+          "parentMapId": "map-html_inline-514-549-0",
+          "src": "raw.png"
+        },
+        "kind": "html_image",
+        "mapId": "map-html_inline-514-549-0#html-image-0",
+        "sourceByteEnd": 549,
+        "sourceByteStart": 514
+      },
+      {
+        "attrs": {
+          "href": "docs/raw.md",
+          "parentMapId": "map-html_block-551-636-0"
+        },
+        "kind": "html_link",
+        "mapId": "map-html_block-551-636-0#html-link-0",
+        "sourceByteEnd": 594,
+        "sourceByteStart": 572
+      },
+      {
+        "attrs": {
+          "parentMapId": "map-html_block-551-636-0",
+          "src": "logo.png"
+        },
+        "kind": "html_image",
+        "mapId": "map-html_block-551-636-0#html-image-0",
+        "sourceByteEnd": 625,
+        "sourceByteStart": 594
+      }
+    ],
+    "version": 1
+  },
+  "title": "fixture",
+  "workspaceId": null
+}

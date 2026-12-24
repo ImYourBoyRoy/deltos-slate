@@ -145,3 +145,71 @@ describe('mergeRecentDocuments', () => {
     expect(mergeRecentDocuments([], ['/a.md'])).toEqual(['/a.md']);
   });
 });
+
+describe('runAppStartup reopening the last workspace', () => {
+  it('reopens it only when launch brought nothing to open', async () => {
+    const reopened = vi.fn(async () => undefined);
+    const empty = createHost({ startupPaths: async () => [], reopenLastWorkspace: reopened });
+    await runAppStartup(empty.host);
+    expect(reopened).toHaveBeenCalledOnce();
+
+    const withFile = vi.fn(async () => undefined);
+    await runAppStartup(createHost({ reopenLastWorkspace: withFile }).host);
+    expect(withFile).not.toHaveBeenCalled();
+  });
+
+  it('never delays startup or turns a failed reopen into an error', async () => {
+    const never = new Promise<void>(() => undefined);
+    const slow = createHost({ startupPaths: async () => [], reopenLastWorkspace: () => never });
+    await runAppStartup(slow.host);
+    expect(slow.log).toContain('version:1.2.3');
+    expect(slow.log).toContain('update-check');
+
+    const failing = createHost({ startupPaths: async () => [], reopenLastWorkspace: async () => { throw new Error('gone'); } });
+    await runAppStartup(failing.host);
+    expect(failing.log).not.toContain('unavailable');
+  });
+});
+
+describe('runAppStartup resuming the last document (phones)', () => {
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  it('resumes the document first and leaves the last workspace closed when it came back', async () => {
+    const resumed = vi.fn(async () => true);
+    const workspace = vi.fn(async () => undefined);
+    const { host, log } = createHost({ startupPaths: async () => [], resumeLastDocument: resumed, reopenLastWorkspace: workspace });
+    await runAppStartup(host);
+    await settle();
+    expect(resumed).toHaveBeenCalledOnce();
+    expect(workspace).not.toHaveBeenCalled();
+    // Recovery of unsaved edits still gets its own dialog.
+    expect(log).toContain('recovery:1');
+  });
+
+  it('falls back to the last workspace when there is nothing to resume or resuming fails', async () => {
+    const workspace = vi.fn(async () => undefined);
+    await runAppStartup(createHost({ startupPaths: async () => [], resumeLastDocument: async () => false, reopenLastWorkspace: workspace }).host);
+    await settle();
+    expect(workspace).toHaveBeenCalledOnce();
+
+    const again = vi.fn(async () => undefined);
+    await runAppStartup(createHost({ startupPaths: async () => [], resumeLastDocument: async () => { throw new Error('gone'); }, reopenLastWorkspace: again }).host);
+    await settle();
+    expect(again).toHaveBeenCalledOnce();
+  });
+
+  it('never resumes when the launch brought a document ("Open with" / "Share" wins)', async () => {
+    const resumed = vi.fn(async () => true);
+    await runAppStartup(createHost({ resumeLastDocument: resumed }).host);
+    await settle();
+    expect(resumed).not.toHaveBeenCalled();
+  });
+
+  it('does not hold up the version lookup or the update check while resuming', async () => {
+    const never = new Promise<boolean>(() => undefined);
+    const { host, log } = createHost({ startupPaths: async () => [], resumeLastDocument: () => never });
+    await runAppStartup(host);
+    expect(log).toContain('version:1.2.3');
+    expect(log).toContain('update-check');
+  });
+});

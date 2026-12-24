@@ -144,6 +144,13 @@ export function sourceTextIsInsideFence(text: string, end: number = text.length)
       const markerRun = marker[1] ?? '';
       const character = markerRun[0] as '`' | '~';
       if (!fenceCharacter) {
+        // CommonMark: a backtick fence's info string may not contain a
+        // backtick, so ```inline``` text is an inline code span, not a fence.
+        if (character === '`' && (marker[2] ?? '').includes('`')) {
+          if (lineEnd >= limit) break;
+          cursor = lineEnd + (text.charCodeAt(lineEnd) === 13 && text.charCodeAt(lineEnd + 1) === 10 && lineEnd + 1 < limit ? 2 : 1);
+          continue;
+        }
         fenceCharacter = character;
         fenceLength = markerRun.length;
       } else if (character === fenceCharacter

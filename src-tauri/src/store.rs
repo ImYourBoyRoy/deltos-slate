@@ -166,7 +166,7 @@ pub async fn save_document_as(
     source: String,
     profile: Option<String>,
     compatibility_target: Option<String>,
-) -> Result<OpenedDocument, CommandError> {
+) -> Result<tauri::ipc::Response, CommandError> {
     let target = take_path_grant(state.inner(), path_grant, PathGrantKind::Save)?;
     let target_identity = fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
     let record = document_record(state.inner(), &document_id)?;
@@ -221,7 +221,7 @@ pub async fn save_document_as(
     // The UI decides whether the old tab was replaced or retained after the
     // native I/O completes. Keep the old record and recovery snapshot here so
     // a raced edit can remain saveable in its original tab.
-    Ok(opened)
+    crate::render_frame::response_for_opened(&opened)
 }
 
 #[tauri::command]
@@ -495,17 +495,15 @@ fn replace_file(temp: tempfile::NamedTempFile, path: &Path) -> Result<()> {
 /// Quiet period before a burst of change events for one document is reported.
 const DOCUMENT_WATCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
 
-fn watch_document(
-    app: &AppHandle,
-    state: &State<'_, SharedState>,
-    record: &StoredDocument,
-) -> Result<(), CommandError> {
+/// Start watching a document for external changes. Watching is an
+/// enhancement: a failure (watch limits, unsupported network or removable
+/// volumes, a vanished folder) is logged and the document still opens. Saves
+/// keep detecting external edits through their revision check regardless.
+fn watch_document(app: &AppHandle, state: &State<'_, SharedState>, record: &StoredDocument) {
     let document_id = record.id.clone();
     let workspace_id = record.workspace_id.clone();
     let handle = app.clone();
-    let path = record.path.clone();
-    let watched_path = path.clone();
-    let sender = crate::watch::debounce("document-watch", DOCUMENT_WATCH_DEBOUNCE, move || {
+    let watcher = build_document_watcher(&record.path, move || {
         if let Err(error) = handle.emit("document-changed", document_id.clone()) {
             log::warn!("could not emit document-changed: {error}");
         }
@@ -521,31 +519,57 @@ fn watch_document(
                 log::warn!("workspace re-index after external change was not queued: {error}");
             }
         }
-    })
-    .map_err(|error| CommandError::Unavailable(error.to_string()))?;
+    });
+    let mut state = lock_state(state);
+    // Replace any previous watcher; if the new one failed the old one (for the
+    // same path) would be stale too, so it is dropped either way.
+    state.watchers.remove(&record.id);
+    match watcher {
+        Ok(watcher) => {
+            state.watchers.insert(record.id.clone(), watcher);
+        }
+        Err(error) => log::warn!(
+            "external changes to {} will not be watched: {error}",
+            record.path.display()
+        ),
+    }
+}
+
+/// Watch the folder that contains `path` and call `on_change` (debounced)
+/// when that exact file is created, modified, renamed over, or removed.
+fn build_document_watcher(
+    path: &Path,
+    on_change: impl FnMut() + Send + 'static,
+) -> Result<RecommendedWatcher, CommandError> {
+    let watched_path = path.to_path_buf();
+    let sender = crate::watch::debounce("document-watch", DOCUMENT_WATCH_DEBOUNCE, on_change)
+        .map_err(|error| CommandError::Unavailable(error.to_string()))?;
     let mut watcher = RecommendedWatcher::new(
-        move |result: notify::Result<notify::Event>| match result {
-            Ok(event)
-                if matches!(
-                    event.kind,
-                    EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)
-                ) && event.paths.iter().any(|changed| changed == &watched_path) =>
-            {
-                let _ = sender.try_send(());
+        {
+            let watched_path = watched_path.clone();
+            move |result: notify::Result<notify::Event>| match result {
+                Ok(event)
+                    if matches!(
+                        event.kind,
+                        EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)
+                    ) && event.paths.iter().any(|changed| changed == &watched_path) =>
+                {
+                    let _ = sender.try_send(());
+                }
+                Ok(_) => {}
+                Err(error) => log::warn!("document watcher error: {error}"),
             }
-            Ok(_) => {}
-            Err(error) => log::warn!("document watcher error: {error}"),
         },
         Config::default(),
     )
     .map_err(|error| CommandError::Unavailable(error.to_string()))?;
     watcher
-        .watch(path.parent().unwrap_or(&path), RecursiveMode::NonRecursive)
+        .watch(
+            watched_path.parent().unwrap_or(&watched_path),
+            RecursiveMode::NonRecursive,
+        )
         .map_err(|error| CommandError::Io(error.to_string()))?;
-    let mut state = lock_state(state);
-    state.watchers.remove(&record.id);
-    state.watchers.insert(record.id.clone(), watcher);
-    Ok(())
+    Ok(watcher)
 }
 
 #[cfg(test)]
@@ -596,6 +620,44 @@ mod tests {
         assert!(atomic_write(&path, b"replacement").is_err());
         assert_eq!(fs::read(&path).unwrap(), b"original");
         drop(open);
+    }
+
+    #[test]
+    fn a_document_watcher_failure_is_reported_not_fatal_to_the_caller() {
+        // The folder does not exist, so the OS watch cannot start. The builder
+        // must return an error (which `watch_document` logs) rather than panic.
+        let dir = tempdir().unwrap();
+        let missing = dir.path().join("gone").join("note.md");
+        assert!(build_document_watcher(&missing, || {}).is_err());
+    }
+
+    #[test]
+    fn a_document_watcher_reports_changes_to_only_its_own_file() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("note.md");
+        fs::write(&path, b"one").unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&hits);
+        let _watcher = build_document_watcher(&path, move || {
+            observed.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+        fs::write(dir.path().join("other.md"), b"unrelated").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "sibling files are ignored");
+        atomic_write(&path, b"two").unwrap();
+        for _ in 0..40 {
+            if hits.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(
+            hits.load(Ordering::SeqCst) >= 1,
+            "an atomic replace is seen"
+        );
     }
 
     #[test]

@@ -21,6 +21,9 @@ import type { MediaPreview } from './media-preview';
 import type { TextSelection } from './formatting';
 import type { SourceMap } from './types';
 
+/** How long after a pointer/key/touch in the pane a collapsed caret still counts as the user's. */
+const COLLAPSED_CARET_INTERACTION_MS = 1500;
+
 export interface RenderedSelectionContext {
   selectionIndex(): SourceSelectionIndex;
   /** `renderedSource || source`: the source that produced the mounted DOM. */
@@ -61,6 +64,8 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
   let lastPointerMapId: string | null = null;
   let lastVisualSelectionSnapshot: VisualSelectionSnapshot | null = null;
   let suppressSelectionChangeUntil = 0;
+  /** Last time the user touched, clicked or typed in the rendered pane (see the collapsed-caret guard). */
+  let lastHostInteraction = Number.NEGATIVE_INFINITY;
   let pendingVisualSelectionTarget: EventTarget | null = null;
   let visualSelectionSchedule: (() => void) | undefined;
 
@@ -332,6 +337,12 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
         // CodeMirror, the ribbon, dialogs, or browser chrome before doing any
         // source-map projection work for this rendered pane.
         if (!fallbackElement && !anchor && !focus) return;
+        // A collapsed caret nobody asked for (WebView drops one at the end of the document when a
+        // dialog closes or focus is lost) must not select a block or scroll the reader to it. Real
+        // caret placement always follows a pointer, key or focus event inside this pane.
+        if (!fallbackElement && selection?.isCollapsed
+          && performance.now() - lastHostInteraction > COLLAPSED_CARET_INTERACTION_MS
+          && !(document.activeElement && host.contains(document.activeElement))) return;
         if ((anchor && !host.contains(anchor)) || (focus && !host.contains(focus))) return;
         if (!selection || !selection.rangeCount) {
           if (!fallbackElement) return;
@@ -562,7 +573,11 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
         if (selectMappedObject(target)) return;
         selectMappedBlock(target);
       };
+      const noteHostInteraction = () => { lastHostInteraction = performance.now(); };
       const handleSelectionChange = () => scheduleVisualSelectionSync();
+      host.addEventListener('pointerdown', noteHostInteraction, true);
+      host.addEventListener('touchstart', noteHostInteraction, { capture: true, passive: true });
+      host.addEventListener('keydown', noteHostInteraction, true);
       host.addEventListener('pointerdown', handleBlockHandlePointerDown, true);
       host.addEventListener('pointerdown', handlePointerDown);
       host.addEventListener('pointerover', handlePointerOver);
@@ -577,6 +592,9 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
       host.addEventListener('focusout', handleFocusOut);
       document.addEventListener('selectionchange', handleSelectionChange);
       return () => {
+        host.removeEventListener('pointerdown', noteHostInteraction, true);
+        host.removeEventListener('touchstart', noteHostInteraction, true);
+        host.removeEventListener('keydown', noteHostInteraction, true);
         host.removeEventListener('pointerdown', handleBlockHandlePointerDown, true);
         host.removeEventListener('pointerdown', handlePointerDown);
         host.removeEventListener('pointerover', handlePointerOver);

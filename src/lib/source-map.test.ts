@@ -99,6 +99,39 @@ describe('source map coordinate adapter', () => {
     expect(strongs.map((element) => element.dataset.mapKind)).toEqual(['strong', 'strong']);
   });
 
+  it('never hands a generated in-document anchor (heading permalink, footnote reference) a link span', () => {
+    const source = '# One\n\nA [first](https://a.test/1) note[^1].\n\n# Two\n\nA [second](https://a.test/2) note.\n\n[^1]: Text.\n';
+    const firstLink = source.indexOf('[first]');
+    const secondLink = source.indexOf('[second]');
+    const sourceMap: SourceMap = {
+      version: 1,
+      sourceHash: 'sha256:generated-anchors',
+      spans: [
+        { mapId: 'heading-one', kind: 'heading', sourceByteStart: 0, sourceByteEnd: 5, attrs: {} },
+        { mapId: 'paragraph-one', kind: 'paragraph', sourceByteStart: 7, sourceByteEnd: source.indexOf('\n\n# Two'), attrs: {} },
+        { mapId: 'heading-two', kind: 'heading', sourceByteStart: source.indexOf('# Two'), sourceByteEnd: source.indexOf('# Two') + 5, attrs: {} },
+        { mapId: 'paragraph-two', kind: 'paragraph', sourceByteStart: source.indexOf('A [second]'), sourceByteEnd: source.indexOf('\n\n[^1]'), attrs: {} },
+        { mapId: 'link-first', kind: 'link', sourceByteStart: firstLink, sourceByteEnd: firstLink + '[first](https://a.test/1)'.length, attrs: {} },
+        { mapId: 'link-second', kind: 'link', sourceByteStart: secondLink, sourceByteEnd: secondLink + '[second](https://a.test/2)'.length, attrs: {} },
+      ],
+    };
+    const host = document.createElement('article');
+    const line = (value: string) => source.slice(0, source.indexOf(value)).split('\n').length;
+    host.innerHTML = `<h1 data-sourcepos="${line('# One')}:1-${line('# One')}:5" id="one">One<a href="#one" class="permalink"></a></h1>`
+      + `<p data-sourcepos="${line('A [first]')}:1-${line('A [first]')}:37">A <a href="https://a.test/1">first</a> note<sup class="footnote-ref"><a href="#fn-1" id="fnref-1">1</a></sup>.</p>`
+      + `<h1 data-sourcepos="${line('# Two')}:1-${line('# Two')}:5" id="two">Two<a href="#two" class="permalink"></a></h1>`
+      + `<p data-sourcepos="${line('A [second]')}:1-${line('A [second]')}:34">A <a href="https://a.test/2">second</a> note.</p>`;
+    attachSourceMapIds(host, source, sourceMap);
+    const anchors = [...host.querySelectorAll<HTMLElement>('a')];
+    expect(anchors.map((anchor) => [anchor.textContent, anchor.dataset.mapId ?? null])).toEqual([
+      ['', null],
+      ['first', 'link-first'],
+      ['1', null],
+      ['', null],
+      ['second', 'link-second'],
+    ]);
+  });
+
   it('binds raw details blocks by trusted source-map order', () => {
     const source = '<details>\n<summary>Overview</summary>\n\nBody\n\n</details>';
     const sourceMap: SourceMap = {
@@ -415,5 +448,74 @@ describe('source map coordinate adapter', () => {
       to: '/table'.length,
       replacement: '| A | B |\r\n| --- | --- |',
     })?.source).toBe('| A | B |\r\n| --- | --- |\r\nnext');
+  });
+});
+
+describe('task item projection', () => {
+  it('maps carets when the rendered text keeps the space that followed the checkbox', () => {
+    const markdown = '- [ ] Rotate';
+    const projection = createVisibleTextSourceSelectionProjection('task_item', markdown, ' Rotate');
+    // Before the space the caret owns the whole marker; after it, text offsets follow the source.
+    expect(projection.visibleOffsetToSource(0)).toBe(0);
+    expect(projection.visibleOffsetToSource(1)).toBe(6);
+    expect(projection.visibleOffsetToSource(7)).toBe(markdown.length);
+    expect(createVisibleTextSourceSelectionProjection('task_item', markdown, 'Rotate').visibleOffsetToSource(6)).toBe(markdown.length);
+    expect(createVisibleTextSourceSelectionProjection('task_item', markdown, ' Other').visibleOffsetToSource(1)).toBeNull();
+  });
+});
+
+describe('indexed span resolution on large documents', () => {
+  const encoder = new TextEncoder();
+  const mapFor = (spans: SourceMap['spans']): SourceMap => ({ version: 1, sourceHash: 'sha256:test', spans });
+
+  it('matches the byte-walking conversion across checkpoints, multibyte text, and invalid offsets', () => {
+    // Longer than several checkpoint intervals, with 2-, 3- and 4-byte characters and a lone surrogate.
+    const source = Array.from({ length: 400 }, (_, i) => `l${i} Café 好 😀 \ud800 ${'x'.repeat(i % 17)}\n`).join('');
+    const total = encoder.encode(source).byteLength;
+    const spans = [] as SourceMap['spans'];
+    for (let start = 0; start <= total; start += 37) {
+      spans.push({ mapId: `s-${start}`, kind: 'paragraph', sourceByteStart: start, sourceByteEnd: Math.min(total, start + 29), attrs: {} });
+    }
+    const map = mapFor(spans);
+    let valid = 0;
+    let rejected = 0;
+    for (const span of spans) {
+      const from = utf8ByteOffsetToUtf16(source, span.sourceByteStart);
+      const to = utf8ByteOffsetToUtf16(source, span.sourceByteEnd);
+      const expected = from === null || to === null || from > to ? null : { from, to };
+      expect(sourceSelectionForSpan(source, map, span.mapId, 'sha256:test')).toEqual(expected);
+      if (expected) valid += 1; else rejected += 1;
+    }
+    expect(valid).toBeGreaterThan(50);
+    expect(rejected).toBeGreaterThan(5);
+    expect(sourceSelectionForSpan(source, mapFor([{ mapId: 'past', kind: 'paragraph', sourceByteStart: 0, sourceByteEnd: total + 1, attrs: {} }]), 'past', 'sha256:test')).toBeNull();
+  });
+
+  it('keeps the first span for a duplicated map id and re-indexes after the source changes', () => {
+    const map = mapFor([
+      { mapId: 'dup', kind: 'paragraph', sourceByteStart: 0, sourceByteEnd: 1, attrs: {} },
+      { mapId: 'dup', kind: 'paragraph', sourceByteStart: 2, sourceByteEnd: 3, attrs: {} },
+    ]);
+    expect(sourceSelectionForSpan('abc', map, 'dup', 'sha256:test')).toEqual({ from: 0, to: 1 });
+    // Same map object, different source: the byte index must not be reused.
+    expect(sourceSelectionForSpan('é-c', map, 'dup', 'sha256:test')).toBeNull();
+    expect(sourceSelectionForSpan('éé', mapFor([{ mapId: 'm', kind: 'paragraph', sourceByteStart: 2, sourceByteEnd: 4, attrs: {} }]), 'm', 'sha256:test')).toEqual({ from: 1, to: 2 });
+  });
+
+  it('resolves thousands of spans in a large source in bounded time', () => {
+    const line = 'Paragraph with Café and 好 text that fills the line.\n';
+    const source = line.repeat(40_000); // ~2 MB
+    const spans = Array.from({ length: 20_000 }, (_, i) => {
+      const start = encoder.encode(line).byteLength * i * 2;
+      return { mapId: `map-${i}`, kind: 'paragraph', sourceByteStart: start, sourceByteEnd: start + 10, attrs: {} };
+    });
+    const map = mapFor(spans);
+    const started = performance.now();
+    let resolved = 0;
+    for (const span of spans) if (sourceSelectionForSpan(source, map, span.mapId, 'sha256:test')) resolved += 1;
+    const elapsed = performance.now() - started;
+    expect(resolved).toBe(20_000);
+    // Re-encoding and re-walking the source per span took tens of seconds.
+    expect(elapsed).toBeLessThan(5_000);
   });
 });

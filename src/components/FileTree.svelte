@@ -22,10 +22,14 @@
   interface Props {
     node: FileNode;
     onOpen?: (node: FileNode) => void;
+    /** Pin support: whether a file is pinned, and how to toggle it. Without `onTogglePin` rows show no star. */
+    isPinned?: (node: FileNode) => boolean;
+    onTogglePin?: ((node: FileNode) => void) | undefined;
     level?: number;
   }
 
-  let { node, onOpen = () => undefined, level = 1 }: Props = $props();
+  let { node, onOpen = () => undefined, isPinned = () => false, onTogglePin, level = 1 }: Props = $props();
+  const pinned = $derived(!node.isDirectory && isPinned(node));
 
   // The first (level 1) instance owns the tree-wide state; nested instances
   // inherit it. Context is resolved once during initialisation by design.
@@ -73,6 +77,16 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
+    // Alt+P pins or unpins the focused file (the star button is a pointer shortcut for the same action).
+    if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'p' && onTogglePin) {
+      const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="treeitem"]') : null;
+      const target = row?.dataset.nodeId ? treeNodes.get(row.dataset.nodeId) : undefined;
+      if (target && !target.isDirectory) {
+        event.preventDefault();
+        onTogglePin(target);
+      }
+      return;
+    }
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const current = event.target instanceof Element
       ? event.target.closest<HTMLElement>('[role="treeitem"]')
@@ -146,6 +160,18 @@
     if (row?.dataset.nodeId) tree.focusId = row.dataset.nodeId;
   }
 
+  /** Node lookup by id for the whole tree (rebuilt when the root changes). */
+  const treeNodes = $derived.by(() => {
+    const map = new Map<string, FileNode>();
+    if (level !== 1) return map;
+    const visit = (item: FileNode) => {
+      map.set(item.id, item);
+      for (const child of item.children) visit(child);
+    };
+    visit(node);
+    return map;
+  });
+
   function openFile() {
     tree.selectedId = node.id;
     tree.focusId = node.id;
@@ -160,23 +186,27 @@
         <span class="chevron" class:open={expanded} aria-hidden="true"><Icon name="chevronRight" size={18} /></span>
         <span class="file-icon" aria-hidden="true"><Icon name="folder" size={22} /></span>
       {:else}
-        <span class="chevron" class:open={expanded} aria-hidden="true">›</span>
-        <span class="file-icon" aria-hidden="true">{expanded ? '⌄' : '›'}</span>
+        <span class="chevron" class:open={expanded} aria-hidden="true"><Icon name="chevronRight" size={14} /></span>
       {/if}
       <span class="name">{node.name}</span>
     </button>
     {#if expanded}
       <div class="tree-children">
         {#each node.children as child (child.id)}
-          <FileTree node={child} {onOpen} level={level + 1} />
+          <FileTree node={child} {onOpen} {isPinned} {onTogglePin} level={level + 1} />
         {/each}
       </div>
     {/if}
   {:else}
-    <button class="tree-row file" type="button" role="treeitem" data-node-id={node.id} data-node-name={node.name} aria-level={level} aria-selected={tree.selectedId === node.id} aria-label={`Open ${node.name}`} title={node.relativePath} tabindex={tabbable ? 0 : -1} onclick={openFile}>
-      <span class="file-icon" aria-hidden="true">{#if phone}<Icon name="file" size={22} />{:else}◈{/if}</span>
-      <span class="name">{node.name}</span>
-    </button>
+    <button class="tree-row file" type="button" role="treeitem" data-node-id={node.id} data-node-name={node.name} aria-level={level} aria-selected={tree.selectedId === node.id} aria-label={pinned ? `Open ${node.name}, pinned` : `Open ${node.name}`} title={node.relativePath} tabindex={tabbable ? 0 : -1} onclick={openFile}>
+        {#if phone}<span class="file-icon" aria-hidden="true"><Icon name="file" size={22} /></span>{/if}
+        <span class="name">{node.name}</span>
+      {#if onTogglePin}
+        <!-- Pointer shortcut only: the keyboard route is Alt+P here, the palette, or the document menu. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <span class="pin-toggle" class:pinned aria-hidden="true" title={pinned ? 'Unpin from Recent (Alt+P)' : 'Pin to Recent (Alt+P)'} onclick={(event) => { event.stopPropagation(); onTogglePin(node); }}><Icon name="star" size={phone ? 18 : 14} /></span>
+      {/if}
+      </button>
   {/if}
 {/snippet}
 

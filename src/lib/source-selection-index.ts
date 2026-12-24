@@ -1,7 +1,13 @@
 import { sourceMapMatchesHash } from './source-map';
 import type { TextSelection } from './formatting';
 import type { MappedSpan, SourceMap } from './types';
-import { augmentSourceSelectionIndexWithHtmlSubSpans } from './html-sub-spans';
+import { runSteps, runStepsSliced, sortInSlices, type Pace, type Steps } from './cooperative';
+import { augmentSourceSelectionIndexWithHtmlSubSpansSteps } from './html-sub-spans';
+import { spanTableFor } from './span-table';
+
+/** Spans (or characters, for the source scan) processed between yield points. */
+const STEP_SPANS = 2048;
+const STEP_CHARACTERS = 1 << 16;
 
 export interface SourceRangeEntry {
   selection: TextSelection;
@@ -22,16 +28,33 @@ export interface SourceIntervalIndex<T extends SourceRangeEntry> {
 export function buildSourceIntervalIndex<T extends SourceRangeEntry>(
   entries: readonly T[],
 ): SourceIntervalIndex<T> {
-  const sorted = [...entries].sort((left, right) =>
-    left.selection.from - right.selection.from
-    || right.selection.to - left.selection.to);
+  return runSteps(buildSourceIntervalIndexSteps(entries));
+}
+
+const compareIntervals = <T extends SourceRangeEntry>(left: T, right: T) =>
+  left.selection.from - right.selection.from || right.selection.to - left.selection.to;
+
+/** Same index, built with yield points (sliced merge sort + prefix scan). */
+export function* buildSourceIntervalIndexSteps<T extends SourceRangeEntry>(
+  entries: readonly T[],
+): Steps<SourceIntervalIndex<T>> {
+  const sorted = yield* sortInSlices(entries, compareIntervals);
   const prefixMaxTo = new Array<number>(sorted.length);
   let furthestTo = -1;
   for (let index = 0; index < sorted.length; index += 1) {
     furthestTo = Math.max(furthestTo, sorted[index]?.selection.to ?? -1);
     prefixMaxTo[index] = furthestTo;
+    if ((index & (STEP_SPANS * 4 - 1)) === STEP_SPANS * 4 - 1) yield;
   }
   return { entries: sorted, prefixMaxTo };
+}
+
+export function buildSourceIntervalIndexAsync<T extends SourceRangeEntry>(
+  entries: readonly T[],
+  pace: Pace,
+  isCurrent?: () => boolean,
+): Promise<SourceIntervalIndex<T> | undefined> {
+  return runStepsSliced(buildSourceIntervalIndexSteps(entries), pace, isCurrent);
 }
 
 function firstPotentialOverlap<T extends SourceRangeEntry>(
@@ -143,7 +166,7 @@ function utf8ByteLength(character: string): number {
   return 4;
 }
 
-function utf16OffsetsAtRequestedByteBoundaries(source: string, requested: Set<number>): Map<number, number> {
+function* utf16OffsetsAtRequestedByteBoundaries(source: string, requested: Set<number>): Steps<Map<number, number>> {
   const offsets = new Map<number, number>();
   if (requested.has(0)) offsets.set(0, 0);
   if (requested.size === 0 || (requested.size === 1 && requested.has(0))) return offsets;
@@ -154,11 +177,16 @@ function utf16OffsetsAtRequestedByteBoundaries(source: string, requested: Set<nu
   });
   let byteOffset = 0;
   let utf16Offset = 0;
+  let sinceYield = 0;
   for (const character of source) {
     byteOffset += utf8ByteLength(character);
     utf16Offset += character.length;
     if (requested.has(byteOffset)) offsets.set(byteOffset, utf16Offset);
     if (byteOffset >= greatestRequested) break;
+    if (++sinceYield === STEP_CHARACTERS) {
+      sinceYield = 0;
+      yield;
+    }
   }
   return offsets;
 }
@@ -173,15 +201,38 @@ export function buildSourceSelectionIndex(
   sourceMap: SourceMap,
   expectedSourceHash: string,
 ): SourceSelectionIndex {
+  return runSteps(buildSourceSelectionIndexSteps(source, sourceMap, expectedSourceHash));
+}
+
+/** Time-sliced build: resolves `undefined` if `isCurrent` turns false while yielded. */
+export function buildSourceSelectionIndexAsync(
+  source: string,
+  sourceMap: SourceMap,
+  expectedSourceHash: string,
+  pace: Pace,
+  isCurrent?: () => boolean,
+): Promise<SourceSelectionIndex | undefined> {
+  return runStepsSliced(buildSourceSelectionIndexSteps(source, sourceMap, expectedSourceHash), pace, isCurrent);
+}
+
+export function* buildSourceSelectionIndexSteps(
+  source: string,
+  sourceMap: SourceMap,
+  expectedSourceHash: string,
+): Steps<SourceSelectionIndex> {
   const byMapId = new Map<string, TextSelection>();
   const spansByMapId = new Map<string, MappedSpan>();
   const byKind = new Map<MappedSpan['kind'], MappedSpan[]>();
-  sourceMap.spans.forEach((span) => {
+  const table = spanTableFor(sourceMap);
+  const spanCount = table.length;
+  for (let index = 0; index < spanCount; index += 1) {
+    const span = table.spanAt(index);
     if (!spansByMapId.has(span.mapId)) spansByMapId.set(span.mapId, span);
     const spans = byKind.get(span.kind) ?? [];
     spans.push(span);
     byKind.set(span.kind, spans);
-  });
+    if ((index & (STEP_SPANS - 1)) === STEP_SPANS - 1) yield;
+  }
   if (!sourceMapMatchesHash(sourceMap, expectedSourceHash)) {
     return {
       byMapId,
@@ -194,38 +245,47 @@ export function buildSourceSelectionIndex(
   }
 
   const requested = new Set<number>();
-  sourceMap.spans.forEach((span) => {
-    if (Number.isInteger(span.sourceByteStart) && span.sourceByteStart >= 0) requested.add(span.sourceByteStart);
-    if (Number.isInteger(span.sourceByteEnd) && span.sourceByteEnd >= 0) requested.add(span.sourceByteEnd);
-  });
-  const offsets = utf16OffsetsAtRequestedByteBoundaries(source, requested);
+  for (let index = 0; index < spanCount; index += 1) {
+    const start = table.startAt(index);
+    const end = table.endAt(index);
+    if (Number.isInteger(start) && start >= 0) requested.add(start);
+    if (Number.isInteger(end) && end >= 0) requested.add(end);
+    if ((index & (STEP_SPANS - 1)) === STEP_SPANS - 1) yield;
+  }
+  const offsets = yield* utf16OffsetsAtRequestedByteBoundaries(source, requested);
   const entries: SourceSelectionEntry[] = [];
 
-  sourceMap.spans.forEach((span) => {
-    if (byMapId.has(span.mapId)) return;
-    const from = offsets.get(span.sourceByteStart);
-    const to = offsets.get(span.sourceByteEnd);
-    if (from === undefined || to === undefined || from > to) return;
+  for (let index = 0; index < spanCount; index += 1) {
+    const mapId = table.idAt(index);
+    if (byMapId.has(mapId)) continue;
+    const from = offsets.get(table.startAt(index));
+    const to = offsets.get(table.endAt(index));
+    if (from === undefined || to === undefined || from > to) continue;
     const selection = { from, to };
-    byMapId.set(span.mapId, selection);
+    byMapId.set(mapId, selection);
     entries.push({
-      mapId: span.mapId,
-      kind: span.kind,
+      mapId,
+      kind: table.kindAt(index),
       selection,
       spanLength: to - from,
     });
-  });
+    if ((index & (STEP_SPANS - 1)) === STEP_SPANS - 1) yield;
+  }
 
-  augmentSourceSelectionIndexWithHtmlSubSpans(source, sourceMap, byMapId, spansByMapId, entries);
+  yield* augmentSourceSelectionIndexWithHtmlSubSpansSteps(source, sourceMap, byMapId, spansByMapId, entries);
 
-  entries.sort((left, right) => left.spanLength - right.spanLength);
-  const visualEntries = entries.filter((entry) => visualSourceSelectionKinds.has(entry.kind));
+  const sortedEntries = yield* sortInSlices(entries, (left, right) => left.spanLength - right.spanLength);
+  const visualEntries: SourceSelectionEntry[] = [];
+  for (const [position, entry] of sortedEntries.entries()) {
+    if (visualSourceSelectionKinds.has(entry.kind)) visualEntries.push(entry);
+    if ((position & (STEP_SPANS * 4 - 1)) === STEP_SPANS * 4 - 1) yield;
+  }
   return {
     byMapId,
     spansByMapId,
     byKind,
-    entries,
+    entries: sortedEntries,
     visualEntries,
-    visualIntervalIndex: buildSourceIntervalIndex(visualEntries),
+    visualIntervalIndex: yield* buildSourceIntervalIndexSteps(visualEntries),
   };
 }

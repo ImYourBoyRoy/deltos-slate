@@ -247,7 +247,20 @@ async function documentChecks(browser, origin, size, orientation) {
     };
   });
   check(scope, 'body text 16-17px', m.fontSize >= 16 && m.fontSize <= 17.01, `${m.fontSize}`);
-  check(scope, 'line-height 1.55-1.65', m.lineHeight / m.fontSize >= 1.55 && m.lineHeight / m.fontSize <= 1.65, `${m.lineHeight / m.fontSize}`);
+  check(scope, 'line-height follows Settings -> Reading (default 1.7, never below 1.55)', m.lineHeight / m.fontSize >= 1.55 && m.lineHeight / m.fontSize <= 1.75, `${m.lineHeight / m.fontSize}`);
+  const prefs = await page.evaluate(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--reader-size', '1.25rem');
+    root.style.setProperty('--reader-leading', '1.9');
+    root.style.setProperty('--reader-para-gap', '2em');
+    root.style.setProperty('--reader-align', 'justify');
+    const p = document.querySelector('.markdown-view p');
+    const cs = getComputedStyle(p);
+    const out = { size: parseFloat(cs.fontSize), line: parseFloat(cs.lineHeight) / parseFloat(cs.fontSize), gap: parseFloat(cs.marginBottom) / parseFloat(cs.fontSize), align: cs.textAlign, h2: parseFloat(getComputedStyle(document.querySelector('.markdown-view h2')).fontSize) / parseFloat(cs.fontSize) };
+    for (const name of ['--reader-size', '--reader-leading', '--reader-para-gap', '--reader-align']) root.style.removeProperty(name);
+    return out;
+  });
+  check(scope, 'phone reading page honours the reader size, leading, paragraph gap and alignment tokens', prefs.size >= 20 && Math.abs(prefs.line - 1.9) < 0.01 && Math.abs(prefs.gap - 2) < 0.01 && prefs.align === 'justify' && prefs.h2 > 1.3 && prefs.h2 < 1.45, JSON.stringify(prefs));
   check(scope, 'heading hierarchy h1 > h2 > h3 > h4 >= body', m.sizes.h1 > m.sizes.h2 && m.sizes.h2 > m.sizes.h3 && m.sizes.h3 > m.sizes.h4 && m.sizes.h4 >= m.fontSize, JSON.stringify(m.sizes));
   check(scope, 'h1 >= 26px, h2 >= 20px', m.sizes.h1 >= 26 && m.sizes.h2 >= 20, JSON.stringify(m.sizes));
   check(scope, 'text starts at a 16-20px gutter', m.pLeft - m.viewLeft >= 15.5 && m.pLeft - m.viewLeft <= 20.5 || !portrait, `p.left=${m.pLeft} view.left=${m.viewLeft} pad=${m.padLeft}`);
@@ -273,6 +286,252 @@ async function documentChecks(browser, origin, size, orientation) {
   await page.waitForTimeout(150);
   await shot(page, label, 'document-scrolled');
   check(scope, 'no page errors', errors.length === 0, errors.join('; '));
+  await context.close();
+}
+
+// ---------------------------------------------------------------------------
+/**
+ * Settings on a portrait phone is a full-screen page (not a floating card under the
+ * status bar), its header owns the safe-area inset, its controls are 48px, and the
+ * desktop-only options are not offered. Outline rows close the Inspect drawer.
+ */
+async function phoneSettingsChecks(browser, origin, size) {
+  const [w, h] = size;
+  const scope = `${w}x${h} settings`;
+  const { page, context, errors } = await openPage(browser, origin, size, '');
+  await page.getByRole('button', { name: 'Open menu', exact: true }).tap();
+  await page.getByText('Settings', { exact: true }).first().tap();
+  await page.locator('dialog.settings-modal[open]').waitFor();
+  await page.waitForTimeout(300);
+  const s = await page.evaluate(() => {
+    const dialog = document.querySelector('dialog.settings-modal');
+    const box = dialog.getBoundingClientRect();
+    const header = dialog.querySelector('.settings-header').getBoundingClientRect();
+    const close = dialog.querySelector('#settings-close').getBoundingClientRect();
+    const controls = [...dialog.querySelectorAll('.settings-grid select, .settings-grid input')].filter((el) => /** @type {HTMLElement} */ (el).offsetParent).map((el) => el.getBoundingClientRect().height);
+    return {
+      box: [Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)],
+      header: Math.round(header.height),
+      close: [Math.round(close.width), Math.round(close.height)],
+      controls,
+      scanDepth: !!/** @type {HTMLElement | null} */ (dialog.querySelector('#scan-depth-setting'))?.offsetParent,
+      readerKeys: !!/** @type {HTMLElement | null} */ (dialog.querySelector('#reader-keys-setting'))?.offsetParent,
+      overflow: document.documentElement.scrollWidth > innerWidth,
+    };
+  });
+  check(scope, 'settings fills the screen', s.box[0] === 0 && s.box[1] === 0 && s.box[2] === w && s.box[3] === h, JSON.stringify(s.box));
+  check(scope, 'settings header is at least 56px and its close control is 48px', s.header >= 56 && s.close[0] >= 48 && s.close[1] >= 48, JSON.stringify(s));
+  check(scope, 'settings selects and inputs are 48px tall', s.controls.length > 0 && s.controls.every((c) => c >= 47.5), JSON.stringify(s.controls));
+  check(scope, 'desktop-only settings (folder scan depth, reader shortcuts) are not shown', !s.scanDepth && !s.readerKeys, JSON.stringify(s));
+  const extra = await page.evaluate(() => {
+    const dialog = document.querySelector('dialog.settings-modal');
+    const shown = (selector) => { const el = dialog.querySelector(selector); return !!el && getComputedStyle(el.closest('label') ?? el).display !== 'none'; };
+    const rowShown = [...dialog.querySelectorAll('.pref-row')].some((row) => row.querySelector('[aria-label="Column width"]') && getComputedStyle(row).display !== 'none');
+    const wide = [...dialog.querySelectorAll('*')].filter((el) => el.getBoundingClientRect().right > innerWidth + 0.5 && el.getBoundingClientRect().width > 0 && getComputedStyle(el).position !== 'fixed').map((el) => `${el.tagName}.${String(el.className).split(' ')[0]}`);
+    const segments = [...dialog.querySelectorAll('.segment')].map((el) => el.getBoundingClientRect().height);
+    return { openIn: shown('#open-in-setting'), reopen: shown('#reopen-workspace-setting'), columnWidth: rowShown, wide: wide.slice(0, 5), scrollWidth: dialog.scrollWidth, clientWidth: dialog.clientWidth, segments, themes: dialog.querySelectorAll('.theme-option').length, fonts: dialog.querySelectorAll('.font-option').length };
+  });
+  check(scope, 'phone settings hide "open documents in", "reopen last folder" and the column-width choice', !extra.openIn && !extra.reopen && !extra.columnWidth, JSON.stringify(extra));
+  check(scope, 'Theme and Reading controls fit the screen width (nothing pushed past the right edge)', extra.wide.length === 0 && extra.scrollWidth <= extra.clientWidth, JSON.stringify(extra));
+  check(scope, 'theme picker offers all nine themes and four typefaces; segmented choices are >= 44px', extra.themes === 9 && extra.fonts === 4 && extra.segments.filter((height) => height > 0).every((height) => height >= 43.5), JSON.stringify(extra));
+  check(scope, 'settings does not overflow horizontally', !s.overflow);
+  check(scope, 'no page errors', errors.length === 0, errors.join(' | '));
+  await shot(page, `${w}x${h}`, 'settings');
+  await context.close();
+}
+
+// ---------------------------------------------------------------------------
+const sheetOpenCount = (page) => page.locator('dialog[open].bottom-sheet').count();
+
+/**
+ * Reader features on a phone: the app-bar subtitle carries one quiet reading line, Menu > Outline
+ * opens the outline as a bottom sheet (48px rows, current heading marked), tapping a row closes
+ * the sheet and lands the heading below the app bar, and system Back closes the sheet.
+ */
+async function outlineSheetChecks(browser, origin, size, orientation) {
+  const [w, h] = size;
+  const scope = `${w}x${h} ${orientation} outline sheet`;
+  const { page, context, errors } = await openPage(browser, origin, size, '');
+  if (orientation === 'portrait') {
+    const subtitle = await page.evaluate(() => {
+      const el = document.querySelector('.app-bar-subtitle');
+      return { text: el?.textContent?.trim() ?? '', transform: el ? getComputedStyle(el).textTransform : '', height: el?.getBoundingClientRect().height ?? 0, bar: document.querySelector('.app-toolbar')?.getBoundingClientRect().height ?? 0 };
+    });
+    check(scope, 'app-bar subtitle is one quiet reading line ("N min read · place")', /\d+ min (read|left)|\d+%/.test(subtitle.text) && subtitle.transform === 'none', JSON.stringify(subtitle));
+    check(scope, 'the app bar keeps its 56px height at the default text size', Math.abs(subtitle.bar - 56) <= 1, JSON.stringify(subtitle));
+  }
+  await page.getByRole('button', { name: 'Open menu', exact: true }).tap();
+  await page.locator('dialog[open].app-menu-drawer').waitFor();
+  const row = await page.evaluate(() => {
+    const button = document.querySelector('dialog[open] [data-menu-id="outline"]');
+    return button ? { text: button.textContent.trim().replace(/\s+/g, ' '), height: button.getBoundingClientRect().height } : null;
+  });
+  check(scope, 'the Menu has an Outline row naming the heading count', !!row && /^Outline.*\d+ headings?/.test(row.text) && row.height >= 47.5, JSON.stringify(row));
+  await page.locator('dialog[open] [data-menu-id="outline"]').tap();
+  await page.waitForTimeout(450);
+  const sheet = await page.evaluate(() => {
+    const dialog = document.querySelector('dialog[open].bottom-sheet');
+    const rows = [...(dialog?.querySelectorAll('.outline-row') ?? [])];
+    return {
+      title: dialog?.querySelector('h2')?.textContent,
+      rows: rows.map((el) => ({ text: el.textContent.trim(), height: Math.round(el.getBoundingClientRect().height), right: Math.round(el.getBoundingClientRect().right), current: el.getAttribute('aria-current') })),
+      overflow: document.documentElement.scrollWidth > innerWidth,
+      bottom: Math.round(dialog?.getBoundingClientRect().bottom ?? 0),
+      held: Boolean(history.state?.markdownDesktopOverlay),
+    };
+  });
+  check(scope, 'Outline sheet lists the headings in a bottom sheet', sheet.title === 'Outline' && sheet.rows.length >= 4, JSON.stringify(sheet));
+  check(scope, 'outline rows are at least 48px tall and inside the viewport', sheet.rows.every((r) => r.height >= 47 && r.right <= w), JSON.stringify(sheet.rows));
+  check(scope, 'exactly one outline row marks the reading position', sheet.rows.filter((r) => r.current === 'location').length === 1, JSON.stringify(sheet.rows));
+  check(scope, 'the sheet holds one history entry for system Back and does not overflow', sheet.held && !sheet.overflow, JSON.stringify(sheet));
+  await shot(page, `${w}x${h}`, 'outline-sheet');
+  await page.goBack();
+  await page.waitForTimeout(350);
+  check(scope, 'system Back closes the Outline sheet', (await sheetOpenCount(page)) === 0);
+  // Open again and pick a section far down: the sheet closes and the heading lands under the app bar.
+  await page.getByRole('button', { name: 'Open menu', exact: true }).tap();
+  await page.locator('dialog[open] [data-menu-id="outline"]').tap();
+  await page.waitForTimeout(400);
+  await page.locator('dialog[open] .outline-row', { hasText: 'Packing list' }).tap();
+  await page.waitForTimeout(900);
+  const landed = await page.evaluate(() => {
+    const heading = [...document.querySelectorAll('.markdown-view h2')].find((el) => el.textContent.includes('Packing list'));
+    const bar = document.querySelector('.app-toolbar')?.getBoundingClientRect();
+    const top = heading?.getBoundingClientRect().top ?? -1;
+    return { sheets: document.querySelectorAll('dialog[open]').length, headingTop: Math.round(top), barBottom: Math.round(bar?.bottom ?? 0), held: Boolean(history.state?.markdownDesktopOverlay) };
+  });
+  check(scope, 'choosing a heading closes the sheet', landed.sheets === 0 && !landed.held, JSON.stringify(landed));
+  check(scope, 'the chosen heading lands just below the app bar, never behind it', landed.headingTop >= landed.barBottom - 1 && landed.headingTop <= landed.barBottom + 160, JSON.stringify(landed));
+  check(scope, 'no page errors', errors.length === 0, errors.join(' | '));
+  await context.close();
+}
+
+/**
+ * Library on a phone: the Recent sheet (Pinned group, stale pin, 48px pin/remove targets,
+ * last-opened time, Show all) and Quick Open from the Menu (full-height sheet, large field,
+ * visible close, no raw paths, rides on the keyboard).
+ */
+async function libraryChecks(browser, origin, size, orientation) {
+  const [w, h] = size;
+  const scope = `${w}x${h} ${orientation} library`;
+  const { page, context, errors } = await openPage(browser, origin, size, 'recent=12&pinned=1,3&stale=1');
+  await page.getByRole('button', { name: 'Open menu', exact: true }).tap();
+  await page.locator('dialog[open].app-menu-drawer').waitFor();
+  await page.locator('dialog[open] [data-menu-id="recent"]').tap();
+  await page.locator('#recent-sheet-dialog, dialog[open] .recent-sheet-list').first().waitFor();
+  await page.waitForTimeout(500);
+  const recent = await page.evaluate(() => {
+    const dialog = document.querySelector('dialog[open].bottom-sheet');
+    const size = (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+    const pinned = [...dialog.querySelectorAll('.recent-sheet-pinned .recent-sheet-row')];
+    const stale = pinned.find((row) => row.classList.contains('missing'));
+    return {
+      titles: [...dialog.querySelectorAll('.recent-group-title')].map((el) => el.textContent.trim()),
+      pinnedRows: pinned.length,
+      stale: stale ? { text: stale.textContent.trim().replace(/\s+/g, ' '), stars: stale.querySelectorAll('.recent-sheet-pin').length, remove: stale.querySelector('.recent-sheet-remove')?.getAttribute('aria-label') } : null,
+      pins: [...dialog.querySelectorAll('.recent-sheet-pin')].map(size),
+      removes: [...dialog.querySelectorAll('.recent-sheet-remove')].map(size),
+      opens: [...dialog.querySelectorAll('.recent-sheet-open')].map(size),
+      details: [...dialog.querySelectorAll('.recent-sheet-detail')].map((el) => el.textContent.trim()).slice(0, 6),
+      showAll: (() => { const b = dialog.querySelector('.recent-show-all'); return b ? { text: b.textContent.trim(), height: Math.round(b.getBoundingClientRect().height) } : null; })(),
+      raw: /\/data\/data|\/storage\/emulated|\/simulated/.test(dialog.textContent),
+      overflow: document.documentElement.scrollWidth > innerWidth,
+    };
+  });
+  check(scope, 'Recent sheet has Pinned then Recent groups', recent.titles.join('|') === 'Pinned|Recent', JSON.stringify(recent.titles));
+  check(scope, 'two live pins and one stale pin are listed', recent.pinnedRows === 3, `${recent.pinnedRows}`);
+  check(scope, 'a stale pin says "File not found", has no star, and can be removed', !!recent.stale && /File not found/.test(recent.stale.text) && recent.stale.stars === 0 && /Remove .* from pinned files/.test(recent.stale.remove ?? ''), JSON.stringify(recent.stale));
+  check(scope, 'pin stars are 48x48 targets', recent.pins.length > 0 && recent.pins.every(([pw, ph]) => pw >= 47.5 && ph >= 47.5), JSON.stringify(recent.pins));
+  check(scope, 'remove buttons are 48x48 targets', recent.removes.length > 0 && recent.removes.every(([rw, rh]) => rw >= 47.5 && rh >= 47.5), JSON.stringify(recent.removes));
+  check(scope, 'row open targets are at least 48px tall', recent.opens.every(([, oh]) => oh >= 47.5), JSON.stringify(recent.opens));
+  check(scope, 'detail lines carry the last-opened time (no raw paths anywhere)', recent.details.some((d) => /yesterday|\bago\b/.test(d)) && !recent.raw, JSON.stringify(recent.details));
+  check(scope, 'older recents hide behind a 44px+ "Show all" row', !!recent.showAll && /^Show all \d+$/.test(recent.showAll.text) && recent.showAll.height >= 43.5, JSON.stringify(recent.showAll));
+  check(scope, 'the Recent sheet does not overflow', !recent.overflow);
+  await shot(page, `${w}x${h}`, 'recent-sheet');
+  // Pin a recent file: it moves to the Pinned group.
+  await page.locator('dialog[open] .recent-sheet-list:not(.recent-sheet-pinned) .recent-sheet-pin').first().tap();
+  await page.waitForTimeout(400);
+  const pinnedAfter = await page.locator('dialog[open] .recent-sheet-pinned .recent-sheet-row').count();
+  check(scope, 'tapping a star pins the file', pinnedAfter === 4, `${pinnedAfter}`);
+  await page.goBack();
+  await page.waitForTimeout(350);
+  check(scope, 'system Back closes the Recent sheet', (await sheetOpenCount(page)) === 0);
+
+  // ---- Quick Open from the Menu ----
+  await page.getByRole('button', { name: 'Open menu', exact: true }).tap();
+  await page.locator('dialog[open] [data-menu-id="quick-open"]').tap();
+  await page.locator('dialog.quick-open[open]').waitFor();
+  await page.waitForTimeout(350);
+  await page.keyboard.type('trip');
+  await page.waitForTimeout(250);
+  const measure = () => page.evaluate(() => {
+    const dialog = document.querySelector('dialog.quick-open[open]');
+    const box = dialog.getBoundingClientRect();
+    const input = dialog.querySelector('input');
+    const list = dialog.querySelector('.quick-open-list').getBoundingClientRect();
+    return {
+      box: [Math.round(box.left), Math.round(box.top), Math.round(box.width), Math.round(box.height)],
+      inputHeight: Math.round(input.getBoundingClientRect().height),
+      inputFont: parseFloat(getComputedStyle(input).fontSize),
+      focused: document.activeElement === input,
+      close: [Math.round(dialog.querySelector('.quick-open-close').getBoundingClientRect().width), Math.round(dialog.querySelector('.quick-open-close').getBoundingClientRect().height)],
+      listBottom: Math.round(list.bottom),
+      rows: [...dialog.querySelectorAll('.quick-open-option')].map((el) => Math.round(el.getBoundingClientRect().height)),
+      names: [...dialog.querySelectorAll('.quick-open-name')].map((el) => el.textContent.trim()),
+      raw: /\/data\/data|\/storage\/emulated|\/simulated/.test(dialog.textContent),
+      footer: getComputedStyle(dialog.querySelector('.palette-footer')).display,
+      overflow: document.documentElement.scrollWidth > innerWidth,
+    };
+  });
+  const quick = await measure();
+  check(scope, 'Quick Open is a full-screen sheet', quick.box[0] === 0 && quick.box[1] === 0 && quick.box[2] === w && quick.box[3] === h, JSON.stringify(quick.box));
+  check(scope, 'the field is large (>= 56px, 18px type) and focused', quick.inputHeight >= 55 && quick.inputFont >= 17.5 && quick.focused, JSON.stringify(quick));
+  check(scope, 'there is a visible 48px close control', quick.close[0] >= 47.5 && quick.close[1] >= 47.5, JSON.stringify(quick.close));
+  check(scope, 'results narrow as you type, rows are >= 52px, no raw paths, no keyboard hints', quick.names.length > 0 && quick.names.every((n) => /trip/i.test(n)) && quick.rows.every((r) => r >= 51.5) && !quick.raw && quick.footer === 'none', JSON.stringify(quick));
+  await shot(page, `${w}x${h}`, 'quick-open');
+  const inset = orientation === 'portrait' ? 300 : Math.round(h * 0.45);
+  await page.evaluate((px) => { document.documentElement.style.setProperty('--keyboard-inset', `${px}px`); document.documentElement.dataset.keyboard = 'open'; }, inset);
+  await page.waitForTimeout(150);
+  const withKeyboard = await measure();
+  check(scope, 'with the soft keyboard up Quick Open shortens so its list stays above it', withKeyboard.box[3] === h - inset && withKeyboard.listBottom <= h - inset, JSON.stringify(withKeyboard));
+  await page.evaluate(() => { document.documentElement.style.removeProperty('--keyboard-inset'); delete document.documentElement.dataset.keyboard; });
+  await page.locator('dialog.quick-open .quick-open-close').tap();
+  await page.waitForTimeout(300);
+  check(scope, 'the close control dismisses Quick Open', (await page.locator('dialog.quick-open[open]').count()) === 0);
+  check(scope, 'no page errors', errors.length === 0, errors.join(' | '));
+  await context.close();
+}
+
+/** The unencrypted-link confirmation is a bottom sheet on a portrait phone with 48px actions. */
+async function linkConfirmChecks(browser, origin, size, orientation) {
+  const [w, h] = size;
+  const scope = `${w}x${h} ${orientation} link confirm`;
+  const { page, context, errors } = await openPage(browser, origin, size, 'httplink=1');
+  await page.locator('.markdown-view a', { hasText: 'link to the trail map' }).tap();
+  await page.locator('dialog[open].dlg').waitFor();
+  await page.waitForTimeout(350);
+  const d = await page.evaluate(() => {
+    const dialog = document.querySelector('dialog[open].dlg');
+    const box = dialog.getBoundingClientRect();
+    return {
+      bottom: Math.round(box.bottom), width: Math.round(box.width), left: Math.round(box.left),
+      buttons: [...dialog.querySelectorAll('.dlg-actions button')].map((b) => ({ text: b.textContent.trim(), height: Math.round(b.getBoundingClientRect().height) })),
+      text: parseFloat(getComputedStyle(dialog.querySelector('.dlg-text')).fontSize),
+      url: dialog.querySelector('.reader-link-url')?.textContent,
+      overflow: dialog.scrollWidth > dialog.clientWidth,
+    };
+  });
+  check(scope, 'both actions are at least 48px tall', d.buttons.length === 2 && d.buttons.every((b) => b.height >= 47), JSON.stringify(d.buttons));
+  check(scope, 'body text is at least 16px and the URL is shown', d.text >= 15.5 && /^http:\/\//.test(d.url ?? ''), JSON.stringify(d));
+  if (orientation === 'portrait') check(scope, 'portrait: anchored to the bottom edge as a sheet', d.bottom === h && d.width >= Math.min(w, 560) - 1, JSON.stringify(d));
+  check(scope, 'the dialog does not overflow', !d.overflow, JSON.stringify(d));
+  await shot(page, `${w}x${h}`, 'link-confirm');
+  await page.goBack().catch(() => {});
+  await page.waitForTimeout(300);
+  if (await page.locator('dialog[open].dlg').count()) await page.getByRole('button', { name: 'Cancel' }).tap();
+  await page.waitForTimeout(250);
+  check(scope, 'Cancel (or Back) leaves the document where it was', (await page.locator('dialog[open]').count()) === 0 && (await page.locator('.markdown-view').count()) === 1);
+  check(scope, 'no page errors', errors.length === 0, errors.join(' | '));
   await context.close();
 }
 
@@ -448,18 +707,16 @@ async function desktopChecks(browser, origin) {
   const welcome = await openPage(browser, origin, [1280, 800], 'welcome=1&recent=2', { desktop: true });
   const d = await welcome.page.evaluate(() => ({
     layout: document.documentElement.dataset.layout,
-    eyebrow: document.querySelector('.welcome .eyebrow')?.textContent,
     h1: document.querySelector('.welcome h1')?.textContent,
     buttons: [...document.querySelectorAll('.welcome-actions button')].map((b) => b.textContent),
     hints: getComputedStyle(document.querySelector('.welcome-hints')).display,
-    copy: !!document.querySelector('.welcome-copy'),
     phone: !!document.querySelector('.welcome-phone'),
     recentTitles: [...document.querySelectorAll('.welcome-recent-list button')].map((b) => !!b.getAttribute('title')),
-    recentDetail: document.querySelector('.welcome-recent-list small')?.textContent ?? '',
+    recentDetail: document.querySelector('.welcome-recent-list .welcome-recent-dir')?.textContent ?? '',
   }));
   check(scope, 'layout is regular', d.layout === 'regular', d.layout);
-  check(scope, 'welcome: eyebrow, headline, copy, both buttons, hints', d.eyebrow === 'Markdown Desktop' && /Open a Markdown file/.test(d.h1) && d.copy && d.buttons.join('|') === 'Open Markdown|Open Workspace' && d.hints !== 'none' && !d.phone, JSON.stringify(d));
-  check(scope, 'welcome: recent rows keep their path tooltip and directory line', d.recentTitles.every(Boolean) && d.recentDetail.includes('/'), JSON.stringify(d.recentTitles) + d.recentDetail);
+  check(scope, 'welcome: desktop mark and title, both actions, shortcut hints (not the phone welcome)', d.h1 === 'Markdown Desktop' && d.buttons.join('|') === 'Open file|Open folder' && d.hints !== 'none' && !d.phone, JSON.stringify(d));
+  check(scope, 'welcome: recent rows keep their path tooltip and a location line', d.recentTitles.every(Boolean) && d.recentDetail.length > 0, JSON.stringify(d.recentTitles) + d.recentDetail);
   await shot(welcome.page, 'desktop', 'welcome');
   await welcome.context.close();
 
@@ -468,28 +725,44 @@ async function desktopChecks(browser, origin) {
     const cs = (el) => getComputedStyle(el);
     const p = document.querySelector('.markdown-view p');
     const view = document.querySelector('.markdown-view');
+    const probe = document.createElement('span');
+    probe.style.cssText = 'font:inherit;display:block;width:1ch;visibility:hidden';
+    view.append(probe);
+    const ch = probe.getBoundingClientRect().width;
+    probe.remove();
+    const quote = document.querySelector('blockquote');
     return {
       header: !!document.querySelector('.document-header'),
-      docType: document.querySelector('.doc-type')?.textContent,
+      docType: document.querySelector('.doc-type')?.textContent ?? null,
       headerH1: document.querySelector('.document-header h1')?.textContent,
-      actions: [...document.querySelectorAll('.header-actions button')].map((b) => b.textContent.trim().replace(/\s+/g, ' ')),
+      headerH: Math.round(document.querySelector('.document-header')?.getBoundingClientRect().height ?? 0),
+      headerUppercase: [...document.querySelectorAll('.document-header *')].some((el) => cs(el).textTransform === 'uppercase'),
+      status: document.querySelector('.document-header .compatibility-indicator')?.textContent.trim() ?? '',
+      statusDot: !!document.querySelector('.document-header .compatibility-indicator .compatibility-indicator-dot'),
+      headerButtons: [...document.querySelectorAll('.header-actions button')].map((b) => (b.getAttribute('aria-label') ?? b.textContent).trim().replace(/\s+/g, ' ')),
       refresh: [...document.querySelectorAll('.preview-retry button')].map((b) => b.textContent),
       pSize: parseFloat(cs(p).fontSize),
       pLine: parseFloat(cs(p).lineHeight) / parseFloat(cs(p).fontSize),
-      padLeft: parseFloat(cs(view).paddingLeft),
-      maxWidth: cs(view).maxWidth,
-      quoteBg: cs(document.querySelector('blockquote')).backgroundColor,
+      measure: Math.round(p.getBoundingClientRect().width / ch),
+      viewWidth: Math.round(view.getBoundingClientRect().width),
+      quoteBg: cs(quote).backgroundColor,
+      quoteRule: cs(quote).borderLeftWidth,
+      quoteColor: cs(quote).color,
+      pBody: cs(p).color,
       h2: parseFloat(cs(document.querySelector('h2')).fontSize),
       inlineCodeColor: cs(document.querySelector('p code')).color,
-      pBody: cs(p).color,
     };
   });
-  check(scope, 'document header with eyebrow and title', doc.header && doc.docType === 'MARKDOWN DOCUMENT' && doc.headerH1 === 'Field notes', JSON.stringify(doc));
-  check(scope, 'header chips present', ['Copy source', 'Export HTML', 'Focus reader'].every((t) => doc.actions.some((a) => a.startsWith(t))) && doc.actions.some((a) => /GitHub README/.test(a)), doc.actions.join(' | '));
-  check(scope, '"Refresh preview" strip present', doc.refresh.includes('Refresh preview'), doc.refresh.join(','));
-  check(scope, 'desktop typography untouched (15px / 1.75 / 28px h2 / accent inline code)', doc.pSize === 15 && Math.abs(doc.pLine - 1.75) < 0.01 && doc.h2 === 28 && doc.inlineCodeColor !== doc.pBody, JSON.stringify(doc));
-  check(scope, 'desktop blockquote keeps its tint', doc.quoteBg !== 'rgba(0, 0, 0, 0)', doc.quoteBg);
-  check(scope, 'desktop reading column keeps its 860px max width', doc.maxWidth === '860px', doc.maxWidth);
+  check(scope, 'document header is quiet (title on phones; on desktop the document\'s own H1 stands in), no eyebrow, no uppercase, slim', doc.header && doc.docType === null && (doc.headerH1 === 'Field notes' || (scope.includes('desktop') && doc.headerH1 === undefined)) && !doc.headerUppercase && doc.headerH <= 56, JSON.stringify(doc));
+  check(scope, 'header: one quiet compatibility status (dot + text) and one document menu, no chip row', /GitHub README/.test(doc.status) && doc.statusDot && doc.headerButtons.length === 2 && doc.headerButtons.includes('Document actions'), doc.headerButtons.join(' | '));
+  check(scope, 'no "Refresh preview" strip (it lives in the document menu)', doc.refresh.length === 0, doc.refresh.join(','));
+  await page.locator('#document-more-trigger').click();
+  const menu = await page.evaluate(() => [...document.querySelectorAll('#document-more-menu [role=menuitem]')].map((b) => b.textContent.trim().replace(/\s+/g, ' ')));
+  check(scope, 'document menu holds Copy source / Export HTML / Focus reader / Refresh preview / Compatibility report', ['Copy source', 'Export HTML', 'Focus reader', 'Refresh preview', 'Compatibility report'].every((t) => menu.some((m) => m.startsWith(t))), menu.join(' | '));
+  await page.keyboard.press('Escape');
+  check(scope, 'desktop typography: 16px / 1.7 / 24px h2 / ~72ch measure / quiet inline code', doc.pSize === 16 && Math.abs(doc.pLine - 1.7) < 0.01 && doc.h2 === 24 && doc.measure >= 66 && doc.measure <= 78 && doc.inlineCodeColor !== doc.pBody, JSON.stringify(doc));
+  check(scope, 'desktop blockquote is a quiet rule with muted text, not a tinted card', doc.quoteBg === 'rgba(0, 0, 0, 0)' && parseFloat(doc.quoteRule) >= 2 && doc.quoteColor !== doc.pBody, `${doc.quoteBg} ${doc.quoteRule} ${doc.quoteColor}`);
+  check(scope, 'desktop reading column stays within its 860px cap', doc.viewWidth <= 860, `${doc.viewWidth}`);
 
   await page.keyboard.press('Control+f');
   await page.locator('#document-find').waitFor({ timeout: 3000 });
@@ -499,7 +772,7 @@ async function desktopChecks(browser, origin) {
     labels: [...document.querySelectorAll('.find-bar button')].map((b) => b.textContent.trim()),
     count: document.querySelector('.find-count')?.textContent,
   }));
-  check(scope, 'desktop find bar keeps replace field, text buttons and glyphs', !find.phone && find.replace && find.labels.join('|') === '↑|↓|Replace|Replace all|×' && find.count === 'Type to search', JSON.stringify(find));
+  check(scope, 'desktop find bar keeps the replace field and the Replace / Replace all text buttons', !find.phone && find.replace && find.labels.includes('Replace') && find.labels.includes('Replace all'), JSON.stringify(find));
   await shot(page, 'desktop', 'find');
   await page.keyboard.press('Escape');
   const editLabel = await page.locator('.toolbar-edit').getAttribute('aria-label');
@@ -514,7 +787,7 @@ async function desktopChecks(browser, origin) {
     const r = el.getBoundingClientRect();
     return { opacity: cs.opacity, dir: cs.flexDirection, w: r.width, text: del.textContent, fs: getComputedStyle(del).fontSize };
   });
-  check(scope, 'desktop block handles keep the row layout and the × glyph', handles.dir === 'row' && handles.text === '×' && handles.fs !== '0px', JSON.stringify(handles));
+  check(scope, 'desktop block handles keep the row layout and the × glyph (quiet until hovered)', handles.dir === 'row' && handles.text === '×' && handles.fs !== '0px', JSON.stringify(handles));
   check(scope, 'no page errors', errors.length === 0, errors.join('; '));
   await context.close();
 }
@@ -525,11 +798,18 @@ await withViteChromium(async ({ browser, origin }) => {
     await welcomeChecks(browser, origin, size, 'portrait');
     await documentChecks(browser, origin, size, 'portrait');
     await editChecks(browser, origin, size, 'portrait');
+    await phoneSettingsChecks(browser, origin, size);
+    await outlineSheetChecks(browser, origin, size, 'portrait');
+    await libraryChecks(browser, origin, size, 'portrait');
+    await linkConfirmChecks(browser, origin, size, 'portrait');
   }
   for (const size of LANDSCAPE) {
     await welcomeChecks(browser, origin, size, 'landscape');
     await documentChecks(browser, origin, size, 'landscape');
     await editChecks(browser, origin, size, 'landscape');
+    await outlineSheetChecks(browser, origin, size, 'landscape');
+    await libraryChecks(browser, origin, size, 'landscape');
+    await linkConfirmChecks(browser, origin, size, 'landscape');
   }
   await findChecks(browser, origin, [393, 852]);
   await findChecks(browser, origin, [852, 393]);

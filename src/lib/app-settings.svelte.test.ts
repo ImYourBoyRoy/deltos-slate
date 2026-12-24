@@ -23,24 +23,45 @@ describe('settings parsing', () => {
 
 describe('AppSettingsStore', () => {
   it('reads persisted browser values at construction and applies the theme', () => {
-    localStorage.setItem('markdown-native-theme', 'dark');
+    localStorage.setItem('markdown-native-theme', 'slate');
     localStorage.setItem('markdown-native-profile', 'extended');
     localStorage.setItem('markdown-native-remote-images', 'false');
     localStorage.setItem('markdown-native-scan-depth', '99');
     const settings = new AppSettingsStore();
-    expect(settings.theme).toBe('dark');
-    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(settings.theme).toBe('slate');
+    expect(document.documentElement.dataset.theme).toBe('slate');
     expect(settings.profile).toBe('extended');
     expect(settings.remoteImages).toBe(false);
     expect(settings.scanDepth).toBeLessThanOrEqual(12);
   });
 
+  it('migrates legacy theme ids and falls back to system for unknown ones', () => {
+    localStorage.setItem('markdown-native-theme', 'dark');
+    expect(new AppSettingsStore().theme).toBe('ink');
+    expect(document.documentElement.dataset.theme).toBe('ink');
+    localStorage.setItem('markdown-native-theme', 'light');
+    expect(new AppSettingsStore().theme).toBe('paper');
+    localStorage.setItem('markdown-native-theme', 'neon');
+    expect(new AppSettingsStore().theme).toBe('system');
+    expect(document.documentElement.dataset.theme).toBe('system');
+  });
+
+  it('keeps <meta name="theme-color"> in step with the shell colour token', () => {
+    document.head.innerHTML = '<meta name="theme-color" content="#000000">';
+    document.documentElement.style.setProperty('--status-bar-color', '#f2efe8');
+    const settings = new AppSettingsStore();
+    settings.setTheme('paper');
+    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#f2efe8');
+    document.documentElement.style.removeProperty('--status-bar-color');
+    document.head.innerHTML = '';
+  });
+
   it('persists a setting only from its own change handler', () => {
     const settings = new AppSettingsStore();
     expect(localStorage.getItem('markdown-native-theme')).toBeNull();
-    settings.setTheme('light');
-    expect(localStorage.getItem('markdown-native-theme')).toBe('light');
-    expect(document.documentElement.dataset.theme).toBe('light');
+    settings.setTheme('sepia');
+    expect(localStorage.getItem('markdown-native-theme')).toBe('sepia');
+    expect(document.documentElement.dataset.theme).toBe('sepia');
     settings.setProfile('commonmarkStrict');
     expect(localStorage.getItem('markdown-native-profile')).toBe('commonmarkStrict');
     settings.setSpellcheck(false);

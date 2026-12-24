@@ -651,7 +651,7 @@ fn resolve_addresses(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
 }
 
 fn build_client(backend: &PinnedBackend) -> Result<Client> {
-    Client::builder()
+    crate::remote_tls::apply_blocking(Client::builder())
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(120))
         .redirect(Policy::none())

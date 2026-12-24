@@ -133,6 +133,7 @@ Object.assign(window, {
       fixture.calls.push(command);
       if (command === 'plugin:event|listen') { events.set(args.event as string, args.handler as number); return args.handler; }
       if (command === 'plugin:event|unlisten') { events.delete(args.event as string); return; }
+      if (command === 'plugin:window|set_title') return;
       if (command === 'plugin:app|version') return '1.1.2';
       if (command === 'startup_paths') {
         const grants: { token: string; kind: string }[] = [];

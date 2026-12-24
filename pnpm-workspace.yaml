@@ -1,2 +1,6 @@
 allowBuilds:
   esbuild: true
+overrides:
+  # GHSA-wp8c-jm64-5g84: hast-util-from-html@2 pins parse5@7 (<8.1.1, DoS). parse5@8.1.1 is API-compatible
+  # for the parse/parseFragment entry points it uses; verified by the paste tests.
+  hast-util-from-html>parse5: ^8.1.1

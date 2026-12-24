@@ -6,6 +6,8 @@
   import { AUTHOR_SITE_URL, DONATE_VENMO_URL } from '../lib/project-links';
   import { aboutUpdateCopy, formatUpdateNotes, formatVersionLabel } from '../lib/updater';
   import Dialog from './Dialog.svelte';
+  import DialogHeader from './DialogHeader.svelte';
+  import Icon from './Icon.svelte';
 
   interface Props {
     updater: UpdaterController;
@@ -25,27 +27,29 @@
 </script>
 
 {#if dialogs.closeTabId}
-  <Dialog id="close-tab-dialog" role="alertdialog" class="settings-modal default-app-confirm" labelledby="close-tab-title" describedby="close-tab-description" onClose={actions.cancelCloseTab}>
-    <div class="settings-header"><div><span class="eyebrow">Unsaved changes</span><h2 id="close-tab-title">Close {closingTab?.title ?? 'document'}?</h2></div><button class="icon-button" type="button" aria-label="Cancel" onclick={actions.cancelCloseTab}>×</button></div>
-    <p id="close-tab-description">This document has unsaved edits. Close it and discard those edits?</p>
-    <div class="default-app-actions"><button type="button" class="secondary-button" onclick={actions.cancelCloseTab}>Keep editing</button><button type="button" class="primary-button" data-autofocus onclick={actions.confirmCloseTab}>Close without saving</button></div>
+  <Dialog id="close-tab-dialog" role="alertdialog" class="dlg" labelledby="close-tab-title" describedby="close-tab-description" onClose={actions.cancelCloseTab}>
+    <DialogHeader id="close-tab-title" title={`Close ${closingTab?.title ?? 'document'}?`} />
+    <div class="dlg-body"><p id="close-tab-description" class="dlg-text">This document has unsaved edits. Close it and discard those edits?</p></div>
+    <div class="dlg-actions"><button type="button" class="secondary-button danger-button" onclick={actions.confirmCloseTab}>Close without saving</button><button type="button" class="primary-button" data-autofocus onclick={actions.cancelCloseTab}>Keep editing</button></div>
   </Dialog>
 {/if}
 
 {#if dialogs.reloadTabId}
-  <Dialog id="reload-dialog" role="alertdialog" class="settings-modal default-app-confirm" labelledby="reload-title" describedby="reload-description" onClose={actions.cancelReload}>
-    <div class="settings-header"><div><span class="eyebrow">Unsaved changes</span><h2 id="reload-title">Reload {reloadingTab?.title ?? 'document'}?</h2></div><button class="icon-button" type="button" aria-label="Cancel" onclick={actions.cancelReload}>×</button></div>
-    <p id="reload-description">Reloading reads the file from disk and discards all unsaved edits in this tab.</p>
-    <div class="default-app-actions"><button type="button" class="secondary-button" onclick={actions.cancelReload}>Keep editing</button><button type="button" class="primary-button" data-autofocus onclick={actions.confirmReload}>Reload from disk</button></div>
+  <Dialog id="reload-dialog" role="alertdialog" class="dlg" labelledby="reload-title" describedby="reload-description" onClose={actions.cancelReload}>
+    <DialogHeader id="reload-title" title={`Reload ${reloadingTab?.title ?? 'document'}?`} />
+    <div class="dlg-body"><p id="reload-description" class="dlg-text">Reloading reads the file from disk and discards all unsaved edits in this tab.</p></div>
+    <div class="dlg-actions"><button type="button" class="secondary-button danger-button" onclick={actions.confirmReload}>Reload from disk</button><button type="button" class="primary-button" data-autofocus onclick={actions.cancelReload}>Keep editing</button></div>
   </Dialog>
 {/if}
 
 {#if dialogs.assetDrop}
-  <Dialog id="asset-drop-dialog" role="alertdialog" class="settings-modal default-app-confirm" labelledby="asset-drop-title" describedby="asset-drop-description" onClose={actions.cancelAssetDrop}>
-    <div class="settings-header"><div><span class="eyebrow">Dropped image</span><h2 id="asset-drop-title">Use image in place?</h2></div><button class="icon-button" type="button" aria-label="Cancel image drop" onclick={actions.cancelAssetDrop}>×</button></div>
-    <p id="asset-drop-description"><strong>{dialogs.assetDrop.info.name}</strong> ({Math.max(1, Math.round(dialogs.assetDrop.info.bytes / 1024))} KB) is already inside <code>{settings.assetFolder}</code>.</p>
-    <p class="default-app-note">Link in place keeps the existing file. Copy creates a separate asset with collision-safe naming.</p>
-    <div class="default-app-actions">
+  <Dialog id="asset-drop-dialog" role="alertdialog" class="dlg" labelledby="asset-drop-title" describedby="asset-drop-description" onClose={actions.cancelAssetDrop}>
+    <DialogHeader id="asset-drop-title" title="Use this image in place?" />
+    <div class="dlg-body">
+      <p id="asset-drop-description" class="dlg-text"><strong>{dialogs.assetDrop.info.name}</strong> ({Math.max(1, Math.round(dialogs.assetDrop.info.bytes / 1024))} KB) is already inside <code>{settings.assetFolder}</code>.</p>
+      <p class="dlg-note">Linking keeps the existing file. Copying makes a separate asset with a collision-safe name.</p>
+    </div>
+    <div class="dlg-actions">
       <button type="button" class="secondary-button" data-autofocus onclick={actions.cancelAssetDrop}>Cancel</button>
       <button type="button" class="secondary-button" onclick={() => actions.chooseAssetDrop('copy')}>Copy to asset folder</button>
       <button type="button" class="primary-button" onclick={() => actions.chooseAssetDrop('link')}>Link in place</button>
@@ -54,28 +58,32 @@
 {/if}
 
 {#if dialogs.defaultApp}
-  <Dialog id="default-app-dialog" class="settings-modal default-app-confirm" label="Make Markdown Desktop the default" onClose={actions.cancelDefaultApp}>
-    <div class="settings-header"><div><span class="eyebrow">Integration</span><h2>Make default?</h2></div><button class="icon-button" type="button" aria-label="Cancel" onclick={actions.cancelDefaultApp}>×</button></div>
-    <p>Make Markdown Desktop the default app for <strong>.md</strong>, <strong>.markdown</strong>, <strong>.mdown</strong>, and <strong>.mkdown</strong>?</p>
-    <p class="default-app-note">Windows will open Default Apps so you can approve each type there — apps cannot change that silently. On macOS and Linux, confirming here applies the handlers for this account.</p>
-    <div class="default-app-actions">
+  <Dialog id="default-app-dialog" class="dlg" labelledby="default-app-title" describedby="default-app-description" onClose={actions.cancelDefaultApp}>
+    <DialogHeader id="default-app-title" title="Make Markdown Desktop the default?" />
+    <div class="dlg-body">
+      <p id="default-app-description" class="dlg-text">Use it to open <strong>.md</strong>, <strong>.markdown</strong>, <strong>.mdown</strong>, and <strong>.mkdown</strong> files.</p>
+      <p class="dlg-note">Windows opens Default Apps so you can approve each type there; apps cannot change that silently. On macOS and Linux, confirming here applies the handlers for this account.</p>
+    </div>
+    <div class="dlg-actions">
       <button type="button" class="secondary-button" onclick={actions.cancelDefaultApp}>Cancel</button>
-      <button type="button" class="primary-button" data-autofocus onclick={actions.confirmDefaultApp}>Yes, continue</button>
+      <button type="button" class="primary-button" data-autofocus onclick={actions.confirmDefaultApp}>Continue</button>
     </div>
   </Dialog>
 {/if}
 
 {#if updater.showConfirm && updater.pending}
-  <Dialog id="update-confirm-dialog" class="settings-modal default-app-confirm" labelledby="update-confirm-title" describedby="update-confirm-description" onClose={() => updater.closeConfirm()}>
-    <div class="settings-header"><div><span class="eyebrow">Updates</span><h2 id="update-confirm-title">Install {formatVersionLabel(updater.pending.version)}?</h2></div><button class="icon-button" type="button" aria-label="Cancel" onclick={() => updater.closeConfirm()}>×</button></div>
-    <p id="update-confirm-description">Download and install the signed update? Markdown Desktop will restart when installation finishes.</p>
-    {#if updater.pending.body?.trim()}
-      <div class="update-notes"><strong>Release notes</strong><p>{formatUpdateNotes(updater.pending.body)}</p></div>
-    {/if}
-    {#if updater.errorMessage}
-      <p class="update-error" role="alert">{updater.errorMessage}</p>
-    {/if}
-    <div class="default-app-actions">
+  <Dialog id="update-confirm-dialog" class="dlg dlg-wide" labelledby="update-confirm-title" describedby="update-confirm-description" onClose={() => updater.closeConfirm()}>
+    <DialogHeader id="update-confirm-title" title={`Install ${formatVersionLabel(updater.pending.version)}?`} />
+    <div class="dlg-body">
+      <p id="update-confirm-description" class="dlg-text">Download and install the signed update? Markdown Desktop will restart when installation finishes.</p>
+      {#if updater.pending.body?.trim()}
+        <div class="update-notes"><strong>Release notes</strong><p>{formatUpdateNotes(updater.pending.body)}</p></div>
+      {/if}
+      {#if updater.errorMessage}
+        <p class="update-error" role="alert">{updater.errorMessage}</p>
+      {/if}
+    </div>
+    <div class="dlg-actions">
       <button type="button" class="secondary-button" onclick={() => updater.closeConfirm()}>Cancel</button>
       <button type="button" class="primary-button" data-autofocus disabled={updater.installing} onclick={() => void updater.confirmInstall()}>{updater.installing ? 'Preparing…' : updater.errorMessage ? 'Try again' : 'Download and install'}</button>
     </div>
@@ -84,13 +92,15 @@
 
 {#if updater.showDirtyWarn && updater.pending}
   {@const dirtyCount = updater.dirtyCount}
-  <Dialog id="update-dirty-dialog" class="settings-modal default-app-confirm" labelledby="update-dirty-title" describedby="update-dirty-description" dismissible={!updater.installing} onClose={() => updater.closeDirtyWarning()}>
-    <div class="settings-header"><div><span class="eyebrow">Updates</span><h2 id="update-dirty-title">Unsaved changes</h2></div><button class="icon-button" type="button" aria-label="Cancel" disabled={updater.installing} onclick={() => updater.closeDirtyWarning()}>×</button></div>
-    <p id="update-dirty-description">You have unsaved edits in {dirtyCount} document{dirtyCount === 1 ? '' : 's'}. Markdown Desktop will save recovery snapshots before installing {formatVersionLabel(updater.pending.version)}. You can restore them after the restart.</p>
-    {#if updater.pending.body?.trim()}
-      <div class="update-notes"><strong>Release notes</strong><p>{formatUpdateNotes(updater.pending.body)}</p></div>
-    {/if}
-    <div class="default-app-actions">
+  <Dialog id="update-dirty-dialog" class="dlg dlg-wide" labelledby="update-dirty-title" describedby="update-dirty-description" dismissible={!updater.installing} onClose={() => updater.closeDirtyWarning()}>
+    <DialogHeader id="update-dirty-title" title="Save your edits before updating?" />
+    <div class="dlg-body">
+      <p id="update-dirty-description" class="dlg-text">You have unsaved edits in {dirtyCount} document{dirtyCount === 1 ? '' : 's'}. Markdown Desktop will save recovery snapshots before installing {formatVersionLabel(updater.pending.version)}. You can restore them after the restart.</p>
+      {#if updater.pending.body?.trim()}
+        <div class="update-notes"><strong>Release notes</strong><p>{formatUpdateNotes(updater.pending.body)}</p></div>
+      {/if}
+    </div>
+    <div class="dlg-actions">
       <button type="button" class="secondary-button" disabled={updater.installing} onclick={() => updater.closeDirtyWarning()}>Cancel</button>
       <button type="button" class="primary-button" data-autofocus disabled={updater.installing} onclick={() => void updater.confirmInstall()}>{updater.installing ? 'Saving…' : 'Save snapshot and install'}</button>
     </div>
@@ -98,17 +108,13 @@
 {/if}
 
 {#if dialogs.about}
-  <Dialog id="about-dialog" class="about-modal" label="About Markdown Desktop" onClose={actions.closeAbout}>
-    <button class="about-close icon-button" type="button" aria-label="Close About" data-autofocus onclick={actions.closeAbout}>×</button>
+  <Dialog id="about-dialog" class="dlg dlg-about" labelledby="about-title" onClose={actions.closeAbout}>
+    <button class="about-close icon-button" type="button" aria-label="Close About" title="Close" data-autofocus onclick={actions.closeAbout}><Icon name="close" size={16} /></button>
     <img class="about-logo" src="/markdown-desktop.png" alt="" aria-hidden="true" />
-    <p class="eyebrow">Markdown Desktop</p>
-    <h2>Markdown Desktop</h2>
-    <p class="about-copy">Open, read, edit, and save ordinary Markdown files on your computer.</p>
+    <h2 id="about-title" class="about-title">Markdown Desktop</h2>
     <p class="about-version">Version {appVersion}</p>
-    <div class="about-actions">
-      <button class="secondary-button about-github" type="button" onclick={actions.openGithub}>GitHub repository ↗</button>
-      <button class="secondary-button" type="button" onclick={() => actions.openProjectLink(AUTHOR_SITE_URL, 'the author website')}>Roy Dawson IV ↗</button>
-      <button class="secondary-button about-donate" type="button" onclick={() => actions.openProjectLink(DONATE_VENMO_URL, 'Venmo')}>Support development ↗</button>
+    <p class="about-copy">Read, edit, and save Markdown files.</p>
+    <div class="about-update-row">
       {#if updater.checkState === 'available' && updater.pending}
         <button class="primary-button" type="button" onclick={() => updater.promptInstall()}>Install {formatVersionLabel(updater.pending.version)}…</button>
       {:else if updater.installing}
@@ -118,25 +124,31 @@
           {updater.checkState === 'checking' ? 'Checking…' : 'Check for updates'}
         </button>
       {/if}
+      <p class="about-update" aria-live="polite">{updater.checkState === 'idle' ? '' : aboutUpdateCopy(updater.checkState, updater.pending?.version)}</p>
     </div>
-    <p class="about-update" aria-live="polite">{aboutUpdateCopy(updater.checkState, updater.pending?.version)}</p>
+    <nav class="about-links" aria-label="Project links">
+      <button class="text-link about-github" type="button" onclick={actions.openGithub}>GitHub repository <Icon name="external" size={12} /></button>
+      <button class="text-link" type="button" onclick={() => actions.openProjectLink(AUTHOR_SITE_URL, 'the author website')}>Roy Dawson IV <Icon name="external" size={12} /></button>
+      <button class="text-link about-donate" type="button" onclick={() => actions.openProjectLink(DONATE_VENMO_URL, 'Venmo')}>Support development <Icon name="external" size={12} /></button>
+    </nav>
   </Dialog>
 {/if}
 
 {#if dialogs.recoveryItems.length}
-  <Dialog id="recovery-dialog" role="alertdialog" class="conflict-modal recovery-modal" label="Recover unsaved edits" dismissible={false}>
-    <div class="conflict-icon recovery-icon" aria-hidden="true"></div>
-    <h2>Unsaved edits were recovered</h2>
-    <p>Markdown Desktop found crash snapshots. Restore keeps your in-memory edits; discard deletes the snapshot.</p>
-    <div class="recovery-list">
-      {#each dialogs.recoveryItems as item (item.documentId)}
-        <button type="button" class:active={dialogs.selectedRecoveryId === item.documentId} onclick={() => (dialogs.selectedRecoveryId = item.documentId)}>
-          <strong>{item.originalPath.split(/[\\/]/).at(-1)}</strong>
-          <small>{item.preview}</small>
-        </button>
-      {/each}
+  <Dialog id="recovery-dialog" role="alertdialog" class="dlg dlg-wide recovery-modal" labelledby="recovery-title" describedby="recovery-description" dismissible={false}>
+    <DialogHeader id="recovery-title" title="Recover unsaved edits" icon="recent" />
+    <div class="dlg-body">
+      <p id="recovery-description" class="dlg-text">Markdown Desktop kept snapshots of edits that were not saved. Restore brings the selected one back; Discard deletes its snapshot.</p>
+      <div class="recovery-list">
+        {#each dialogs.recoveryItems as item (item.documentId)}
+          <button type="button" class:active={dialogs.selectedRecoveryId === item.documentId} aria-pressed={dialogs.selectedRecoveryId === item.documentId} onclick={() => (dialogs.selectedRecoveryId = item.documentId)}>
+            <strong>{item.originalPath.split(/[\\/]/).at(-1)}</strong>
+            <small>{item.preview}</small>
+          </button>
+        {/each}
+      </div>
     </div>
-    <div class="modal-actions">
+    <div class="dlg-actions">
       <button class="secondary-button" type="button" onclick={actions.discardRecovery}>Discard</button>
       <button class="primary-button" type="button" data-autofocus onclick={actions.restoreRecovery}>Restore</button>
     </div>
@@ -144,17 +156,21 @@
 {/if}
 
 {#if dialogs.conflict}
-  <Dialog id="conflict-dialog" role="alertdialog" class="conflict-modal" label="File changed on disk" dismissible={false}>
-    <div class="conflict-icon" aria-hidden="true"></div><h2>File changed on disk</h2><p>This document changed in another application while you had unsaved edits. Nothing was overwritten.</p>
-    <div class="compare-grid"><div><span>Your edits</span><pre>{conflictTab?.source}</pre></div><div><span>Disk version</span><pre>{dialogs.conflict.diskSource}</pre></div></div>
-    <div class="modal-actions"><button class="secondary-button" type="button" onclick={actions.keepMine}>Keep Mine</button><button class="primary-button" type="button" data-autofocus onclick={actions.reloadFromConflict}>Reload Disk Version</button></div>
+  <Dialog id="conflict-dialog" role="alertdialog" class="dlg dlg-compare" labelledby="conflict-title" describedby="conflict-description" dismissible={false}>
+    <DialogHeader id="conflict-title" title="File changed on disk" icon="warning" tone="warning" />
+    <div class="dlg-body">
+      <p id="conflict-description" class="dlg-text">This document changed in another application while you had unsaved edits. Nothing was overwritten.</p>
+      <div class="compare-grid"><div><span>Your version</span><pre>{conflictTab?.source}</pre></div><div><span>On disk</span><pre>{dialogs.conflict.diskSource}</pre></div></div>
+    </div>
+    <div class="dlg-actions"><button class="secondary-button" type="button" onclick={actions.keepMine}>Keep mine</button><button class="primary-button" type="button" data-autofocus onclick={actions.reloadFromConflict}>Reload disk version</button></div>
   </Dialog>
 {/if}
 
 {#if dialogs.recoveryError && !dialogs.shutdownConfirm}
-  <Dialog id="recovery-error-dialog" role="alertdialog" class="conflict-modal" label="Recovery needs attention" dismissible={false}>
-    <h2>Recovery needs attention</h2><p>{dialogs.recoveryError}</p>
-    <div class="modal-actions">
+  <Dialog id="recovery-error-dialog" role="alertdialog" class="dlg" labelledby="recovery-error-title" describedby="recovery-error-description" dismissible={false}>
+    <DialogHeader id="recovery-error-title" title="Recovery needs attention" icon="warning" tone="danger" />
+    <div class="dlg-body"><p id="recovery-error-description" class="dlg-text">{dialogs.recoveryError}</p></div>
+    <div class="dlg-actions">
       <button type="button" class="secondary-button" data-autofocus onclick={actions.dismissRecoveryError}>Keep editing</button>
       <button type="button" class="primary-button" onclick={actions.retryRecovery}>Retry snapshot</button>
     </div>
@@ -162,11 +178,13 @@
 {/if}
 
 {#if dialogs.shutdownConfirm}
-  <Dialog id="shutdown-dialog" role="alertdialog" class="conflict-modal" labelledby="shutdown-title" describedby="shutdown-description" busy={dialogs.shutdownBusy} dismissible={!dialogs.shutdownBusy} onClose={actions.cancelShutdown}>
-    <h2 id="shutdown-title">Protect unsaved edits before quitting</h2>
-    <p id="shutdown-description">Save your documents now, or keep recovery snapshots to restore next time.</p>
-    {#if dialogs.shutdownError}<p role="alert">{dialogs.shutdownError}</p>{/if}
-    <div class="modal-actions">
+  <Dialog id="shutdown-dialog" role="alertdialog" class="dlg dlg-wide" labelledby="shutdown-title" describedby="shutdown-description" busy={dialogs.shutdownBusy} dismissible={!dialogs.shutdownBusy} onClose={actions.cancelShutdown}>
+    <DialogHeader id="shutdown-title" title="Protect unsaved edits before quitting" />
+    <div class="dlg-body">
+      <p id="shutdown-description" class="dlg-text">Save your documents now, or keep recovery snapshots to restore next time.</p>
+      {#if dialogs.shutdownError}<p class="update-error" role="alert">{dialogs.shutdownError}</p>{/if}
+    </div>
+    <div class="dlg-actions">
       <button id="shutdown-cancel" class="secondary-button" type="button" data-autofocus disabled={dialogs.shutdownBusy} onclick={actions.cancelShutdown}>Cancel</button>
       <button class="secondary-button" type="button" disabled={dialogs.shutdownBusy} onclick={() => actions.finishShutdown('recover')}>Keep recovery and quit</button>
       <button class="primary-button" type="button" disabled={dialogs.shutdownBusy} onclick={() => actions.finishShutdown('save')}>Save all and quit</button>

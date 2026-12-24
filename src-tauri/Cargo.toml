@@ -59,8 +59,39 @@ tauri-plugin-window-state = "^2.5.1"
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-fs = "^2.8.0"
 
+# Android only: reqwest's default platform certificate verifier needs a Java
+# component this app does not ship, so Android HTTPS clients trust the bundled
+# Mozilla roots instead (src/remote_tls.rs). Already in the tree via reqwest.
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "^1.0.12"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "^0.101.0", features = ["Win32_Storage_FileSystem"] }
+
+# Debug (and Android debug) builds run the Markdown pipeline on a 1 MB file
+# many times slower than release because html5ever/ammonia/comrak are
+# unoptimized. Optimize only the parsing/sanitizing/indexing crates so large
+# documents stay usable in dev builds without slowing the whole dependency tree.
+[profile.dev.package.comrak]
+opt-level = 3
+[profile.dev.package.ammonia]
+opt-level = 3
+[profile.dev.package.html5ever]
+opt-level = 3
+[profile.dev.package.markup5ever]
+opt-level = 3
+[profile.dev.package.tendril]
+opt-level = 3
+[profile.dev.package.string_cache]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+[profile.dev.package.rusqlite]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

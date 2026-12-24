@@ -1,6 +1,7 @@
 import type { EditResult, TextSelection } from './formatting';
 import { sourceSelectionForSpan } from './source-map';
 import type { SourceSelectionIndex } from './source-selection-index';
+import { spansOfKinds } from './span-table';
 import type { MappedSpan, SourceMap } from './types';
 
 export type BlockMovePosition = 'before' | 'after';
@@ -51,8 +52,7 @@ function lineContentEnd(source: string, position: number): number {
 }
 
 function rootBlocks(source: string, sourceMap: SourceMap, selectionIndex?: SourceSelectionIndex): RootBlock[] {
-  const candidates = sourceMap.spans
-    .filter((span) => isMovableRootBlockKind(span.kind))
+  const candidates = spansOfKinds(sourceMap, isMovableRootBlockKind)
     .map((span) => {
       const selection = selectionIndex
         ? selectionIndex.byMapId.get(span.mapId) ?? null

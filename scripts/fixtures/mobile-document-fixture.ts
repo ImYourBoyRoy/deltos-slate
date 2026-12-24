@@ -6,6 +6,8 @@
  *   ?recent=N     N recent documents (a mix of imported copies and folder files)
  *   ?plain=1      document 1 is a short two-paragraph text instead of the rich page
  *   ?issues=1     the rich document carries compatibility warnings
+ *   ?httplink=1   the first link is plain http (the unencrypted-link confirmation)
+ *   ?pinned=1,3   pin recent documents by 1-based index; ?stale=1 adds a pin whose file is gone
  */
 import { mount } from 'svelte';
 import '../../src/styles.css';
@@ -22,7 +24,7 @@ const events = new Map<string, number>();
 let callbackId = 0;
 
 const WIDE_SVG = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="400"><rect width="1600" height="400" fill="#3a4658"/><text x="40" y="220" font-size="96" fill="#fff">1600px wide image</text></svg>')}`;
-const RICH = [
+let RICH = [
   '# Field notes from the ridge',
   'A longer opening paragraph with a [link to the trail map](https://example.com/trails/ridge/overview), some `inline_code` and enough ordinary words to wrap over several lines, so line height and measure can be judged by eye.',
   '> A quote that is set apart by a quiet rule, not a tinted card, and that can run to a second line.',
@@ -38,6 +40,7 @@ const RICH = [
   '---',
   'Closing paragraph so the document scrolls a little. '.repeat(10),
 ].join('\n\n');
+if (params.has('httplink')) RICH = RICH.replace('https://example.com/trails', 'http://example.com/trails');
 const PLAIN = '# Short note\n\nOne editable paragraph.\n\nA second paragraph.';
 
 const documents = new Map<string, { title: string; path: string; source: string }>();
@@ -142,6 +145,13 @@ const recentPaths = Array.from({ length: recentCount }, (_unused, index) => (ind
   ? `/data/data/com.markdownnative.desktop/files/imports/${IMPORT_ID.slice(0, 31)}${index}/Trip plan ${index + 1}.md`
   : `/storage/emulated/0/Documents/Journal/entry-${index + 1}.md`));
 
+const GONE = '/simulated/docs/gone-pin.md';
+let pins: string[] = [
+  ...(params.get('pinned')?.split(',').map((index) => recentPaths[Number(index) - 1]).filter((path): path is string => Boolean(path)) ?? []),
+  ...(params.has('stale') ? [GONE] : []),
+];
+const pinList = () => pins.map((path) => ({ path, exists: path !== GONE }));
+
 Object.assign(window, {
   mobileFixture: fixture,
   __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => undefined },
@@ -153,6 +163,7 @@ Object.assign(window, {
       fixture.calls.push(command);
       if (command === 'plugin:event|listen') { events.set(args.event as string, args.handler as number); return args.handler; }
       if (command === 'plugin:event|unlisten') { events.delete(args.event as string); return; }
+      if (command === 'plugin:window|set_title') return;
       if (command === 'plugin:app|version') return '1.1.2';
       if (command === 'startup_paths') {
         const grants: { token: string; kind: string }[] = [];
@@ -174,6 +185,15 @@ Object.assign(window, {
       if (command === 'document_backlinks') return [];
       if (command === 'acceptance_context') return { enabled: false };
       if (command === 'list_recovery') return [];
+      if (command === 'get_opened_times') return (args.keys as string[]).map((_key, index) => Math.floor(Date.now() / 1000) - (index + 1) * 86_400);
+      if (command === 'get_pinned_documents') return pinList();
+      if (command === 'set_document_pinned') {
+        const path = String(args.path);
+        if (args.pinned) { if (!pins.includes(path)) pins.unshift(path); } else pins = pins.filter((item) => item !== path);
+        return pinList();
+      }
+      if (command === 'pin_workspace_document') return pinList();
+      if (command === 'reopen_last_workspace') return null;
       if (command === 'get_recent_documents') return recentPaths;
       if (command === 'set_recent_documents') return args.paths;
       if (command === 'validate_recent_document_paths') return args.paths ?? recentPaths;

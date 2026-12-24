@@ -1,6 +1,8 @@
 import { getAppSetting, getRecentDocuments, isTauri, setAppSetting, setRecentDocuments } from './ipc';
 import { assetFolderSetting } from './asset-path';
 import { readBrowserSetting, writeBrowserSetting } from './browser-settings';
+import { normalizeOpenDocumentsIn, type OpenDocumentsIn } from './layout-policy';
+import { normalizeThemeId, type ThemeId } from './themes';
 import type { CompatibilityTarget } from './types';
 
 /**
@@ -17,6 +19,8 @@ const LEGACY_ASSET_FOLDER_KEY = 'markdown-native-asset-folder';
 const COMPATIBILITY_TARGET_KEY = 'compatibilityTarget';
 const RECENT_DOCUMENTS_KEY = 'recentDocuments';
 const EDITING_ENABLED_KEY = 'editingEnabled';
+const THEME_SETTING_KEY = 'theme';
+const OPEN_IN_KEY = 'openIn';
 const BROWSER_SETTING_PREFIX = 'markdown-native-setting:';
 
 let nativeWriteQueue: Promise<void> = Promise.resolve();
@@ -111,6 +115,35 @@ export function persistRecentDocumentPaths(paths: readonly string[]): void {
     return;
   }
   persistAppSetting(RECENT_DOCUMENTS_KEY, [...paths]);
+}
+
+/**
+ * Read the theme saved by the native settings store. `undefined` means none is
+ * stored (first run, or the stored id failed native validation), which callers
+ * treat as "keep the local mirror". Only desktop/Android builds read it: the
+ * browser fallback keeps the theme in the localStorage mirror alone.
+ */
+export async function readThemeSetting(): Promise<ThemeId | undefined> {
+  if (!isTauri) return undefined;
+  const saved = await readAppSetting<unknown>(THEME_SETTING_KEY);
+  return typeof saved === 'string' ? normalizeThemeId(saved) : undefined;
+}
+
+/** Persist the chosen theme natively (the localStorage mirror is written by the settings store). */
+export function persistThemeSetting(theme: ThemeId): void {
+  if (!isTauri) return;
+  persistAppSetting(THEME_SETTING_KEY, theme);
+}
+
+/** Read where documents open (reading or editing view); `undefined` when nothing valid is stored. */
+export async function readOpenDocumentsInSetting(): Promise<OpenDocumentsIn | undefined> {
+  const saved = await readAppSetting<unknown>(OPEN_IN_KEY);
+  return saved === 'reading' || saved === 'editing' ? saved : undefined;
+}
+
+/** Persist where documents open. */
+export function persistOpenDocumentsInSetting(value: OpenDocumentsIn): void {
+  persistAppSetting(OPEN_IN_KEY, normalizeOpenDocumentsIn(value));
 }
 
 /** Read whether visual editing should start enabled for newly opened documents. */

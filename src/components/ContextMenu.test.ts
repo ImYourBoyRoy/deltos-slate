@@ -51,7 +51,7 @@ describe('block-aware context menu', () => {
     expect(defined(items[0], 'first menu item').textContent).toContain('Copy Markdown');
     expect(screen.getByRole('menuitem', { name: 'Change to heading 1' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Copy rendered text' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Open Markdown' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Open file' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'About Markdown Desktop' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Edit in source' })).toBeTruthy();

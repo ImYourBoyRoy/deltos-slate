@@ -4,19 +4,24 @@ mod assistant;
 mod default_app;
 mod display_path;
 mod document_lint;
+mod drag_open;
 #[cfg(test)]
 mod github_host_oracle;
 mod markdown;
 mod markdown_incremental;
 mod markdown_source_map;
 mod media_stream;
+mod mobile_chrome;
 mod mobile_files;
 mod mobile_intents;
 mod model;
 mod performance;
 #[cfg(test)]
 mod phase0_benchmark;
+mod reading_state;
 mod reference_validation;
+mod remote_tls;
+mod render_frame;
 mod security;
 mod settings;
 mod source_format;
@@ -50,20 +55,6 @@ fn set_update_shutdown_approval(approval: State<'_, ShutdownApproval>, approved:
 fn complete_shutdown(app: AppHandle, approval: State<'_, ShutdownApproval>) {
     approval.0.store(true, Ordering::SeqCst);
     app.exit(0);
-}
-
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AssetDropPosition {
-    x: f64,
-    y: f64,
-}
-
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AssetDropPayload {
-    grants: Vec<store::AssetDropGrant>,
-    position: AssetDropPosition,
 }
 
 #[tauri::command]
@@ -151,14 +142,36 @@ fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         .build()
 }
 
+/// The log plugin defaults to TRACE, and the HTML parser used to sanitize rendered
+/// Markdown (html5ever) emits one TRACE record per token. Formatting and writing every one
+/// of them (logcat on Android, stdout and a log file on desktop) made rendering large
+/// documents take minutes. Keep the app at Info (Debug in debug builds) and silence the
+/// parser crates below Warn.
+fn app_log_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    use tauri_plugin_log::log::LevelFilter;
+    let app_level = if cfg!(debug_assertions) {
+        LevelFilter::Debug
+    } else {
+        LevelFilter::Info
+    };
+    tauri_plugin_log::Builder::new()
+        .level(app_level)
+        .level_for("html5ever", LevelFilter::Warn)
+        .level_for("markup5ever", LevelFilter::Warn)
+        .level_for("selectors", LevelFilter::Warn)
+        .level_for("notify", LevelFilter::Info)
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
     // The single-instance plugin must be initialized before later plugins.
     // Desktop only: a phone has exactly one activity per app.
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-        let paths = argv
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+        // Relative arguments belong to the second instance's directory.
+        let paths = store::resolve_launch_args(std::path::Path::new(&cwd), argv)
             .into_iter()
             .filter(|arg| !arg.starts_with('-'))
             .collect::<Vec<_>>();
@@ -172,7 +185,7 @@ pub fn run() {
     }));
     let builder = builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_log::Builder::new().build())
+        .plugin(app_log_plugin())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init());
     // Mobile pickers return content URIs; the fs plugin is registered only so
@@ -186,7 +199,9 @@ pub fn run() {
     // "Open with" / "Share to": the Kotlin half forwards intent references,
     // Rust imports them (see mobile_intents.rs).
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(mobile_intents::init());
+    let builder = builder
+        .plugin(mobile_intents::init())
+        .plugin(mobile_chrome::init());
     // The signed Tauri updater and window-state restoration are desktop
     // features; mobile updates come from the store.
     #[cfg(desktop)]
@@ -208,6 +223,7 @@ pub fn run() {
         .manage(store::initial_state())
         .manage(ShutdownApproval::default())
         .manage(settings::SettingsStore::default())
+        .manage(reading_state::ReadingStateStore::default())
         .register_asynchronous_uri_scheme_protocol(
             "markdown-media",
             |context, request, responder| {
@@ -226,24 +242,8 @@ pub fn run() {
             }
         })
         .on_webview_event(|webview, event| {
-            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) =
-                event
-            {
-                let state = webview.state::<store::SharedState>();
-                let grants = store::issue_asset_drop_grants(state.inner(), paths.clone());
-                log_result(
-                    webview.emit(
-                        "asset-drop",
-                        AssetDropPayload {
-                            grants,
-                            position: AssetDropPosition {
-                                x: position.x,
-                                y: position.y,
-                            },
-                        },
-                    ),
-                    "emit asset-drop",
-                );
+            if let tauri::WebviewEvent::DragDrop(drag) = event {
+                drag_open::on_drag_drop(webview, drag);
             }
         })
         .setup(|app| {
@@ -255,6 +255,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             startup_paths,
+            mobile_chrome::set_system_chrome,
+            mobile_chrome::set_immersive,
             reference_validation::validate_reference_edit,
             complete_shutdown,
             set_update_shutdown_approval,
@@ -268,6 +270,16 @@ pub fn run() {
             settings::set_app_setting,
             settings::get_recent_documents,
             settings::set_recent_documents,
+            settings::get_pinned_documents,
+            settings::set_document_pinned,
+            store::pin_workspace_document,
+            store::reopen_last_workspace,
+            store::resume_last_document,
+            settings::set_resume_document,
+            reading_state::get_reading_state,
+            reading_state::set_reading_state,
+            reading_state::touch_reading_state,
+            reading_state::get_opened_times,
             store::pick_markdown_path,
             store::pick_workspace_path,
             store::pick_import_path,

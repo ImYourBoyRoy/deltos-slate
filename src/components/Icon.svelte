@@ -64,7 +64,16 @@
     arrowUp: 'M12 19V5M6 11l6-6 6 6',
     arrowDown: 'M12 5v14M6 13l6 6 6-6',
     minus: 'M5 12h14',
+    star: 'M12 4.5l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7z',
+    sort: 'M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3',
     recent: 'M12 20a8 8 0 100-16 8 8 0 000 16zM12 8v4.2l2.8 1.8',
+    // Desktop chrome: external links, success toasts, panel edge handles.
+    external: 'M14 5h5v5M19 5l-8 8M17.5 14v4a1.5 1.5 0 01-1.5 1.5H6A1.5 1.5 0 014.5 18V8A1.5 1.5 0 016 6.5h4',
+    checkCircle: 'M12 20a8 8 0 100-16 8 8 0 000 16zM8.5 12.2l2.5 2.5 4.5-5',
+    sidebarLeft: 'M4.5 5.5h15v13h-15zM9.5 5.5v13',
+    sidebarRight: 'M4.5 5.5h15v13h-15zM14.5 5.5v13',
+    fullscreen: 'M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15',
+    fullscreenExit: 'M9 4.5V9H4.5M19.5 9H15V4.5M15 19.5V15h4.5M4.5 15H9v4.5',
   } as const;
   export type IconName = keyof typeof ICONS;
 </script>

@@ -106,7 +106,9 @@ pub struct RenderedSource {
 #[serde(rename_all = "camelCase")]
 pub struct RenderedBlock {
     pub map_id: String,
-    pub html: String,
+    /// Byte range of this block's HTML inside the rendered `html`.
+    pub html_start: usize,
+    pub html_end: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +119,12 @@ pub struct FileNode {
     pub relative_path: String,
     pub is_directory: bool,
     pub children: Vec<FileNode>,
+    /// Last-modified time of a file, in seconds since the Unix epoch (folders: none).
+    #[serde(default)]
+    pub modified: Option<u64>,
+    /// Size of a file in bytes (folders: none).
+    #[serde(default)]
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

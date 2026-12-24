@@ -1,8 +1,13 @@
-/* In-app update banner. */
+/* In-app update banner: a slim information strip under the toolbar. Left-aligned
+   message, one primary action, a quiet "Later". */
 @layer components {
-  .update-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 13px; border-block-end: 1px solid var(--border); background: var(--panel-2); }
-  .update-banner p { margin: 0; color: var(--muted); font-size: .6875rem; }
-  .update-banner strong { color: var(--heading); }
-  .update-banner-actions { display: flex; gap: 8px; flex-shrink: 0; }
-  .update-banner-actions .primary-button, .update-banner-actions .secondary-button { padding: 5px 10px; font-size: .6875rem; }
+  .update-banner { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 12px 6px 16px; border-block-end: 1px solid var(--border); background: var(--accent-wash); animation: chrome-fade var(--dur-slow, 200ms) var(--ease-out, ease-out); }
+  .update-banner-icon { display: grid; flex: none; place-items: center; color: var(--accent-strong); }
+  .update-banner p { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--text); font-size: .8125rem; }
+  .update-banner strong { color: var(--heading); font-weight: 600; }
+  .update-banner-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .update-banner-actions .primary-button { min-height: var(--ctl-h); padding: 0 12px; font-size: .8125rem; }
+  .text-button { display: inline-flex; align-items: center; min-height: var(--ctl-h); padding: 0 10px; border: 0; border-radius: var(--ctl-radius); color: var(--muted); background: transparent; font-size: .8125rem; cursor: pointer; }
+  .text-button:hover { color: var(--text); background: var(--hover); }
+  @media (prefers-reduced-motion: reduce) { .update-banner { animation: none; } }
 }

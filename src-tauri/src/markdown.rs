@@ -142,10 +142,15 @@ fn render_with_context(
         "html_block",
         "html_layout_table",
     ];
+    // The block path builds `html` by concatenating the fragments in order, so
+    // each block is a byte range of it; the IPC frame sends ranges, not copies.
+    let mut html_offset = 0;
     let blocks = block_cache
         .fragments
         .iter()
         .filter_map(|fragment| {
+            let html_start = html_offset;
+            html_offset += fragment.html.len();
             let map_id = root_block_kinds
                 .iter()
                 .find_map(|kind| {
@@ -156,13 +161,18 @@ fn render_with_context(
                 .to_owned();
             Some(RenderedBlock {
                 map_id,
-                html: fragment.html.clone(),
+                html_start,
+                html_end: html_offset,
             })
         })
         .collect();
 
     let mut headings = Vec::new();
     let mut used_slugs = HashSet::new();
+    // Next duplicate suffix to try per base slug. Every smaller suffix is
+    // already taken, so resuming there keeps repeated headings linear
+    // instead of rescanning `base-2`, `base-3`, ... for each duplicate.
+    let mut next_suffix: HashMap<String, usize> = HashMap::new();
     let mut heading_bases = HashSet::new();
     let mut links = Vec::new();
     let mut issues = Vec::new();
@@ -180,7 +190,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "heading",
@@ -193,10 +203,15 @@ fn render_with_context(
                     ));
                 }
                 let mut slug = base.clone();
-                let mut suffix = 1;
-                while !used_slugs.insert(slug.clone()) {
-                    suffix += 1;
-                    slug = format!("{base}-{suffix}");
+                if !used_slugs.insert(slug.clone()) {
+                    let suffix = next_suffix.entry(base.clone()).or_insert(1);
+                    loop {
+                        *suffix += 1;
+                        slug = format!("{base}-{suffix}");
+                        if used_slugs.insert(slug.clone()) {
+                            break;
+                        }
+                    }
                 }
                 headings.push(Heading {
                     level: heading.level,
@@ -217,7 +232,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "blockquote",
@@ -238,7 +253,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "link",
@@ -253,7 +268,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "link",
@@ -284,7 +299,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "image",
@@ -299,7 +314,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "image",
@@ -315,7 +330,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "image",
@@ -336,7 +351,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "details",
@@ -358,7 +373,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "html_inline",
@@ -382,7 +397,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "code_block",
@@ -403,7 +418,7 @@ fn render_with_context(
                     issues.push(issue_for_node(
                         source,
                         &source_line_starts,
-                        &source_map,
+                        &span_lookup,
                         node,
                         IssueDraft {
                             kind: "code_block",
@@ -485,20 +500,16 @@ fn map_id_for_node<'a>(
 fn issue_for_node<'a>(
     source: &str,
     line_starts: &[usize],
-    source_map: &SourceMap,
+    span_lookup: &SpanLookup<'_>,
     node: &'a comrak::nodes::AstNode<'a>,
     draft: IssueDraft<'_>,
 ) -> Issue {
     let value = node.data.borrow().value.clone();
     let sourcepos = node.data.borrow().sourcepos;
     let range = node_range(source, line_starts, node, &value, sourcepos);
-    let mapped = range.and_then(|(start, end)| {
-        source_map.spans.iter().find(|span| {
-            span.kind == draft.kind
-                && span.source_byte_start == start
-                && span.source_byte_end == end
-        })
-    });
+    // Hash lookup of the first span with this kind and range; scanning the
+    // whole map per issue made documents with many issues quadratic.
+    let mapped = range.and_then(|(start, end)| span_lookup.get(&(draft.kind, start, end)));
     Issue {
         code: draft.code.to_owned(),
         severity: draft.severity.to_owned(),
@@ -508,7 +519,7 @@ fn issue_for_node<'a>(
         title: draft.title.to_owned(),
         detail: draft.detail,
         learn_more: None,
-        map_id: mapped.map(|span| span.map_id.clone()),
+        map_id: mapped.map(|map_id| (*map_id).to_owned()),
         source_byte_start: range.map(|(start, _)| start),
         source_byte_end: range.map(|(_, end)| end),
     }
@@ -705,6 +716,9 @@ pub fn lint_local_references(
         .unwrap_or_else(|| {
             fs::canonicalize(document_dir).unwrap_or_else(|_| document_dir.to_path_buf())
         });
+    // Resolve the document directory once, not once per link and image.
+    let canonical_document_dir =
+        fs::canonicalize(document_dir).unwrap_or_else(|_| document_dir.to_path_buf());
     for span in &source_map.spans {
         let (kind, key, missing_code, missing_title) = match span.kind.as_str() {
             "image" => (
@@ -764,7 +778,7 @@ pub fn lint_local_references(
             workspace_root.join(relative_target.replace('/', std::path::MAIN_SEPARATOR_STR))
         } else {
             if is_absolute_local_path(target)
-                || !relative_path_within_root(document_dir, &root, target)
+                || !relative_path_within_root(&canonical_document_dir, &root, target)
             {
                 issues.push(issue_for_span(
                     span,
@@ -867,9 +881,9 @@ fn relative_path_escapes(target: &str) -> bool {
     false
 }
 
+/// `base` must already be canonical (see `lint_local_references`).
 fn relative_path_within_root(base: &Path, root: &Path, target: &str) -> bool {
-    let base = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
-    let mut current = base;
+    let mut current = base.to_path_buf();
     for component in Path::new(&target.replace('/', std::path::MAIN_SEPARATOR_STR)).components() {
         match component {
             std::path::Component::Normal(value) => current.push(value),
@@ -1044,7 +1058,7 @@ fn supported_fence(info: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1440,7 +1454,9 @@ mod tests {
                 .iter()
                 .any(|span| span.map_id == block.map_id)
         }));
-        assert!(rendered.blocks.iter().all(|block| !block.html.is_empty()));
+        assert!(rendered.blocks.iter().all(|block| {
+            block.html_start < block.html_end && block.html_end <= rendered.html.len()
+        }));
     }
 
     #[test]
@@ -1744,5 +1760,381 @@ mod tests {
                 .collect::<HashSet<_>>(),
             HashSet::from(["github.asset-recommended", "app.asset-import-limit"])
         );
+    }
+
+    /// Regression corpus for the Comrak 1.x source-position contract. Every
+    /// fixture exercises a byte/line-ending edge where `sourcepos` columns are
+    /// translated to byte offsets. The corpus was diffed against Comrak 0.56.0
+    /// when 1.4.0 was adopted: the only differences were corrections (list
+    /// items no longer end at `line:0`, and a missing ragged-row table cell is
+    /// now zero-length instead of covering the row's closing pipe).
+    const OFFSET_CORPUS: &[(&str, &str)] = &[
+        (
+            "crlf",
+            "# Title\r\n\r\nPara one\r\ncontinues here\r\n\r\n- a\r\n- b\r\n  - c\r\n\r\n```rs\r\nfn x() {}\r\n```\r\n",
+        ),
+        (
+            "tabs",
+            "-\titem\n\t- nested\n\n>\tquote\n\n\tcode block\n\tmore\n\n- a\n\t- b\n\t\t- c\n",
+        ),
+        (
+            "emoji",
+            "# Héllo 😀 wörld\n\nText **bold 😀** and *it* `code é` [link](http://x.y \"t\") ![img](a.png)\n\n| a | b |\n|---|---|\n| 😀 | é |\n\n# 日本語 テスト\n\n段落 **太字** です。\n",
+        ),
+        (
+            "tables",
+            "| a | b | c |\n|:--|:-:|--:|\n| 1 |  | 3 |\n| 4 | 5 |\n| p | q | r | s |\n\nnext\n",
+        ),
+        (
+            "footnotes",
+            "Text[^1] and[^n].\n\n[^1]: First note\n    continued\n\n[^n]: Second\n",
+        ),
+        (
+            "math",
+            "Inline $a+b$ and $$x^2$$ and $`y`$.\n\n$$\nE=mc^2\n$$\n\n```math\nz\n```\n",
+        ),
+        (
+            "nested lists",
+            "1. one\n   - a\n     - b\n2. two\n\n   para in item\n3. [ ] task\n4. [x] done\n\n* x\n\n  * y\n",
+        ),
+        (
+            "front matter",
+            "---\ntitle: x\ntags: [a]\n---\n\n# After\n\ntext\n",
+        ),
+        (
+            "front matter crlf",
+            "---\r\ntitle: x\r\n---\r\n\r\n# After\r\n",
+        ),
+        (
+            "html blocks",
+            "<div align=\"center\">\n  <img src=\"a.png\">\n</div>\n\npara <b>x</b> y\n\n<details>\n<summary>S</summary>\n\nbody\n\n</details>\n\n<!-- c -->\n",
+        ),
+        (
+            "alerts",
+            "> [!NOTE]\n> hello\n> there\n\n> [!warning]\n> w\n",
+        ),
+        (
+            "setext and breaks",
+            "Setext\n======\n\nSub\n---\n\n***\n\nhard  \nbreak\\\nbreak2\n\n~~del~~ ==hi== <http://auto.link> www.x.com\n",
+        ),
+        ("lone cr", "# a\r\rb\rc\r"),
+        (
+            "list at eof crlf",
+            "1. a\r\n2. b\r\n   - [ ] c\r\n   - [x] d",
+        ),
+        ("bom", "\u{feff}# Title\n\ntext\n"),
+        ("no trailing newline", "a\n\nb"),
+        (
+            "quoted list code",
+            "> - a\n>   ```\n>   code\n>   ```\n> text\n",
+        ),
+    ];
+
+    #[test]
+    fn comrak_offset_corpus_spans_stay_inside_the_source_and_on_boundaries() {
+        for (name, source) in OFFSET_CORPUS {
+            let rendered = render(source, "extended");
+            assert!(!rendered.source_map.spans.is_empty(), "{name}");
+            let mut ids = HashSet::new();
+            for span in &rendered.source_map.spans {
+                let (start, end) = (span.source_byte_start, span.source_byte_end);
+                let label = format!("{name}: {} {start}..{end}", span.kind);
+                assert!(ids.insert(&span.map_id), "{label}: duplicate id");
+                assert!(start <= end && end <= source.len(), "{label}");
+                assert!(
+                    source.is_char_boundary(start) && source.is_char_boundary(end),
+                    "{label}: not on a char boundary"
+                );
+                // A span may never split a CRLF pair: that would make a
+                // source-authoritative patch corrupt the line ending.
+                let bytes = source.as_bytes();
+                for edge in [start, end] {
+                    assert!(
+                        !(edge > 0
+                            && edge < bytes.len()
+                            && bytes[edge - 1] == b'\r'
+                            && bytes[edge] == b'\n'),
+                        "{label}: splits a CRLF pair"
+                    );
+                }
+                // Only the virtual cell Comrak synthesizes for a short table
+                // row may be empty.
+                if start == end {
+                    assert_eq!(span.kind, "table_cell", "{label}: empty span");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn comrak_offset_corpus_block_spans_begin_with_their_markup() {
+        for (name, source) in OFFSET_CORPUS {
+            let rendered = render(source, "extended");
+            for span in &rendered.source_map.spans {
+                let text = &source[span.source_byte_start..span.source_byte_end];
+                let label = format!("{name}: {} {:?}", span.kind, text);
+                match span.kind.as_str() {
+                    "heading" => {
+                        let trimmed = text.trim_start_matches([' ', '\u{feff}']);
+                        let setext = text.contains('\n') || text.contains('\r');
+                        assert!(trimmed.starts_with('#') || setext, "{label}");
+                    }
+                    "list_item" | "task_item" => {
+                        let marker = text.trim_start_matches([' ', '\t']);
+                        assert!(
+                            marker.starts_with(['-', '*', '+'])
+                                || marker.starts_with(|c: char| c.is_ascii_digit()),
+                            "{label}"
+                        );
+                        // The old `line:0` end must never leak a trailing
+                        // line ending into an item span.
+                        assert!(!text.ends_with(['\n', '\r']), "{label}");
+                    }
+                    "code_block" => {
+                        let first = text.trim_start_matches([' ', '\t']);
+                        assert!(
+                            first.starts_with("```")
+                                || first.starts_with("~~~")
+                                || text.starts_with("    ")
+                                || text.starts_with('\t'),
+                            "{label}"
+                        );
+                    }
+                    "table" => assert!(text.trim_start().starts_with('|'), "{label}"),
+                    "front_matter" => assert!(text.starts_with("---"), "{label}"),
+                    "blockquote" | "alert" => {
+                        assert!(text.trim_start().starts_with('>'), "{label}")
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn comrak_ragged_table_rows_produce_zero_length_virtual_cells_not_pipe_spans() {
+        let source = "| a | b |\n|---|---|\n| x |\n";
+        let rendered = render(source, "github");
+        let cells: Vec<&str> = rendered
+            .source_map
+            .spans
+            .iter()
+            .filter(|span| span.kind == "table_cell")
+            .map(|span| &source[span.source_byte_start..span.source_byte_end])
+            .collect();
+        assert_eq!(cells.len(), 4, "{cells:?}");
+        assert!(cells.contains(&""), "{cells:?}");
+        // No cell may swallow the row's closing pipe on its own.
+        assert!(!cells.contains(&"|"), "{cells:?}");
+    }
+
+    #[test]
+    fn comrak_offset_corpus_incremental_render_matches_cold_render() {
+        // Build a document above the incremental threshold from the corpus so
+        // every construct is a cached block, then edit one block and compare
+        // the warmed result with a cold render, including the source map.
+        // Footnotes, front matter, raw HTML, and the front-matter-free GitHub
+        // profile's alert quirks force whole-document rendering by design, so
+        // those fixtures are excluded here and covered by the span tests.
+        let mut original = String::new();
+        while original.len() < crate::markdown_incremental::INCREMENTAL_RENDER_MIN_BYTES + 1024 {
+            for (name, fixture) in OFFSET_CORPUS {
+                if matches!(
+                    *name,
+                    "footnotes" | "front matter" | "front matter crlf" | "html blocks" | "bom"
+                ) {
+                    continue;
+                }
+                original.push_str(fixture);
+                original.push_str("\n\n");
+            }
+        }
+        // The first render is whole-document (it is on the open path); the
+        // second seeds the per-block fragments that later edits reuse.
+        let opened = render_for_file_with_target_cached(
+            &original,
+            "github",
+            Some("doc.md"),
+            DEFAULT_COMPATIBILITY_TARGET,
+            None,
+        );
+        assert_eq!(opened.render_strategy, RenderStrategy::Full);
+        let first = render_for_file_with_target_cached(
+            &original,
+            "github",
+            Some("doc.md"),
+            DEFAULT_COMPATIBILITY_TARGET,
+            Some(&opened.block_cache),
+        );
+        assert_eq!(first.render_strategy, RenderStrategy::BlockCold);
+        let marker = original.find("Para one").expect("fixture text");
+        for (index, edited) in [
+            format!(
+                "{}Edited 😀 paragraph{}",
+                &original[..marker],
+                &original[marker + "Para one".len()..]
+            ),
+            // A line-count change invalidates later blocks (their sourcepos
+            // moves), so edit near the end to keep earlier blocks reusable.
+            {
+                let at = original.rfind("continues here").expect("fixture text");
+                format!(
+                    "{}continues\r\nhere{}",
+                    &original[..at],
+                    &original[at + "continues here".len()..]
+                )
+            },
+            original.replacen("# Title", "## Title", 1),
+            format!("{original}\n\ntrailing 日本語"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let warm = render_for_file_with_target_cached(
+                &edited,
+                "github",
+                Some("doc.md"),
+                DEFAULT_COMPATIBILITY_TARGET,
+                Some(&first.block_cache),
+            );
+            let cold = render_for_file_with_target_cached(
+                &edited,
+                "github",
+                Some("doc.md"),
+                DEFAULT_COMPATIBILITY_TARGET,
+                None,
+            );
+            if index < 3 {
+                // Same block count: unchanged fragments must be reused.
+                assert_eq!(
+                    warm.render_strategy,
+                    RenderStrategy::Incremental,
+                    "edit {index}"
+                );
+            }
+            assert_eq!(warm.html, cold.html);
+            assert!(warm.source_map.spans == cold.source_map.spans);
+            // Every streamed block must point at a span the map really has.
+            assert!(!warm.blocks.is_empty());
+            assert!(warm.blocks.iter().all(|block| {
+                block.html_start < block.html_end
+                    && block.html_end <= warm.html.len()
+                    && warm
+                        .source_map
+                        .spans
+                        .iter()
+                        .any(|span| span.map_id == block.map_id)
+            }));
+        }
+    }
+
+    /// Deterministic mixed-content document of roughly `target_bytes`: unique
+    /// and repeated headings, long paragraphs, nested lists, tables, fenced
+    /// code (known and unknown languages), links and alt-less images.
+    pub(crate) fn scale_document(target_bytes: usize, eol: &str) -> String {
+        let mut out = String::with_capacity(target_bytes + 4096);
+        let mut index = 0_usize;
+        while out.len() < target_bytes {
+            let chunk = match index % 6 {
+                0 => format!("## Section {index}\n\nA long paragraph with *emphasis*, `code`, a [link](docs/page-{index}.md) and an ![](img/{index}.png) image. {}\n", "Lorem ipsum dolor sit amet. ".repeat(8)),
+                1 => "### Notes\n\n- item one\n  - nested item\n    - deeper item\n- item two with **bold**\n- [ ] task\n".to_owned(),
+                2 => "| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n| 7 | 8 | 9 |\n".to_owned(),
+                3 => format!("```rust\nfn f{index}() {{ println!(\"x\"); }}\n```\n\n```zzz\nunknown language {index}\n```\n"),
+                4 => format!("> quoted block {index}\n\n1. ordered\n2. list\n\nSetext {index}\n===\n"),
+                _ => format!("Plain paragraph {index} with a footnote[^{index}] and $x^2$ math.\n\n[^{index}]: note text\n"),
+            };
+            out.push_str(&chunk);
+            out.push('\n');
+            index += 1;
+        }
+        if eol == "\r\n" {
+            out.replace('\n', "\r\n")
+        } else {
+            out
+        }
+    }
+
+    #[test]
+    #[ignore = "scale benchmark; run with --ignored --nocapture"]
+    fn scale_benchmark() {
+        for (mb, eol) in [(1, "\n"), (1, "\r\n"), (5, "\n")] {
+            let source = scale_document(mb * 1024 * 1024, eol);
+            let started = std::time::Instant::now();
+            let rendered = render_for_file_with_target(&source, "github", Some("big.md"), "none");
+            let render_time = started.elapsed();
+            // The source map and HTML are what cross the IPC boundary.
+            let map_kib =
+                serde_json::to_string(&rendered.source_map).map_or(0, |json| json.len() / 1024);
+            eprintln!(
+                "SCALE {mb} MiB eol={eol:?}: bytes={} render={render_time:?} spans={} issues={} source_map_json={map_kib} KiB html={} KiB",
+                source.len(),
+                rendered.source_map.spans.len(),
+                rendered.issues.len(),
+                rendered.html.len() / 1024,
+            );
+        }
+    }
+
+    #[test]
+    fn many_issues_and_repeated_headings_render_in_roughly_linear_time() {
+        // 30k alt-less images raise 30k issues, and 20k identical headings
+        // need 20k unique anchors. Both used to scan quadratically (the issue
+        // map-id lookup walked every span; heading suffixes were retried from
+        // `-2` each time), taking minutes. Linear work finishes in seconds
+        // even in an unoptimized build, so the bound has wide headroom.
+        let mut source = String::new();
+        for index in 0..30_000 {
+            source.push_str(&format!("![](img/{index}.png)\n\n"));
+        }
+        for _ in 0..20_000 {
+            source.push_str("## Same\n\n");
+        }
+        let started = std::time::Instant::now();
+        let rendered = render_for_file_with_target(&source, "github", None, "none");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(30),
+            "render took {elapsed:?}; a quadratic path has returned"
+        );
+
+        let missing_alt: Vec<_> = rendered
+            .issues
+            .iter()
+            .filter(|issue| issue.code == "image.missing-alt")
+            .collect();
+        assert_eq!(missing_alt.len(), 30_000);
+        let image_ids: std::collections::HashSet<_> = rendered
+            .source_map
+            .spans
+            .iter()
+            .filter(|span| span.kind == "image")
+            .map(|span| span.map_id.as_str())
+            .collect();
+        assert!(missing_alt.iter().all(|issue| {
+            issue
+                .map_id
+                .as_deref()
+                .is_some_and(|id| image_ids.contains(id))
+        }));
+
+        assert_eq!(rendered.headings.len(), 20_000);
+        assert_eq!(rendered.headings[0].slug, "same");
+        assert_eq!(rendered.headings[1].slug, "same-2");
+        assert_eq!(rendered.headings[19_999].slug, "same-20000");
+        let unique: std::collections::HashSet<_> = rendered
+            .headings
+            .iter()
+            .map(|heading| &heading.slug)
+            .collect();
+        assert_eq!(unique.len(), 20_000);
+    }
+
+    #[test]
+    fn duplicate_heading_slugs_skip_suffixes_that_are_already_taken() {
+        // A literal "A 2" heading already owns `a-2`; the duplicate "A" must
+        // move on to `a-3`, and a later duplicate of "A 2" gets `a-2-2`.
+        let rendered = render("# A\n\n# A 2\n\n# A\n\n# A\n\n# A 2\n", "github");
+        let slugs: Vec<_> = rendered.headings.iter().map(|h| h.slug.as_str()).collect();
+        assert_eq!(slugs, ["a", "a-2", "a-3", "a-4", "a-2-2"]);
     }
 }

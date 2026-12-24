@@ -28,4 +28,18 @@ describe('MarkdownEditor (runes)', () => {
     await rerender({ findMatches: [{ from: 0, to: 5 }], activeFindMatch: { from: 0, to: 5 }, externalSourceSelection: { from: 6, to: 10 } });
     await waitFor(() => expect(container.querySelector('.cm-line')).toBeTruthy());
   });
+
+  it('paints a mirror selection from the other pane without taking focus, then clears it', async () => {
+    const { container, rerender } = render(MarkdownEditor, { props: { source: 'alpha beta gamma', autofocus: false } });
+    await waitFor(() => expect(container.querySelector('.cm-content')).toBeTruthy(), { timeout: 5000 });
+    await rerender({ mirrorSelection: { from: 6, to: 10 } });
+    await waitFor(() => expect(container.querySelector('.cm-mirror-selection')).toBeTruthy());
+    expect([...container.querySelectorAll('.cm-mirror-selection')].map((mark) => mark.textContent).join('')).toBe('beta');
+    expect(container.querySelector('.cm-editor')?.classList.contains('cm-has-mirror')).toBe(true);
+    expect(container.querySelector('.cm-editor')?.classList.contains('cm-focused')).toBe(false);
+    expect(document.activeElement?.closest('.cm-editor')).toBeNull();
+    await rerender({ mirrorSelection: null });
+    await waitFor(() => expect(container.querySelector('.cm-mirror-selection')).toBeNull());
+    expect(container.querySelector('.cm-editor')?.classList.contains('cm-has-mirror')).toBe(false);
+  });
 });

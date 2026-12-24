@@ -46,10 +46,16 @@
     align-items: center;
     height: var(--edit-bar);
   }
+  /* The row scrolls, and says so by ending on a partly visible button (the usual
+     toolbar peek) instead of fading out, which only ever left an unreadable sliver of
+     an icon. The bar is a size container so the visible width can be rounded to whole
+     44px buttons plus 28px of the next one; without round() the row simply clips. */
+  :root[data-layout='compact'] .phone-bar,
+  :root[data-layout='short'] .phone-bar { container-type: inline-size; }
   :root[data-layout='compact'] .phone-scroll,
   :root[data-layout='short'] .phone-scroll {
     display: flex;
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     align-items: center;
     min-width: 0;
     height: 100%;
@@ -58,12 +64,16 @@
     overscroll-behavior-x: contain;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    /* Trailing fade: the clipped last button says "this row scrolls". The padding keeps
-       the final button clear of the fade once scrolled to the end. */
-    padding-inline: 4px 24px;
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
-    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    padding-inline: 4px;
+    /* 100cqw minus the pinned group (More + Save + padding) and the 4px lead-in. */
+    max-width: calc(100cqw - 96px);
+    /* Lead-in 4px + divider 9px + whole 44px buttons + a 30px peek of the next one: the row ends
+       on a button that is clearly cut, so it reads as scrollable rather than as a stray glyph. */
+    max-width: calc(4px + 9px + 30px + round(down, calc(100cqw - 96px - 43px), 44px));
   }
+  /* Whatever width is left over sits between the scrolling row and the pinned group. */
+  :root[data-layout='compact'] .phone-pinned,
+  :root[data-layout='short'] .phone-pinned { margin-inline-start: auto; }
   :root[data-layout='compact'] .phone-scroll::-webkit-scrollbar,
   :root[data-layout='short'] .phone-scroll::-webkit-scrollbar { display: none; }
 
@@ -377,21 +387,46 @@
     :root[data-layout='short'] .edit-form > :is(.edit-form-error, .edit-form-confirm) { grid-column: 1 / -1; }
   }
 
-  /* ---------- Reader focus: a quiet 48px app bar ---------- */
+  /* ---------- Full-screen reader: a translucent overlay, never part of the layout ----------
+   * The app shell is the containing block, so the bar floats over the page (the text never
+   * moves when it appears or hides) and clears the status-bar / cutout inset. */
   :root[data-layout='compact'] .reader-fullscreen-bar-phone,
   :root[data-layout='short'] .reader-fullscreen-bar-phone {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
+    z-index: 20;
+    display: block;
+    box-sizing: border-box;
+    min-height: 0;
+    padding-block-start: var(--safe-top, 0px);
+    padding-block-end: 0;
+    padding-inline-start: var(--safe-left, 0px);
+    padding-inline-end: var(--safe-right, 0px);
+    border-block-end: 1px solid var(--border);
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .18);
+    backdrop-filter: blur(10px);
+    transition: opacity 160ms ease-out, transform 160ms ease-out, visibility 0s linear 0s;
+  }
+  :root[data-layout='compact'] .reader-fullscreen-bar-phone.is-hidden,
+  :root[data-layout='short'] .reader-fullscreen-bar-phone.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(-8px);
+    transition: opacity 160ms ease-out, transform 160ms ease-out, visibility 0s linear 160ms;
+  }
+  :root[data-layout='compact'] .reader-fullscreen-row,
+  :root[data-layout='short'] .reader-fullscreen-row {
     display: flex;
-    flex-wrap: nowrap;
     align-items: center;
     gap: 0;
-    height: 48px;
-    min-height: 48px;
+    min-height: 56px;
     padding: 0 4px;
-    border-block-end: 1px solid var(--border);
-    background: var(--panel);
   }
-  :root[data-layout='compact'] .reader-fullscreen-bar-phone button,
-  :root[data-layout='short'] .reader-fullscreen-bar-phone button {
+  :root[data-layout='compact'] .reader-fullscreen-bar-phone button:not(.reading-quick-step, .reading-quick-more),
+  :root[data-layout='short'] .reader-fullscreen-bar-phone button:not(.reading-quick-step, .reading-quick-more) {
     display: grid;
     flex: 0 0 48px;
     place-items: center;
@@ -399,31 +434,56 @@
     height: 48px;
     padding: 0;
     border: 0;
-    border-radius: 12px;
+    border-radius: 50%;
     color: var(--text);
     background: transparent;
     cursor: pointer;
   }
+  :root[data-layout='compact'] .reader-fullscreen-bar-phone button:disabled { opacity: .38; }
   :root[data-layout='compact'] .reader-fullscreen-bar-phone button:active,
   :root[data-layout='short'] .reader-fullscreen-bar-phone button:active { background: var(--hover); }
-  :root[data-layout='compact'] .reader-fullscreen-bar-phone button[aria-pressed='true'],
-  :root[data-layout='short'] .reader-fullscreen-bar-phone button[aria-pressed='true'] { color: var(--accent-strong); }
+  :root[data-layout='compact'] .reader-fullscreen-bar-phone button[aria-expanded='true'],
+  :root[data-layout='short'] .reader-fullscreen-bar-phone button[aria-expanded='true'] { color: var(--accent-strong); }
   :root[data-layout='compact'] .reader-fullscreen-bar-phone button:focus-visible,
   :root[data-layout='short'] .reader-fullscreen-bar-phone button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  :root[data-layout='compact'] .reader-fullscreen-text,
+  :root[data-layout='short'] .reader-fullscreen-text { font-size: 1rem; font-weight: 600; }
   :root[data-layout='compact'] .reader-fullscreen-doc,
   :root[data-layout='short'] .reader-fullscreen-doc {
+    display: flex;
     flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
     min-width: 0;
-    overflow: hidden;
     padding-inline: 4px 8px;
+  }
+  :root[data-layout='compact'] .reader-fullscreen-doc strong,
+  :root[data-layout='short'] .reader-fullscreen-doc strong {
+    overflow: hidden;
     color: var(--heading);
-    font-size: 1.0625rem;
+    font-size: 1rem;
     font-weight: 600;
-    line-height: 1.5rem;
+    line-height: 1.4;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  :root[data-layout='compact'] .reader-fullscreen-progress,
+  :root[data-layout='short'] .reader-fullscreen-progress {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: .75rem;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :root[data-layout='compact'] .reader-fullscreen-tune,
+  :root[data-layout='short'] .reader-fullscreen-tune { padding: 0 12px 8px; border-block-start: 1px solid var(--border); }
+  /* The page itself fills the screen: nothing but the document (and the progress hairline). */
+  :root[data-layout='compact'] .app-shell.reader-fullscreen,
+  :root[data-layout='short'] .app-shell.reader-fullscreen { background: var(--app-bg); }
   @media (prefers-reduced-motion: reduce) {
+    :root[data-layout='compact'] .reader-fullscreen-bar-phone,
+    :root[data-layout='short'] .reader-fullscreen-bar-phone { transition: none; }
     :root[data-layout='compact'] .phone-btn,
     :root[data-layout='short'] .phone-btn { transition: none; }
   }
@@ -436,7 +496,7 @@
 
 /* ---------- Source editor ---------- */
 :root[data-layout='compact'] .cm-editor,
-:root[data-layout='short'] .cm-editor { font-size: .9375rem; line-height: 1.6; }
+:root[data-layout='short'] .cm-editor { font-size: calc(var(--reader-size, 1rem) * .9375); line-height: 1.6; }
 :root[data-layout='compact'] .cm-scroller { padding-block: 12px 40px; padding-inline: 16px; }
 :root[data-layout='short'] .cm-scroller { padding-block: 8px 32px; padding-inline: 8px 16px; }
 /* Portrait is narrow: line numbers go, the text gets the full width. Landscape keeps a slim gutter. */
@@ -450,6 +510,9 @@
 :root[data-layout='short'] .cm-cursor { border-left-width: 2px; border-left-color: var(--accent-strong); }
 :root[data-layout='compact'] .cm-activeLine,
 :root[data-layout='short'] .cm-activeLine { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+/* Raw is read-only until editing starts: no caret line, no I-beam. */
+:root[data-layout='compact'] .cm-content:not([contenteditable='true']) .cm-activeLine,
+:root[data-layout='short'] .cm-content:not([contenteditable='true']) .cm-activeLine { background: transparent; }
 /* A focus ring around the whole editing surface is noise on a touch screen. */
 :root[data-layout='compact'] .cm-content:focus-visible,
 :root[data-layout='short'] .cm-content:focus-visible { outline: 0; }

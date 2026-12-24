@@ -1,5 +1,6 @@
 import { mappedRootBlockElements } from './markdown-view-dom';
 import { isMovableRootBlockKind } from './block-move';
+import { spansOfKinds } from './span-table';
 import type { SourceMap } from './types';
 
 export interface BlockControlsOptions {
@@ -28,9 +29,7 @@ export interface BlockControlsController {
 export function createBlockControls(options: BlockControlsOptions): BlockControlsController | undefined {
   const { host, sourceMap, selectedMapIds, onBlockMove, onBlockDelete } = options;
   let rootMapIds = new Set(
-    sourceMap.spans
-      .filter((span) => isMovableRootBlockKind(span.kind))
-      .map((span) => span.mapId),
+    spansOfKinds(sourceMap, isMovableRootBlockKind).map((span) => span.mapId),
   );
   let blocks = mappedRootBlockElements(host, rootMapIds);
   if (!blocks.length) return undefined;
@@ -199,20 +198,31 @@ export function createBlockControls(options: BlockControlsOptions): BlockControl
           ? [[child.dataset.blockMapId, child] as const]
           : []),
     );
+    // Read every rect first, then write every position. Interleaving a
+    // geometry read with a style write per block forces one full layout per
+    // block: quadratic in the document, and minutes for a large document.
+    const placements: Array<{ child: HTMLElement; top: string; left: string }> = [];
     mappedRootBlockElements(host, rootMapIds).forEach((block) => {
       const mapId = block.dataset.mapId;
       const child = mapId ? controlsByMapId.get(mapId) : undefined;
       if (!child) return;
       const rect = block.getBoundingClientRect();
       dropBounds.push({ block, rect });
-      // Anchor controls to the block's first line so a tall list does not
-      // make the grip appear detached from the content it moves.
-      child.style.top = `${Math.max(4, rect.top - hostRect.top + 2)}px`;
-      // Keep the control rail visually attached to the document column. The
-      // small overlap prevents a six-dot grip from reading like a stray
-      // floating control while preserving a generous pointer target.
-      child.style.left = `${Math.max(4, rect.left - hostRect.left - 46)}px`;
+      placements.push({
+        child,
+        // Anchor controls to the block's first line so a tall list does not
+        // make the grip appear detached from the content it moves.
+        top: `${Math.max(4, rect.top - hostRect.top + 2)}px`,
+        // Keep the control rail visually attached to the document column. The
+        // small overlap prevents a six-dot grip from reading like a stray
+        // floating control while preserving a generous pointer target.
+        left: `${Math.max(4, rect.left - hostRect.left - 46)}px`,
+      });
     });
+    for (const { child, top, left } of placements) {
+      child.style.top = top;
+      child.style.left = left;
+    }
     if (pointerDrag) pointerDrag.dropBounds = dropBounds;
   };
   const updateForContainingScroll = (event: Event) => {
@@ -471,9 +481,7 @@ export function createBlockControls(options: BlockControlsOptions): BlockControl
   const update = (nextSourceMap: SourceMap): boolean => {
     if (destroyed || pointerDrag) return false;
     const nextRootMapIds = new Set(
-      nextSourceMap.spans
-        .filter((span) => isMovableRootBlockKind(span.kind))
-        .map((span) => span.mapId),
+      spansOfKinds(nextSourceMap, isMovableRootBlockKind).map((span) => span.mapId),
     );
     const nextBlocks = mappedRootBlockElements(host, nextRootMapIds);
     if (nextBlocks.length !== records.length) return false;

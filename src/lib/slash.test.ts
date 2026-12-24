@@ -64,6 +64,13 @@ describe('slash commands', () => {
     expect(sourceTextIsInsideFence('Before\n~~~\ncode\n~~~\n/')).toBe(false);
   });
 
+  it('does not treat a line of inline code starting with backticks as an opening fence', () => {
+    // CommonMark forbids backticks in a backtick fence's info string.
+    expect(sourceTextIsInsideFence('```inline``` text\n/')).toBe(false);
+    expect(sourceTextIsInsideFence('~~~a`b\n/')).toBe(true);
+    expect(sourceTextIsInsideFence('```ts x\n/')).toBe(true);
+  });
+
   it('matches the line-splitting reference for every prefix without copying the prefix', () => {
     const reference = (prefix: string): boolean => {
       let fenceCharacter: string | undefined;

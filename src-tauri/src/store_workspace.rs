@@ -91,9 +91,76 @@ pub async fn open_workspace(
         prune_workspaces(&mut state);
     }
     let info = scan_and_record_tree(state.inner(), root.clone(), id.clone(), depth).await?;
+    crate::settings::remember_workspace(&app, &root).await;
     queue_workspace_index(&app, state.inner(), &id)?;
-    watch_workspace(&app, state.inner(), &id, &root)?;
+    // Live refresh is an enhancement: when the OS cannot watch the folder
+    // (inotify limits, network volumes) the workspace still opens, and the
+    // manual refresh and save-time re-index keep it current.
+    if let Err(error) = watch_workspace(&app, state.inner(), &id, &root) {
+        log::warn!(
+            "workspace changes in {} will not be watched: {error}",
+            root.display()
+        );
+    }
     Ok(info)
+}
+
+/// Reopen the workspace the user had open last time, when that is switched on.
+/// The remembered folder is only a hint: it goes through the same validation as
+/// a picked folder, and a folder that is gone, unreachable, or no longer allowed
+/// quietly yields `None` (the welcome screen and its "Open folder" action stay).
+#[tauri::command]
+pub async fn reopen_last_workspace(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    max_depth: Option<u32>,
+) -> Result<Option<WorkspaceInfo>, CommandError> {
+    let remembered = {
+        let app = app.clone();
+        run_blocking(move || crate::settings::last_workspace_to_reopen(&app)).await?
+    };
+    let Some(root) = remembered else {
+        return Ok(None);
+    };
+    let reachable = {
+        let root = root.clone();
+        run_blocking(move || Ok(root.is_dir())).await?
+    };
+    if !reachable {
+        return Ok(None);
+    }
+    match open_workspace(app, state, root.to_string_lossy().into_owned(), max_depth).await {
+        Ok(info) => Ok(Some(info)),
+        Err(error) => {
+            log::warn!("the last workspace could not be reopened: {error}");
+            Ok(None)
+        }
+    }
+}
+
+/// Pin or unpin a Markdown file of an open workspace. The path is resolved
+/// natively inside the workspace root, like opening it, so the webview never
+/// supplies an absolute path.
+#[tauri::command]
+pub async fn pin_workspace_document(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    workspace_id: String,
+    relative_path: String,
+    pinned: bool,
+) -> Result<Vec<crate::settings::PinnedEntry>, CommandError> {
+    let workspace = workspace_record(&state, &workspace_id)?;
+    let path = security::safe_child(&workspace.root, &relative_path)?;
+    if !security::is_markdown(&path) {
+        return Err(CommandError::Message(
+            "Only Markdown documents can be pinned.".into(),
+        ));
+    }
+    run_blocking(move || {
+        let raw = crate::display_path::display_string(&path);
+        crate::settings::update_pinned(&app, &path, &raw, pinned)
+    })
+    .await
 }
 
 async fn scan_and_record_tree(
@@ -824,5 +891,35 @@ mod tests {
         assert_eq!(tree.children.len(), 1);
         assert_eq!(tree.children[0].name, "notes");
         assert_eq!(tree.children[0].children[0].name, "keep.md");
+    }
+
+    #[test]
+    fn workspace_tree_carries_file_modified_time_and_size_but_not_for_folders() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("notes")).unwrap();
+        fs::write(dir.path().join("notes/keep.md"), b"# Keep it").unwrap();
+
+        let mut count = 0;
+        let mut warnings = Vec::new();
+        let tree = build_tree(dir.path(), dir.path(), 0, 3, &mut count, &mut warnings);
+        let folder = &tree.children[0];
+        assert_eq!((folder.modified, folder.size), (None, None));
+        let file = &folder.children[0];
+        assert_eq!(file.size, Some(9));
+        let modified = file
+            .modified
+            .expect("a freshly written file has a modified time");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert!(
+            modified <= now + 5 && now - modified < 3600,
+            "{modified} vs {now}"
+        );
+        // The wire shape the webview sorts on.
+        let json = serde_json::to_value(file).unwrap();
+        assert_eq!(json["size"], 9);
+        assert!(json["modified"].is_u64());
     }
 }

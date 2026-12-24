@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { decodeOpenedDocumentFrame, decodeRenderedSourceFrame, isFrameBuffer } from './rendered-frame';
+import { spanTableFor } from './span-table';
 import type {
   AssetResult,
   ConsolidateAssetsResult,
@@ -32,8 +34,40 @@ export function validateReferenceEdit(source: string, edit: { occurrenceFrom: nu
   return invoke<boolean>('validate_reference_edit', { source, edit });
 }
 
+/**
+ * Native render commands answer with one binary `MDRF` frame (see
+ * rendered-frame.ts). A plain object is accepted too: simulated IPC in browser
+ * fixtures and older native builds hand back JSON-shaped values, and those
+ * keep working through the same call sites.
+ */
+function openedFrom(result: unknown): OpenedDocument {
+  return isFrameBuffer(result) ? decodeOpenedDocumentFrame(result) : result as OpenedDocument;
+}
+
+function renderedFrom(result: unknown): RenderedSource {
+  return isFrameBuffer(result) ? decodeRenderedSourceFrame(result) : result as RenderedSource;
+}
+
+/** Only link and image spans matter to the native reference lint; send just those. */
+function referenceSpans(sourceMap: SourceMap) {
+  const table = spanTableFor(sourceMap);
+  const spans = [];
+  for (const kind of ['link', 'image']) {
+    for (const index of table.indicesOfKind(kind)) {
+      const span = table.spanAt(index);
+      spans.push({ mapId: span.mapId, kind: span.kind, sourceByteStart: span.sourceByteStart, sourceByteEnd: span.sourceByteEnd, attrs: span.attrs });
+    }
+  }
+  return spans;
+}
+
 export function lintDocumentReferences(documentId: string, sourceMap: SourceMap, profile: string, compatibilityTarget: CompatibilityTarget) {
-  return invoke<Issue[]>('lint_document_references', { documentId, sourceMap, profile, compatibilityTarget });
+  return invoke<Issue[]>('lint_document_references', {
+    documentId,
+    sourceMap: { version: sourceMap.version, sourceHash: sourceMap.sourceHash, spans: referenceSpans(sourceMap) },
+    profile,
+    compatibilityTarget,
+  });
 }
 
 export function pickMarkdownPath() {
@@ -64,24 +98,34 @@ export function issueRecentDocumentGrant(path: string) {
   return invoke<PathGrant | null>('issue_recent_document_grant', { path });
 }
 
+/** Phones: the grant for the document the reader was in before the app process ended, or null. */
+export function resumeLastDocumentGrant() {
+  return invoke<PathGrant | null>('resume_last_document');
+}
+
+/** Point "resume on launch" at a remembered document, or clear it (the reader closed the last one). */
+export function setResumeDocument(path: string | null) {
+  return invoke<void>('set_resume_document', { path });
+}
+
 export function openDocumentGrant(token: string, profile = 'github', compatibilityTarget: CompatibilityTarget = 'githubReadme') {
-  return invoke<OpenedDocument>('open_document_grant', { token, profile, compatibilityTarget });
+  return invoke<ArrayBuffer | OpenedDocument>('open_document_grant', { token, profile, compatibilityTarget }).then(openedFrom);
 }
 
 export function createUntitledDocument(profile = 'github', compatibilityTarget: CompatibilityTarget = 'githubReadme') {
-  return invoke<OpenedDocument>('create_untitled_document', { profile, compatibilityTarget });
+  return invoke<ArrayBuffer | OpenedDocument>('create_untitled_document', { profile, compatibilityTarget }).then(openedFrom);
 }
 
 export function readDocument(documentId: string, profile = 'github', compatibilityTarget: CompatibilityTarget = 'githubReadme') {
-  return invoke<OpenedDocument>('read_document', { documentId, profile, compatibilityTarget });
+  return invoke<ArrayBuffer | OpenedDocument>('read_document', { documentId, profile, compatibilityTarget }).then(openedFrom);
 }
 
 export function openWorkspaceDocument(workspaceId: string, relativePath: string, profile = 'github', compatibilityTarget: CompatibilityTarget = 'githubReadme') {
-  return invoke<OpenedDocument>('open_workspace_document', { workspaceId, relativePath, profile, compatibilityTarget });
+  return invoke<ArrayBuffer | OpenedDocument>('open_workspace_document', { workspaceId, relativePath, profile, compatibilityTarget }).then(openedFrom);
 }
 
 export function openDocumentLink(documentId: string, target: string, profile = 'github', compatibilityTarget: CompatibilityTarget = 'githubReadme') {
-  return invoke<OpenedDocument>('open_document_link', { documentId, target, profile, compatibilityTarget });
+  return invoke<ArrayBuffer | OpenedDocument>('open_document_link', { documentId, target, profile, compatibilityTarget }).then(openedFrom);
 }
 
 export interface RenderSourceOptions {
@@ -96,13 +140,13 @@ export function renderSource(
   compatibilityTarget: CompatibilityTarget = 'githubReadme',
   options?: RenderSourceOptions,
 ) {
-  return invoke<RenderedSource>('render_source', {
+  return invoke<ArrayBuffer | RenderedSource>('render_source', {
     source,
     profile,
     documentId,
     compatibilityTarget,
     skipFilesystemLint: options?.skipFilesystemLint ?? false,
-  });
+  }).then(renderedFrom);
 }
 
 export function saveDocument(documentId: string, expectedRevision: string, source: string) {
@@ -166,7 +210,7 @@ export function readRecovery(documentId: string) {
 }
 
 export function restoreRecovery(documentId: string, profile = 'github', compatibilityTarget: CompatibilityTarget = 'githubReadme') {
-  return invoke<OpenedDocument>('restore_recovery', { documentId, profile, compatibilityTarget });
+  return invoke<ArrayBuffer | OpenedDocument>('restore_recovery', { documentId, profile, compatibilityTarget }).then(openedFrom);
 }
 
 export function discardRecovery(documentId: string) {
@@ -174,7 +218,7 @@ export function discardRecovery(documentId: string) {
 }
 
 export function saveDocumentAs(documentId: string, pathGrant: string, source: string, profile = 'github', compatibilityTarget: CompatibilityTarget = 'githubReadme') {
-  return invoke<OpenedDocument>('save_document_as', { documentId, pathGrant, source, profile, compatibilityTarget });
+  return invoke<ArrayBuffer | OpenedDocument>('save_document_as', { documentId, pathGrant, source, profile, compatibilityTarget }).then(openedFrom);
 }
 
 export function closeDocument(documentId: string) {
@@ -339,4 +383,24 @@ export function setRecentDocuments(paths: readonly string[]) {
 export function onAppEvent<T>(name: string, handler: (payload: T) => void): Promise<UnlistenFn> {
   if (!isTauri) return Promise.resolve(() => undefined);
   return listen<T>(name, (event) => handler(event.payload));
+}
+
+let lastWindowTitle: string | undefined;
+
+/**
+ * Show `title` in the native window title bar and taskbar (desktop only; the capability is
+ * `core:window:allow-set-title` in capabilities/default.json). Unchanged titles are skipped, the
+ * page title follows for browsers and previews, and a failure never disturbs the document.
+ */
+export async function setWindowTitle(title: string): Promise<void> {
+  if (title === lastWindowTitle) return;
+  lastWindowTitle = title;
+  document.title = title;
+  if (!isTauri) return;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().setTitle(title);
+  } catch {
+    // The title is a courtesy; a window API that is unavailable (mobile) must not surface as an error.
+  }
 }

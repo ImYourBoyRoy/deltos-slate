@@ -88,7 +88,8 @@ export function shortcutsOf(command: AppCommand): readonly string[] {
   return typeof command.shortcut === 'string' ? [command.shortcut] : command.shortcut;
 }
 
-export type PaletteEntry = readonly [title: string, run: () => void];
+/** A palette row: title, action, and the display label of its first shortcut (empty when it has none). */
+export type PaletteEntry = readonly [title: string, run: () => void, shortcut?: string];
 
 export interface CommandRegistry {
   readonly commands: readonly AppCommand[];
@@ -100,7 +101,7 @@ export interface CommandRegistry {
   /** Keyboard bridge: run the first enabled command bound to the event. */
   runKey(event: KeyboardEvent): AppCommand | undefined;
   /** Palette rows (in registration order) filtered by a case-insensitive title match. */
-  paletteEntries(query?: string): PaletteEntry[];
+  paletteEntries(query?: string, mac?: boolean): PaletteEntry[];
   /** Display label for a command accelerator. */
   shortcutLabel(id: string, mac: boolean, index?: number): string;
 }
@@ -143,11 +144,14 @@ export function createCommandRegistry(commands: readonly AppCommand[]): CommandR
       }
       return undefined;
     },
-    paletteEntries(query = '') {
+    paletteEntries(query = '', mac = false) {
       const needle = query.toLowerCase();
       return commands
         .filter((command) => command.palette && command.title.toLowerCase().includes(needle))
-        .map((command): PaletteEntry => [command.title, () => { run(command.id, { source: 'palette' }); }]);
+        .map((command): PaletteEntry => {
+          const first = shortcutsOf(command)[0];
+          return [command.title, () => { run(command.id, { source: 'palette' }); }, first ? formatShortcut(first, mac) : ''];
+        });
     },
     shortcutLabel(id, mac, index = 0) {
       const shortcut = shortcutsOf(byId.get(id) ?? { id, title: '', run: () => undefined })[index];

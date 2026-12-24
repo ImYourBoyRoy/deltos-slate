@@ -1,3 +1,5 @@
+import { runSteps, runStepsSliced, type Pace, type Steps } from './cooperative';
+import { spanTableFor } from './span-table';
 import type { Issue, IssueFix, MarkdownProfile, SourceMap } from './types';
 
 // Native filesystem codes plus the generic warning they refine.
@@ -11,6 +13,7 @@ const filesystemCodes = new Set([
 
 const localDiagnosticPrefix = 'markdown.';
 const encoder = new TextEncoder();
+const MAX_LOCAL_ISSUES = 100;
 
 function slugForHeading(text: string): string {
   return text
@@ -21,23 +24,62 @@ function slugForHeading(text: string): string {
     .replace(/\s+/g, '-') || 'section';
 }
 
-function mapIdForRange(source: string, sourceMap: SourceMap | undefined, from: number, to: number): string | undefined {
-  if (!sourceMap || sourceMap.version !== 1 || !sourceMap.spans.length) return undefined;
-  const start = encoder.encode(source.slice(0, from)).byteLength;
-  const end = encoder.encode(source.slice(0, Math.max(from + 1, to))).byteLength;
-  return sourceMap.spans
-    .filter((span) => span.sourceByteStart <= start && span.sourceByteEnd >= end)
-    .sort((left, right) => (left.sourceByteEnd - left.sourceByteStart) - (right.sourceByteEnd - right.sourceByteStart))[0]
-    ?.mapId;
+/**
+ * UTF-16 offset -> UTF-8 byte offset for mostly ascending queries: encodes only
+ * the text since the previous query instead of the whole prefix each time.
+ */
+class ByteOffsets {
+  #index = 0;
+  #bytes = 0;
+  constructor(private readonly source: string) {}
+
+  at(offset: number): number {
+    if (offset < this.#index) {
+      this.#index = 0;
+      this.#bytes = 0;
+    }
+    // Never split a surrogate pair: back up to the pair's first unit.
+    let end = Math.min(offset, this.source.length);
+    const unit = this.source.charCodeAt(end - 1);
+    if (end > this.#index && unit >= 0xd800 && unit <= 0xdbff) end -= 1;
+    if (end > this.#index) {
+      this.#bytes += encoder.encode(this.source.slice(this.#index, end)).byteLength;
+      this.#index = end;
+    }
+    if (offset > this.#index) {
+      return this.#bytes + encoder.encode(this.source.slice(this.#index, offset)).byteLength;
+    }
+    return this.#bytes;
+  }
 }
 
-function lineNumber(source: string, offset: number): number {
-  return source.slice(0, offset).split(/\r\n|\r|\n/).length;
+/** The smallest mapped span containing the byte range; no span objects are built. */
+function mapIdForByteRange(sourceMap: SourceMap | undefined, start: number, end: number): string | undefined {
+  if (!sourceMap || sourceMap.version !== 1) return undefined;
+  const table = spanTableFor(sourceMap);
+  let best = -1;
+  let bestLength = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < table.length; index += 1) {
+    if (table.startAt(index) > start) continue;
+    if (table.endAt(index) < end) continue;
+    const length = table.endAt(index) - table.startAt(index);
+    if (length < bestLength) {
+      best = index;
+      bestLength = length;
+    }
+  }
+  return best < 0 ? undefined : table.idAt(best);
+}
+
+interface IssueContext {
+  source: string;
+  sourceMap: SourceMap | undefined;
+  bytes: ByteOffsets;
 }
 
 function issueFor(
-  source: string,
-  sourceMap: SourceMap | undefined,
+  context: IssueContext,
+  line: number,
   code: string,
   severity: 'error' | 'warning' | 'info',
   title: string,
@@ -46,45 +88,62 @@ function issueFor(
   to: number,
   fix?: IssueFix,
 ): Issue {
-  const line = lineNumber(source, from);
+  const { source, sourceMap, bytes } = context;
+  const start = bytes.at(from);
+  const end = bytes.at(Math.max(from + 1, to));
   return {
     code: `${localDiagnosticPrefix}${code}.${line}`,
     severity,
     scope: 'general',
     title,
     detail: `Line ${line}: ${detail}`,
-    mapId: mapIdForRange(source, sourceMap, from, to),
-    sourceByteStart: encoder.encode(source.slice(0, from)).byteLength,
-    sourceByteEnd: encoder.encode(source.slice(0, Math.max(from, to))).byteLength,
+    mapId: mapIdForByteRange(sourceMap, start, end),
+    sourceByteStart: start,
+    sourceByteEnd: bytes.at(Math.max(from, to)),
     fix: fix && sourceMap?.sourceHash ? { ...fix, sourceHash: sourceMap.sourceHash } : fix,
   };
 }
 
-function sourceLines(source: string): Array<{ text: string; from: number; to: number }> {
-  const lines: Array<{ text: string; from: number; to: number }> = [];
+/** Lazily yields each source line; a document-sized line array is never built. */
+function* sourceLines(source: string): Generator<{ text: string; from: number; to: number }> {
   let from = 0;
   for (const match of source.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)) {
     const full = match[0];
     if (!full && from >= source.length) break;
     const text = full.replace(/\r\n|\r|\n$/, '');
-    lines.push({ text, from, to: from + text.length });
+    yield { text, from, to: from + text.length };
     from += full.length;
     if (!full.length) break;
   }
-  return lines;
 }
 
-/** Fast, local Markdown diagnostics that never rewrite or normalize source. */
-export function analyzeMarkdown(source: string, _profile: MarkdownProfile, sourceMap?: SourceMap): Issue[] {
-  const issues: Issue[] = [];
+/** Lines scanned between cooperative yield points. */
+const LINES_PER_STEP = 128;
+
+type IssueArgs = Parameters<typeof issueFor> extends [IssueContext, ...infer Rest] ? Rest : never;
+
+/**
+ * Fast, local Markdown diagnostics that never rewrite or normalize source, as a
+ * cooperative computation (see cooperative.ts): the line scan yields every
+ * LINES_PER_STEP lines and each reported issue (which costs a source-map
+ * lookup) is built in its own step.
+ */
+export function* analyzeMarkdownSteps(source: string, _profile: MarkdownProfile, sourceMap?: SourceMap): Steps<Issue[]> {
+  const pending: IssueArgs[] = [];
   const headings = new Set<string>();
   const references = new Set<string>();
   let openFence: { character: '`' | '~'; length: number; from: number } | undefined;
-  const push = (issue: Issue) => {
-    if (issues.length < 100) issues.push(issue);
+  const context: IssueContext = { source, sourceMap, bytes: new ByteOffsets(source) };
+  // Diagnostics past the cap are never built: each one costs a source-map lookup.
+  const add = (...args: IssueArgs) => {
+    if (pending.length < MAX_LOCAL_ISSUES) pending.push(args);
   };
 
+  let lineIndex = -1;
   for (const line of sourceLines(source)) {
+    lineIndex += 1;
+    if (lineIndex > 0 && lineIndex % LINES_PER_STEP === 0) yield;
+    const lineNo = lineIndex + 1;
     const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.text);
     if (fence) {
       const [, fenceRun = '', fenceInfo = ''] = fence;
@@ -104,7 +163,7 @@ export function analyzeMarkdown(source: string, _profile: MarkdownProfile, sourc
     if (heading) {
       const slug = slugForHeading(heading[2] ?? '');
       if (headings.has(slug)) {
-        push(issueFor(source, sourceMap, 'heading-duplicate', 'warning', 'Duplicate heading anchor', `“${slug}” is already used; links may resolve to the wrong section.`, line.from, line.to));
+        add(lineNo, 'heading-duplicate', 'warning', 'Duplicate heading anchor', `“${slug}” is already used; links may resolve to the wrong section.`, line.from, line.to);
       }
       headings.add(slug);
     }
@@ -114,28 +173,27 @@ export function analyzeMarkdown(source: string, _profile: MarkdownProfile, sourc
       const referenceLabel = (reference[1] ?? '').trim();
       const label = referenceLabel.toLowerCase();
       if (references.has(label)) {
-        push(issueFor(source, sourceMap, 'reference-duplicate', 'warning', 'Duplicate reference definition', `The reference label “${referenceLabel}” is defined more than once.`, line.from, line.to));
+        add(lineNo, 'reference-duplicate', 'warning', 'Duplicate reference definition', `The reference label “${referenceLabel}” is defined more than once.`, line.from, line.to);
       }
       references.add(label);
     }
 
     if (/!\[\]\(\s*[^)]+\)/.test(line.text) || /<img\b[^>]*\balt\s*=\s*["']\s*["']/i.test(line.text)) {
-      push(issueFor(source, sourceMap, 'image-empty-alt', 'warning', 'Image needs alternative text', 'Add a concise alt description, or use an empty alt only when the image is purely decorative.', line.from, line.to));
+      add(lineNo, 'image-empty-alt', 'warning', 'Image needs alternative text', 'Add a concise alt description, or use an empty alt only when the image is purely decorative.', line.from, line.to);
     }
     if (/\[[^\]\r\n]+\]\(\s*\)/.test(line.text)) {
-      push(issueFor(source, sourceMap, 'link-empty-target', 'error', 'Link has no destination', 'Add a document-relative path, heading anchor, or approved URL before publishing.', line.from, line.to));
+      add(lineNo, 'link-empty-target', 'error', 'Link has no destination', 'Add a document-relative path, heading anchor, or approved URL before publishing.', line.from, line.to);
     }
     if (/<[a-z][^>]*\son[a-z]+\s*=/i.test(line.text)) {
-      push(issueFor(source, sourceMap, 'raw-event-handler', 'warning', 'Inline event handler is not portable', 'Move behavior out of Markdown; sanitized renderers commonly remove inline event handlers.', line.from, line.to));
+      add(lineNo, 'raw-event-handler', 'warning', 'Inline event handler is not portable', 'Move behavior out of Markdown; sanitized renderers commonly remove inline event handlers.', line.from, line.to);
     }
   }
 
   if (openFence) {
     const lineEnding = source.includes('\r\n') ? '\r\n' : source.includes('\r') ? '\r' : '\n';
     const closingFence = `${source.endsWith('\n') || source.endsWith('\r') ? '' : lineEnding}${openFence.character.repeat(openFence.length)}`;
-    push(issueFor(
-      source,
-      sourceMap,
+    add(
+      source.slice(0, openFence.from).split(/\r\n|\r|\n/).length,
       'fence-unclosed',
       'error',
       'Code fence is not closed',
@@ -149,9 +207,29 @@ export function analyzeMarkdown(source: string, _profile: MarkdownProfile, sourc
         replacement: closingFence,
         expected: '',
       },
-    ));
+    );
+  }
+  const issues: Issue[] = [];
+  for (const args of pending) {
+    issues.push(issueFor(context, ...args));
+    yield;
   }
   return issues;
+}
+
+export function analyzeMarkdown(source: string, profile: MarkdownProfile, sourceMap?: SourceMap): Issue[] {
+  return runSteps(analyzeMarkdownSteps(source, profile, sourceMap));
+}
+
+/** Time-sliced analysis; `undefined` when `isCurrent()` turned false while yielding. */
+export function analyzeMarkdownAsync(
+  source: string,
+  profile: MarkdownProfile,
+  sourceMap: SourceMap | undefined,
+  pace: Pace,
+  isCurrent: () => boolean,
+): Promise<Issue[] | undefined> {
+  return runStepsSliced(analyzeMarkdownSteps(source, profile, sourceMap), pace, isCurrent);
 }
 
 /** Apply a diagnostic fix only while its expected source range is still current. */

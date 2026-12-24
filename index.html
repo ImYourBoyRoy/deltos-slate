@@ -1,15 +1,36 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="system">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#0d1117" />
+    <meta name="theme-color" content="#111214" />
     <meta name="description" content="A local-first cross-platform Markdown desktop reader and editor for documentation, notes, and AI-assisted workflows." />
     <link rel="icon" type="image/png" href="/markdown-desktop.png" />
     <title>Markdown Desktop</title>
+    <!-- Sets <html data-theme> and the --reader-* variables from the localStorage mirror before first paint. -->
+    <script src="/theme-boot.js"></script>
+    <style>
+      /* Startup splash: the themed background (resolved by the bundled CSS, with a dark fallback for
+         the dev server) plus the app mark after a beat. It fades out ~200ms once the app has mounted
+         into #app. The :has() rules sit behind @supports so an engine without it never shows a splash
+         it cannot dismiss. */
+      html { background: var(--app-bg, #111214); }
+      #boot-splash { display: none; }
+      @supports selector(body:has(#app > *)) {
+        #boot-splash { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: var(--app-bg, #111214); pointer-events: none; opacity: 1; transition: opacity 200ms ease, visibility 0s linear 200ms; }
+        #boot-splash img { width: 72px; height: 72px; opacity: 0; animation: boot-splash-mark 240ms ease 320ms forwards; }
+        body:has(#app > *) #boot-splash { opacity: 0; visibility: hidden; }
+        @keyframes boot-splash-mark { to { opacity: .9; } }
+        @media (prefers-reduced-motion: reduce) {
+          #boot-splash, #boot-splash img { transition: none; animation: none; }
+          #boot-splash img { opacity: .9; }
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="app"></div>
+    <div id="boot-splash" aria-hidden="true"><img src="/markdown-desktop.png" alt="" width="72" height="72" decoding="async" /></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

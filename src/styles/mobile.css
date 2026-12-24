@@ -70,8 +70,8 @@
   :root[data-layout='short'] .app-shell {
     background: linear-gradient(to bottom, var(--panel) 0, var(--panel) var(--safe-top), transparent var(--safe-top));
   }
-  :root[data-layout='compact'] .app-shell:has(> .bottom-bar:not(.no-document)),
-  :root[data-layout='short'] .app-shell:has(> .bottom-bar:not(.no-document)) {
+  :root[data-layout='compact'] .app-shell:has(> .ribbon),
+  :root[data-layout='short'] .app-shell:has(> .ribbon) {
     background: linear-gradient(to bottom, var(--panel) 0, var(--panel) var(--safe-top), transparent var(--safe-top), transparent calc(100% - var(--safe-bottom)), var(--panel) calc(100% - var(--safe-bottom)));
   }
 
@@ -87,10 +87,54 @@
     height: 100dvh;
   }
 
-  :root[data-layout='compact'] button,
-  :root[data-layout='short'] button,
-  :root[data-layout='compact'] [role='tab'],
-  :root[data-layout='short'] [role='tab'] {
+  /* Landscape: the display cutout and gesture insets at the sides take the bar tone too,
+     so the app bar, the document and the formatting bar do not end in a beige strip. */
+  :root[data-layout='short'] .app-shell {
+    background:
+      linear-gradient(to right, var(--panel) var(--safe-left), transparent var(--safe-left), transparent calc(100% - var(--safe-right)), var(--panel) calc(100% - var(--safe-right))),
+      linear-gradient(to bottom, var(--panel) 0, var(--panel) var(--safe-top), transparent var(--safe-top));
+    background-color: var(--app-bg);
+  }
+  /* The docked formatting bar is the last row: the gesture strip under it takes its tone. */
+  :root[data-layout='short'] .app-shell:has(> .ribbon) {
+    background:
+      linear-gradient(to right, var(--panel) var(--safe-left), transparent var(--safe-left), transparent calc(100% - var(--safe-right)), var(--panel) calc(100% - var(--safe-right))),
+      linear-gradient(to bottom, var(--panel) 0, var(--panel) var(--safe-top), transparent var(--safe-top), transparent calc(100% - var(--safe-bottom)), var(--panel) calc(100% - var(--safe-bottom)));
+    background-color: var(--app-bg);
+  }
+
+  /* Soft keyboard. An edge-to-edge Android WebView does not resize the layout viewport
+     (src/lib/layout-policy.ts, keyboardInsetFor), so the shell is shortened by hand to
+     the visible height: the formatting bar then rides on top of the keyboard and only
+     the document gives up height. The system gesture bar is under the keyboard, so the
+     bottom safe-area padding goes too, and the (empty) bottom bar anchor collapses. */
+  :root[data-layout='compact'][data-keyboard='open'] .app-shell,
+  :root[data-layout='short'][data-keyboard='open'] .app-shell {
+    height: calc(100dvh - var(--keyboard-inset, 0px));
+    padding-block-end: 0;
+    background:
+      linear-gradient(to right, var(--panel) var(--safe-left), transparent var(--safe-left), transparent calc(100% - var(--safe-right)), var(--panel) calc(100% - var(--safe-right))),
+      linear-gradient(to bottom, var(--panel) 0, var(--panel) var(--safe-top), transparent var(--safe-top));
+    background-color: var(--app-bg);
+  }
+  :root[data-layout='compact'][data-keyboard='open'] .app-shell > .bottom-bar,
+  :root[data-layout='short'][data-keyboard='open'] .app-shell > .bottom-bar {
+    flex-basis: 0;
+    height: 0;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+  }
+  /* Landscape with a keyboard leaves ~200px: the app bar gives way to the document. */
+  :root[data-layout='short'][data-keyboard='open'] .app-shell > .phone-toolbar { display: none; }
+  /* Landscape + keyboard leaves ~3 lines of document: the advisory strip gives its row back too. */
+  :root[data-layout='short'][data-keyboard='open'] .document-issues { display: none; }
+
+  /* No blue flash on tap anywhere: every control already has its own pressed state. */
+  :root[data-layout='compact'],
+  :root[data-layout='short'],
+  :root[data-layout='compact'] *,
+  :root[data-layout='short'] * {
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -98,7 +142,9 @@
   :root[data-layout='compact'] .welcome-hints,
   :root[data-layout='short'] .welcome-hints,
   :root[data-layout='compact'] .command-trigger kbd,
-  :root[data-layout='short'] .command-trigger kbd {
+  :root[data-layout='short'] .command-trigger kbd,
+  :root[data-layout='compact'] .palette-footer,
+  :root[data-layout='short'] .palette-footer {
     display: none;
   }
 

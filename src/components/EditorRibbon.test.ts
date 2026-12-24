@@ -3,6 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { layout } from '../lib/layout-policy.svelte';
 import EditorRibbon from './EditorRibbon.svelte';
 
+const openMore = async () => {
+  await fireEvent.click(screen.getByRole('button', { name: 'More' }));
+  return screen.getByRole('group', { name: 'More formatting and insert options' });
+};
+
 describe('EditorRibbon visual editing controls', () => {
   it('exposes an explicit Done action only while visual editing is active', async () => {
     const onDoneEditing = vi.fn();
@@ -36,7 +41,7 @@ describe('EditorRibbon visual editing controls', () => {
       },
     });
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Block' }));
+    await openMore();
     const language = screen.getByRole('textbox', { name: 'Code fence language' }) as HTMLInputElement;
     const apply = screen.getByRole('button', { name: 'Apply language' }) as HTMLButtonElement;
     expect(language.disabled).toBe(true);
@@ -47,8 +52,8 @@ describe('EditorRibbon visual editing controls', () => {
     expect((screen.getByRole('textbox', { name: 'Code fence language' }) as HTMLInputElement).disabled).toBe(false);
   });
 
-  it('keeps every ribbon section directly visible and keyboard navigable', async () => {
-    render(EditorRibbon, {
+  it('renders one slim toolbar row: icon buttons, no tabs, no uppercase group labels', () => {
+    const { container } = render(EditorRibbon, {
       props: {
         editing: true,
         selection: { from: 0, to: 0 },
@@ -57,15 +62,84 @@ describe('EditorRibbon visual editing controls', () => {
       },
     });
 
-    expect(screen.queryByText('Tabs')).toBeNull();
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent))
-      .toEqual(['Home', 'Insert', 'Layout', 'Block', 'Review']);
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    expect(container.querySelector('.ribbon-tabs, .ribbon-tabbar, .ribbon-context, .ribbon-label, .format-glyph')).toBeNull();
+    const toolbar = screen.getByRole('toolbar', { name: 'Markdown formatting' });
+    for (const name of ['Undo', 'Redo', 'Bold', 'Italic', 'Strikethrough', 'Inline code', 'Bullets', 'Numbers', 'Task', 'Quote', 'Link', 'Image', 'Table']) {
+      const button = screen.getByRole('button', { name }) as HTMLButtonElement;
+      expect(toolbar.contains(button), name).toBe(true);
+      // Icon-only buttons carry an SVG icon, a tooltip and an accessible name.
+      expect(button.querySelector('svg.icon'), name).toBeTruthy();
+      expect(button.getAttribute('title'), name).toBeTruthy();
+    }
+    expect(screen.getByRole('combobox', { name: 'Heading level' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+  });
 
-    await fireEvent.keyDown(screen.getByRole('tab', { name: 'Home' }), { key: 'ArrowRight' });
-    expect(screen.getByRole('tab', { name: 'Insert' }).getAttribute('aria-selected')).toBe('true');
+  it('keeps every ribbon command reachable: the row plus the More popover, grouped', async () => {
+    const props = { editing: true, selection: { from: 0, to: 0 }, onApply: vi.fn(), onSave: vi.fn(), onFind: vi.fn(), onIssues: vi.fn(), onToggleSource: vi.fn() };
+    render(EditorRibbon, { props });
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Review' }));
-    expect(screen.getByRole('tab', { name: 'Review' }).getAttribute('aria-selected')).toBe('true');
+    const popover = await openMore();
+    expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-expanded')).toBe('true');
+    expect([...popover.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['Text', 'Insert', 'View']);
+    const names = [...popover.querySelectorAll('button')].map((button) => button.textContent?.trim() ?? '');
+    for (const name of ['Underline', 'Subscript', 'Superscript', 'Clear inline formatting', 'Code block', 'Rule', 'Table of contents', 'Footnote',
+      'Mermaid', 'Media', 'Math', 'Alert', 'Details', 'Show / hide source', 'Find in document', 'Open Issues']) {
+      expect(names.some((label) => label.startsWith(name)), name).toBe(true);
+    }
+
+    await fireEvent.click(screen.getByRole('button', { name: /^Find in document/ }));
+    expect(props.onFind).toHaveBeenCalledTimes(1);
+    // A command closes the popover so its result is visible.
+    expect(screen.queryByRole('group', { name: 'More formatting and insert options' })).toBeNull();
+  });
+
+  it('closes the popover with Escape and returns focus to More; arrow keys walk the toolbar', async () => {
+    render(EditorRibbon, { props: { editing: true, selection: { from: 0, to: 0 }, onApply: vi.fn(), onSave: vi.fn() } });
+
+    const more = screen.getByRole('button', { name: 'More' });
+    more.focus();
+    const popover = await openMore();
+    await fireEvent.keyDown(popover, { key: 'Escape' });
+    expect(screen.queryByRole('group', { name: 'More formatting and insert options' })).toBeNull();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(more);
+
+    const bold = screen.getByRole('button', { name: 'Bold' });
+    bold.focus();
+    await fireEvent.keyDown(bold, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Italic' }));
+    await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(bold);
+  });
+
+  it('applies formatting from the row and from the popover, with pressed state', async () => {
+    const source = '**Hello** world';
+    const onApply = vi.fn();
+    render(EditorRibbon, { props: { editing: true, source, selection: { from: 2, to: 7 }, onApply, onSave: vi.fn() } });
+
+    expect(screen.getByRole('button', { name: 'Bold' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Italic' }).getAttribute('aria-pressed')).toBe('false');
+    await fireEvent.click(screen.getByRole('button', { name: 'Italic' }));
+    const patch = onApply.mock.calls.at(-1)?.[0] as (value: string) => { source: string };
+    expect(patch(source).source).toContain('*');
+
+    await openMore();
+    await fireEvent.click(screen.getByRole('button', { name: 'Underline' }));
+    expect(onApply).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a contextual block-options entry only for a block with properties', async () => {
+    const { rerender } = render(EditorRibbon, {
+      props: { editing: true, selection: { from: 0, to: 3 }, blockSelection: { from: 0, to: 3 }, selectedBlockKind: 'paragraph', onApply: vi.fn(), onSave: vi.fn() },
+    });
+    expect(screen.queryByRole('button', { name: /options$/ })).toBeNull();
+
+    await rerender({ selectedBlockKind: 'alert', selectedBlockAttrs: { type: 'tip' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Alert options' }));
+    expect(screen.getByRole('combobox', { name: 'Alert type' })).toBeTruthy();
   });
 
   it('does not show profile-incompatible controls as dead disabled buttons', async () => {
@@ -80,11 +154,12 @@ describe('EditorRibbon visual editing controls', () => {
     });
 
     await rerender({ profile: 'commonmarkStrict' });
-    expect(screen.queryByRole('button', { name: 'Underline' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Strikethrough' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Task' })).toBeNull();
-
-    await fireEvent.click(screen.getByRole('tab', { name: 'Insert' }));
     expect(screen.queryByRole('button', { name: 'Table' })).toBeNull();
+
+    await openMore();
+    expect(screen.queryByRole('button', { name: 'Underline' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Math' })).toBeNull();
     expect(screen.getByText('This profile uses source editing for extensions.')).toBeTruthy();
   });
@@ -106,7 +181,7 @@ describe('EditorRibbon visual editing controls', () => {
       },
     });
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Block' }));
+    await openMore();
     const width = screen.getByRole('textbox', { name: 'Image width in pixels' });
     await fireEvent.input(width, { target: { value: '640' } });
     await fireEvent.change(screen.getByRole('combobox', { name: 'Image alignment' }), { target: { value: 'center' } });
@@ -132,7 +207,7 @@ describe('EditorRibbon visual editing controls', () => {
       },
     });
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Block' }));
+    await openMore();
     expect(screen.getByRole('textbox', { name: 'Image alt text' })).toBeTruthy();
     expect(screen.getByText(/shared definition/)).toBeTruthy();
 
@@ -157,7 +232,7 @@ describe('EditorRibbon visual editing controls', () => {
       },
     });
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Insert' }));
+    await openMore();
     await fireEvent.click(screen.getByRole('button', { name: 'Media' }));
     await fireEvent.change(screen.getByRole('combobox', { name: 'Media type' }), { target: { value: 'youtube' } });
     await fireEvent.input(screen.getByRole('textbox', { name: 'Provider video URL' }), {
@@ -172,7 +247,7 @@ describe('EditorRibbon visual editing controls', () => {
 });
 
 describe('EditorRibbon one-shot focus tab', () => {
-  it('applies focusTab once, reports consumption, and lets the user switch tabs afterwards', async () => {
+  it('applies focusTab once, opens the popover at that group, and reports consumption', async () => {
     const onFocusTabConsumed = vi.fn();
     const { rerender } = render(EditorRibbon, {
       props: {
@@ -185,13 +260,13 @@ describe('EditorRibbon one-shot focus tab', () => {
       },
     });
     expect(onFocusTabConsumed).toHaveBeenCalledWith('Block');
-    expect(screen.getByRole('tab', { name: 'Block' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('group', { name: 'More formatting and insert options' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /^Block/ })).toBeTruthy();
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Home' }));
-    expect(screen.getByRole('tab', { name: 'Home' }).getAttribute('aria-selected')).toBe('true');
-    // Parent resets the one-shot request; the user's tab choice stays.
+    // Parent resets the one-shot request; the user's choice (closing) stays.
     await rerender({ focusTab: undefined });
-    expect(screen.getByRole('tab', { name: 'Home' }).getAttribute('aria-selected')).toBe('true');
+    await fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.queryByRole('group', { name: 'More formatting and insert options' })).toBeNull();
     expect(onFocusTabConsumed).toHaveBeenCalledTimes(1);
   });
 });

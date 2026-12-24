@@ -72,7 +72,7 @@ export function undersizedControls(page, roots, min = 44) {
 
 /** Static guard for mobile-shell.css: phone-scoped layered rules, nav-sheet-only unlayered rules. */
 export function auditShellStylesheet(check) {
-  const css = readFileSync(new URL('../../src/styles/mobile-shell.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = readFileSync(new URL('../../src/styles/mobile-shell.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/@keyframes[^{]+\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
   const layerEnd = css.indexOf('\n}');
   const layered = css.slice(0, layerEnd);
   const unlayered = css.slice(layerEnd + 2);
@@ -80,13 +80,49 @@ export function auditShellStylesheet(check) {
   const split = (prelude) => prelude.split(/,(?![^(]*\))/).map((part) => part.trim());
   const unscoped = preludes(layered).flatMap(split).filter((part) => !/^:root(\[data-layout='(compact|short)'\]|:is\(\[data-layout='compact'\], \[data-layout='short'\]\))/.test(part));
   check("mobile-shell.css: every layered selector is scoped to the compact/short layouts", unscoped.length === 0, unscoped.slice(0, 3).join(' | '));
-  const loose = preludes(unlayered).flatMap(split).filter((part) => !/^dialog\.app-dialog\.bottom-sheet \.(nav-sheet-|document-switcher-)/.test(part));
-  check('mobile-shell.css: unlayered rules only style nav-sheet rows inside a bottom sheet', loose.length === 0, loose.slice(0, 3).join(' | '));
+  const loose = preludes(unlayered).flatMap(split).filter((part) => !/^dialog\.app-dialog(\.bottom-sheet|\.app-menu-drawer|:is\(\.bottom-sheet, \.app-menu-drawer\)) \.(nav-sheet-|document-switcher-)/.test(part));
+  check('mobile-shell.css: unlayered rules only style nav-sheet rows inside a bottom sheet or the menu drawer', loose.length === 0, loose.slice(0, 3).join(' | '));
   check('mobile-shell.css: no !important', !/!important/.test(css));
   check('mobile-shell.css: no uppercase transforms or letter-spacing on UI text', !/text-transform:\s*uppercase/.test(css) && !/letter-spacing:\s*[.\d-]*[1-9]/.test(css));
 }
 
-const SHEET_ROWS = ['Find in document', 'Copy source', 'Export a copy', 'Export HTML', 'Focus reader', 'Compatibility report', 'Refresh preview', 'Back', 'Forward', 'Open documents', 'Files', 'Inspect', 'Open file', 'Recent', 'Settings'];
+const SHEET_ROWS = ['Open file', 'Recent', 'Quick open', 'Full screen', 'Find in document', 'Outline', 'Inspect', 'Copy source', 'Export a copy', 'Export HTML', 'Compatibility report', 'Refresh preview', 'Back', 'Forward', 'Open documents', 'Files', 'Settings'];
+
+/**
+ * A spot on the page that is plain text (not an image or control: a tap on those keeps its own meaning, and
+ * touch target adjustment would also pull a tap near an image onto the image).
+ */
+async function plainPagePoint(page, width, height) {
+  return page.evaluate(({ width, height }) => {
+    const blocked = 'img, a, button, svg, video, audio, canvas, dialog, summary, label, input, textarea, select, .cm-editor, .mermaid, .graphviz';
+    const images = [...document.querySelectorAll('.markdown-view img, .markdown-view svg, .markdown-view a')].map((element) => element.getBoundingClientRect());
+    const candidates = [...document.querySelectorAll('.markdown-view p, .markdown-view li, .markdown-view h2, .markdown-view h3')];
+    let best = null;
+    for (const element of candidates) {
+      const rect = element.getBoundingClientRect();
+      if (rect.height < 8 || rect.top < 12 || rect.bottom > height - 12 || rect.width < 80) continue;
+      const x = Math.round(rect.left + rect.width / 2);
+      const y = Math.round(rect.top + Math.min(rect.height / 2, 20));
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || hit.closest(blocked)) continue;
+      if (images.some((box) => y > box.top - 24 && y < box.bottom + 24 && x > box.left - 24 && x < box.right + 24)) continue;
+      const distance = Math.abs(y - height * 0.62);
+      if (!best || distance < best.distance) best = { x, y, distance };
+    }
+    return best ? [best.x, best.y] : [Math.round(width / 2), Math.round(height * 0.62)];
+  }, { width, height });
+}
+
+/** The hamburger opens the app menu drawer (the phone's only menu). */
+export async function openMenu(page, wait = 450) {
+  await page.getByRole('button', { name: 'Open menu', exact: true }).tap(); await settle(page, wait);
+}
+
+/** Files now lives one tap inside the app menu. */
+export async function openFilesDrawer(page, wait = 450) {
+  await openMenu(page, 350);
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Files/ }).tap(); await settle(page, wait);
+}
 
 /**
  * Document state (several documents open). `page` must already show a document in
@@ -95,7 +131,6 @@ const SHEET_ROWS = ['Find in document', 'Copy source', 'Export a copy', 'Export 
 export async function runDocumentShell({ page, tag, orientation, width, height, count, check, shot }) {
   const portrait = orientation === 'portrait';
   const barHeight = portrait ? 56 : 48;
-  const bottomHeight = portrait ? 52 : 48;
   const drawerExpected = portrait ? Math.min(0.86 * width, 360) : Math.min(0.46 * width, 380);
 
   // Startup documents open one after another; opening a document closes any drawer, so wait for all of them.
@@ -110,10 +145,10 @@ export async function runDocumentShell({ page, tag, orientation, width, height, 
   const toolbar = await rectOf(page, '.app-toolbar');
   check(`${tag}: app bar is ${barHeight}px`, near(toolbar.height, barHeight), `${toolbar.height}`);
   const bottom = await rectOf(page, '.bottom-bar');
-  check(`${tag}: bottom bar is ${bottomHeight}px`, near(bottom.height, bottomHeight), `${bottom.height}`);
-  check(`${tag}: bottom bar sits on the viewport bottom`, near(bottom.bottom, height, 1), `${bottom.bottom} vs ${height}`);
+  check(`${tag}: no bottom bar: the status anchor has no height`, near(bottom.height, 0, 0.5), `${bottom.height}`);
   const grid = await rectOf(page, '.workspace-grid');
   check(`${tag}: document area starts directly below the app bar`, near(grid.top, toolbar.bottom), `${grid.top} vs ${toolbar.bottom}`);
+  check(`${tag}: document area runs to the viewport bottom (the freed bottom-bar row)`, near(grid.bottom, height, 1), `${grid.bottom} vs ${height}`);
   const toolbarTargets = await undersizedControls(page, ['.app-toolbar'], 44);
   check(`${tag}: app bar controls are >= 44px`, toolbarTargets.count >= 4 && toolbarTargets.offenders.length === 0, JSON.stringify(toolbarTargets));
   const barRects = await page.evaluate(() => [...document.querySelectorAll('.app-toolbar button')].map((button) => button.getBoundingClientRect().toJSON()));
@@ -121,12 +156,17 @@ export async function runDocumentShell({ page, tag, orientation, width, height, 
   check(`${tag}: app bar controls stay inside the viewport`, barRects.every((rect) => rect.left >= -0.5 && rect.right <= width + 0.5), JSON.stringify(barRects));
 
   // ---- app bar content --------------------------------------------------------
-  check(`${tag}: app bar has Files, Search, Edit/Read and Menu controls`, await Promise.all([
-    page.getByRole('button', { name: 'Open files' }).count(),
+  check(`${tag}: app bar has the hamburger, Search, the Rendered/Raw toggle and Edit/Read`, await Promise.all([
+    page.getByRole('button', { name: 'Open menu', exact: true }).count(),
     page.getByRole('button', { name: 'Search or command…' }).count(),
+    page.locator('.toolbar-view').count(),
     page.locator('.toolbar-edit').count(),
-    page.getByRole('button', { name: 'Menu' }).count(),
   ]).then((counts) => counts.every((value) => value === 1)));
+  check(`${tag}: no 3-dot menu button and no separate Files button in the app bar`, (await page.locator('.toolbar-more, .toolbar-files').count()) === 0 && (await page.locator('.app-toolbar').getByRole('button', { name: /^(Menu|Open files)$/ }).count()) === 0);
+  const orderNames = await page.evaluate(() => [...document.querySelectorAll('.app-toolbar > *')].map((node) => node.className.split(' ').find((name) => /^(toolbar-menu|app-bar-title|toolbar-save|command-trigger|toolbar-view|toolbar-edit)$/.test(name)) ?? node.className));
+  check(`${tag}: app bar order is menu, title, (save), search, view toggle, edit`, orderNames.filter((name) => name !== 'toolbar-save').join('>') === 'toolbar-menu>app-bar-title>command-trigger>toolbar-view>toolbar-edit', orderNames.join('>'));
+  const viewLabel = await page.locator('.toolbar-view').getAttribute('aria-label');
+  check(`${tag}: the view toggle names the view a tap switches to`, /^Switch to (Raw|Rendered) view$/.test(viewLabel ?? ''), viewLabel ?? '');
   check(`${tag}: desktop Back/Forward/Settings buttons are not in the app bar`, (await page.locator('.app-toolbar').getByRole('button', { name: /^(Go back|Go forward|Open settings)$/ }).count()) === 0);
   const editLabel = await page.locator('.toolbar-edit').getAttribute('aria-label');
   check(`${tag}: edit toggle keeps its Read/Edit accessible name`, /^(Read — switch to reading view|Edit — switch to visual editing)$/.test(editLabel ?? ''), editLabel ?? '');
@@ -139,12 +179,8 @@ export async function runDocumentShell({ page, tag, orientation, width, height, 
   check(`${tag}: title shows how many documents are open`, title.badge === String(count), JSON.stringify(title));
   if (portrait) check(`${tag}: portrait title has a muted subtitle line`, title.subtitle !== 'none', JSON.stringify(title));
 
-  // ---- bottom bar -----------------------------------------------------------------
-  const tabNames = await page.locator('.view-switcher [role=tab]').allTextContents();
-  check(`${tag}: view switcher is ${portrait ? 'Render | Source' : 'Render | Source | Split'}`, tabNames.map((text) => text.trim()).join('|') === (portrait ? 'Render|Source' : 'Render|Source|Split'), tabNames.join('|'));
-  check(`${tag}: view switcher keeps its tablist semantics`, (await page.getByRole('tablist', { name: 'View mode' }).count()) === 1 && (await page.locator('.view-switcher [role=tab][aria-selected=true]').count()) === 1);
-  const tabSizes = await undersizedControls(page, ['.view-switcher'], 44);
-  check(`${tag}: view switcher segments are >= 44px`, tabSizes.count === (portrait ? 2 : 3) && tabSizes.offenders.length === 0, JSON.stringify(tabSizes));
+  // ---- view switching (no bottom bar) ---------------------------------------------------
+  check(`${tag}: the Render/Source tab row is gone from the page`, (await page.locator('.view-switcher, [role=tablist][aria-label="View mode"]').count()) === 0);
   const bar = await page.evaluate(() => ({
     version: [...document.querySelectorAll('.status-version, .status-meta, .status-live')].some((element) => element.getClientRects().length > 0),
     live: document.querySelector('.status-message')?.getAttribute('aria-live') ?? '',
@@ -153,7 +189,7 @@ export async function runDocumentShell({ page, tag, orientation, width, height, 
   check(`${tag}: status message stays an aria-live region`, bar.live === 'polite');
 
   // ---- Files drawer ---------------------------------------------------------------
-  await page.getByRole('button', { name: 'Open files' }).tap(); await settle(page, 450);
+  await openFilesDrawer(page);
   const left = await rectOf(page, '.left-sidebar');
   check(`${tag}: Files drawer is ~${Math.round(drawerExpected)}px wide and starts at the edge`, near(left.width, drawerExpected, 2) && near(left.left, 0, 1), JSON.stringify(left));
   check(`${tag}: Files drawer is full height (covers the app bar)`, near(left.top, 0, 1) && near(left.bottom, height, 1), JSON.stringify(left));
@@ -175,10 +211,13 @@ export async function runDocumentShell({ page, tag, orientation, width, height, 
   await shot(page, `${tag}-drawer-files`);
   await page.keyboard.press('Escape'); await settle(page, 350);
   check(`${tag}: Escape closes the Files drawer`, (await page.evaluate(() => getComputedStyle(document.querySelector('.left-sidebar')).visibility)) === 'hidden');
-  await page.getByRole('button', { name: 'Open files' }).tap(); await settle(page, 400);
-  await page.getByRole('button', { name: 'Collapse left sidebar' }).tap(); await settle(page, 350);
+  await openFilesDrawer(page, 400);
+  const closeIcon = await page.getByRole('button', { name: 'Collapse left sidebar' }).tap({ timeout: 5000 }).then(() => null, (error) => String(error.message).split('\n')[0]);
+  check(`${tag}: the Files drawer close icon can be tapped`, closeIcon === null, `${closeIcon} drawer=${await page.evaluate(() => `${getComputedStyle(document.querySelector('.left-sidebar')).visibility}/${document.documentElement.dataset.layout}`)}`);
+  if (closeIcon) await page.keyboard.press('Escape');
+  await settle(page, 350);
   check(`${tag}: the close icon closes the Files drawer`, (await page.evaluate(() => getComputedStyle(document.querySelector('.left-sidebar')).visibility)) === 'hidden');
-  await page.getByRole('button', { name: 'Open files' }).tap(); await settle(page, 400);
+  await openFilesDrawer(page, 400);
   await page.touchscreen.tap(width - 6, Math.round(height / 2)); await settle(page, 350);
   check(`${tag}: tapping the scrim closes the Files drawer`, (await page.evaluate(() => getComputedStyle(document.querySelector('.left-sidebar')).visibility)) === 'hidden');
   check(`${tag}: collapsed drawers are hidden from assistive technology (visibility: hidden)`, await page.evaluate(() => ['.left-sidebar', '.right-sidebar'].every((selector) => getComputedStyle(document.querySelector(selector)).visibility === 'hidden')));
@@ -186,41 +225,69 @@ export async function runDocumentShell({ page, tag, orientation, width, height, 
   // ---- system Back ------------------------------------------------------------------
   const guarded = () => page.evaluate(() => Boolean(history.state?.markdownDesktopOverlay));
   check(`${tag}: no history entry is held while nothing is open`, !(await guarded()));
-  await page.getByRole('button', { name: 'Open files' }).tap(); await settle(page, 400);
+  await openFilesDrawer(page, 400);
   check(`${tag}: an open drawer holds one history entry`, await guarded());
   await page.goBack(); await settle(page, 400);
   check(`${tag}: system Back closes the Files drawer and stays in the app`, (await page.evaluate(() => getComputedStyle(document.querySelector('.left-sidebar')).visibility)) === 'hidden' && await page.locator('.app-shell').count() === 1);
-  await page.getByRole('button', { name: 'Menu' }).tap(); await settle(page, 450);
+  await openMenu(page);
+  const menuGuard = await guarded();
   await page.goBack(); await settle(page, 400);
-  check(`${tag}: system Back closes the Menu sheet first`, (await page.locator('dialog[open].bottom-sheet').count()) === 0);
-  await page.getByRole('button', { name: 'Open files' }).tap(); await settle(page, 400);
+  check(`${tag}: system Back closes the app menu first`, menuGuard && (await page.locator('dialog[open].app-menu-drawer').count()) === 0 && await page.locator('.app-shell').count() === 1, `guard=${menuGuard}`);
+  await openFilesDrawer(page, 400);
   await page.keyboard.press('Escape'); await settle(page, 400);
   check(`${tag}: closing with Escape releases the unused history entry`, !(await guarded()));
 
-  // ---- Menu sheet --------------------------------------------------------------------
-  await page.getByRole('button', { name: 'Menu' }).tap(); await settle(page, 450);
+  // ---- App menu drawer ---------------------------------------------------------------
+  await openMenu(page);
   const sheet = page.getByRole('dialog', { name: 'Menu' });
-  check(`${tag}: Menu sheet opens`, await sheet.isVisible());
+  check(`${tag}: the hamburger opens the app menu drawer`, await sheet.isVisible());
   for (const name of SHEET_ROWS) {
     check(`${tag}: Menu offers "${name}"`, (await sheet.getByRole('button', { name: new RegExp(`^${name}`) }).count()) >= 1);
   }
-  const sheetBox = await rectOf(page, 'dialog.bottom-sheet');
-  check(`${tag}: Menu sheet stays inside the viewport and scrolls its body`, sheetBox.left >= -0.5 && sheetBox.right <= width + 0.5 && sheetBox.top >= -0.5 && sheetBox.bottom <= height + 0.5 && await page.evaluate(() => ['auto', 'scroll'].includes(getComputedStyle(document.querySelector('dialog.bottom-sheet .sheet-body')).overflowY)), JSON.stringify(sheetBox));
-  const rows = await page.evaluate(() => [...document.querySelectorAll('dialog.bottom-sheet .nav-sheet-row')].map((row) => { const rect = row.getBoundingClientRect(); return { h: rect.height, w: rect.width }; }));
-  check(`${tag}: Menu rows are full width and >= 52px high`, rows.length >= SHEET_ROWS.length - 1 && rows.every((row) => row.h >= 51.5 && row.w >= Math.min(width, 560) - 40), JSON.stringify(rows.slice(0, 3)));
-  const headingStyle = await page.evaluate(() => { const style = getComputedStyle(document.querySelector('dialog.bottom-sheet .nav-sheet-heading')); return { upper: style.textTransform, spacing: style.letterSpacing, size: parseFloat(style.fontSize) }; });
-  check(`${tag}: Menu section headers are 12px sentence case`, headingStyle.upper === 'none' && headingStyle.spacing === 'normal' && headingStyle.size === 12, JSON.stringify(headingStyle));
+  const sheetBox = await rectOf(page, 'dialog.app-menu-drawer');
+  check(`${tag}: the drawer hugs the leading edge, is full height and ~${Math.round(drawerExpected)}px wide`, near(sheetBox.left, 0, 1) && near(sheetBox.top, 0, 1) && near(sheetBox.bottom, height, 1) && near(sheetBox.width, drawerExpected, 2), JSON.stringify(sheetBox));
+  check(`${tag}: the drawer body scrolls`, await page.evaluate(() => ['auto', 'scroll'].includes(getComputedStyle(document.querySelector('dialog.app-menu-drawer .app-menu-body')).overflowY)));
+  const rows = await page.evaluate(() => [...document.querySelectorAll('dialog.app-menu-drawer .nav-sheet-row')].map((row) => { const rect = row.getBoundingClientRect(); return { h: rect.height, w: rect.width }; }));
+  check(`${tag}: drawer rows are full width and >= 48px high`, rows.length >= SHEET_ROWS.length - 1 && rows.every((row) => row.h >= 47.5 && row.w >= sheetBox.width - 40), JSON.stringify(rows.slice(0, 3)));
+  const headingStyle = await page.evaluate(() => { const style = getComputedStyle(document.querySelector('dialog.app-menu-drawer .nav-sheet-heading')); return { upper: style.textTransform, spacing: style.letterSpacing, size: parseFloat(style.fontSize) }; });
+  check(`${tag}: drawer section headers are 12px sentence case`, headingStyle.upper === 'none' && headingStyle.spacing === 'normal' && headingStyle.size === 12, JSON.stringify(headingStyle));
+  const headings = await sheet.locator('.nav-sheet-heading').allTextContents();
+  check(`${tag}: drawer groups are Reading / Document / Go to / App / Document info`, headings.join('|') === 'Reading|Document|Go to|App|Document info', headings.join('|'));
+  const views = await sheet.getByRole('radio').evaluateAll((nodes) => nodes.map((node) => `${node.textContent.trim()}:${node.getAttribute('aria-checked')}`));
+  check(`${tag}: the View control is ${portrait ? 'Rendered | Raw' : 'Rendered | Raw | Split'} with one choice checked`, views.map((entry) => entry.split(':')[0]).join('|') === (portrait ? 'Rendered|Raw' : 'Rendered|Raw|Split') && views.filter((entry) => entry.endsWith(':true')).length === 1, views.join('|'));
+  const viewTargets = await undersizedControls(page, ['dialog.app-menu-drawer .app-menu-views'], 44);
+  check(`${tag}: View segments are >= 44px`, viewTargets.count === views.length && viewTargets.offenders.length === 0, JSON.stringify(viewTargets));
   check(`${tag}: Menu Forward is disabled before any navigation`, await sheet.getByRole('button', { name: 'Forward' }).isDisabled());
   const info = await sheet.locator('.nav-sheet-info').innerText();
   check(`${tag}: Menu reports line count, character count and version`, /Lines\s*\d+/.test(info) && /Characters\s*[\d,]+/.test(info) && /Version\s*v?\d/.test(info), info.replace(/\s+/g, ' '));
+  const drawerTargets2 = await undersizedControls(page, ['dialog.app-menu-drawer'], 44);
+  check(`${tag}: every drawer control is >= 44px`, drawerTargets2.offenders.length === 0, JSON.stringify(drawerTargets2));
   await shot(page, `${tag}-menu`);
   await page.keyboard.press('Escape'); await settle(page, 350);
-  check(`${tag}: Escape closes the Menu sheet`, (await page.locator('dialog[open].bottom-sheet').count()) === 0);
+  check(`${tag}: Escape closes the app menu`, (await page.locator('dialog[open].app-menu-drawer').count()) === 0);
+  await openMenu(page, 400);
+  await page.touchscreen.tap(width - 6, Math.round(height / 2)); await settle(page, 400);
+  check(`${tag}: tapping the scrim closes the app menu`, (await page.locator('dialog[open].app-menu-drawer').count()) === 0);
+  check(`${tag}: closing the menu returns focus to the hamburger`, await page.evaluate(() => document.activeElement?.classList.contains('toolbar-menu')), await page.evaluate(() => document.activeElement?.className));
+
+  // View toggle: one tap Rendered <-> Raw from the app bar, and the drawer's View control
+  const viewAt = () => page.evaluate(() => ({ source: Boolean(document.querySelector('.source-pane:not(.source-hidden) .cm-editor, .cm-editor')) && getComputedStyle(document.querySelector('.source-pane') ?? document.body).display !== 'none', label: document.querySelector('.toolbar-view')?.getAttribute('aria-label') }));
+  const before = await viewAt();
+  await page.locator('.toolbar-view').tap(); await settle(page, 700);
+  const after = await viewAt();
+  check(`${tag}: the app bar toggle flips the view and its label (${before.label} -> ${after.label})`, before.label !== after.label, JSON.stringify({ before, after }));
+  await page.locator('.toolbar-view').tap(); await settle(page, 700);
+  check(`${tag}: a second tap returns to ${before.label?.replace('Switch to ', '')}`, (await viewAt()).label === before.label);
+  await openMenu(page, 400);
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('radio', { name: 'Raw' }).tap(); await settle(page, 700);
+  const raw = await viewAt();
+  check(`${tag}: Menu → View → Raw closes the drawer and switches (${raw.label})`, (await page.locator('dialog[open].app-menu-drawer').count()) === 0 && /Rendered view$/.test(raw.label ?? ''), JSON.stringify(raw));
+  await page.getByRole('button', { name: 'Switch to Rendered view' }).tap(); await settle(page, 700);
 
   // Inspect
-  await page.getByRole('button', { name: 'Menu' }).tap(); await settle(page, 400);
+  await openMenu(page, 400);
   await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Inspect/ }).tap(); await settle(page, 450);
-  check(`${tag}: Menu → Inspect closes the sheet and opens the Inspect drawer`, (await page.locator('dialog[open].bottom-sheet').count()) === 0 && (await page.evaluate(() => getComputedStyle(document.querySelector('.right-sidebar')).visibility)) === 'visible');
+  check(`${tag}: Menu → Inspect closes the menu and opens the Inspect drawer`, (await page.locator('dialog[open].app-menu-drawer').count()) === 0 && (await page.evaluate(() => getComputedStyle(document.querySelector('.right-sidebar')).visibility)) === 'visible');
   const right = await rectOf(page, '.right-sidebar');
   check(`${tag}: Inspect drawer hugs the trailing edge and is full height`, near(right.right, width, 1) && near(right.top, 0, 1) && near(right.bottom, height, 1) && near(right.width, drawerExpected, 2), JSON.stringify(right));
   const inspectTargets = await undersizedControls(page, ['.right-sidebar'], 44);
@@ -240,27 +307,35 @@ export async function runDocumentShell({ page, tag, orientation, width, height, 
   const exclusive = await page.evaluate(() => ({ left: getComputedStyle(document.querySelector('.left-sidebar')).visibility, right: getComputedStyle(document.querySelector('.right-sidebar')).visibility }));
   check(`${tag}: only one drawer is open at a time`, exclusive.left === 'visible' && exclusive.right === 'hidden', JSON.stringify(exclusive));
   await page.keyboard.press('Escape'); await settle(page, 400);
+  // The command palette rides the same history guard: system Back closes it before anything else.
+  await page.keyboard.press('Control+k'); await page.locator('.palette').waitFor(); await settle(page, 200);
+  const paletteGuard = await page.evaluate(() => Boolean(history.state?.markdownDesktopOverlay));
+  await page.goBack(); await settle(page, 350);
+  check(`${tag}: system Back closes the command palette`, paletteGuard && (await page.locator('.palette').count()) === 0, `guard=${paletteGuard}`);
   check(`${tag}: Escape closes whichever drawer is open`, await page.evaluate(() => ['.left-sidebar', '.right-sidebar'].every((selector) => getComputedStyle(document.querySelector(selector)).visibility === 'hidden')));
 
   // Settings and Files from the menu
-  await page.getByRole('button', { name: 'Menu' }).tap(); await settle(page, 400);
+  await openMenu(page, 400);
   await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Settings/ }).tap(); await settle(page, 450);
   const settings = await rectOf(page, 'dialog.settings-modal');
   check(`${tag}: Menu → Settings opens the Settings dialog inside the viewport`, settings && settings.left >= 0 && settings.right <= width + 0.5 && settings.top >= 0 && settings.bottom <= height + 0.5, JSON.stringify(settings));
   await page.keyboard.press('Escape'); await page.locator('dialog[open]').waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: 'Menu' }).tap(); await settle(page, 400);
+  await openMenu(page, 400);
   await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Files/ }).tap(); await settle(page, 450);
   check(`${tag}: Menu → Files opens the Files drawer`, (await page.evaluate(() => getComputedStyle(document.querySelector('.left-sidebar')).visibility)) === 'visible');
   await page.keyboard.press('Escape'); await settle(page, 350);
 
   // Copy source reports through the status line
-  await page.getByRole('button', { name: 'Menu' }).tap(); await settle(page, 400);
+  await openMenu(page, 400);
   await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Copy source/ }).tap(); await settle(page, 400);
   const message = await page.evaluate(() => { const element = document.querySelector('.status-message'); const rect = element.getBoundingClientRect(); return { text: element.textContent.trim(), width: rect.width, quiet: document.querySelector('.bottom-bar').classList.contains('quiet') }; });
   check(`${tag}: a real status message is shown in the bottom bar`, message.text.length > 0 && message.width > 40 && !message.quiet, JSON.stringify(message));
-  const statusFits = await page.evaluate(() => { const rect = document.querySelector('.status-bar').getBoundingClientRect(); const view = document.querySelector('.view-switcher').getBoundingClientRect(); return rect.left >= view.right - 0.5 && rect.right <= innerWidth + 0.5; });
-  check(`${tag}: the status line stays beside the view switcher on one line`, statusFits);
+  // The message floats above the chrome like a snackbar (inside the viewport, clear of the bottom bar) and goes quiet again.
+  const snack = await page.evaluate(() => { const rect = document.querySelector('.status-message').getBoundingClientRect(); const bar = document.querySelector('.bottom-bar').getBoundingClientRect(); const style = getComputedStyle(document.querySelector('.status-message')); return { fresh: document.querySelector('.status-bar').hasAttribute('data-fresh'), left: rect.left, right: rect.right, bottom: rect.bottom, barTop: bar.top, position: style.position, upper: style.textTransform }; });
+  check(`${tag}: the status message is a snackbar above the bottom bar, inside the viewport`, snack.fresh && snack.position === 'absolute' && snack.left >= 0 && snack.right <= width + 0.5 && snack.bottom <= snack.barTop + 0.5 && snack.upper === 'none', JSON.stringify(snack));
   await shot(page, `${tag}-status`);
+  await page.waitForFunction(() => !document.querySelector('.status-bar').hasAttribute('data-fresh'), undefined, { timeout: 9000 });
+  check(`${tag}: the status message is gone again after a few seconds`, (await page.evaluate(() => document.querySelector('.status-message').getBoundingClientRect().width)) <= 2);
 
   // ---- Document switcher -------------------------------------------------------------------
   const activeTitle = (await page.locator('.app-bar-name').textContent()).trim();
@@ -283,16 +358,41 @@ export async function runDocumentShell({ page, tag, orientation, width, height, 
   await page.keyboard.press('Escape'); await settle(page, 350);
   check(`${tag}: Escape closes the switcher`, (await page.locator('dialog[open].bottom-sheet').count()) === 0);
 
-  // ---- Reader focus from the menu ------------------------------------------------------------
-  await page.getByRole('button', { name: 'Menu' }).tap(); await settle(page, 400);
-  await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Focus reader/ }).tap(); await settle(page, 500);
-  const reader = await page.evaluate(() => ({ bar: Boolean(document.querySelector('.reader-fullscreen-bar')), scrollWidth: document.documentElement.scrollWidth, inner: innerWidth }));
-  check(`${tag}: Menu → Focus reader enters reader focus without overflow`, reader.bar && reader.scrollWidth <= reader.inner, JSON.stringify(reader));
-  const readerTargets = await undersizedControls(page, ['.reader-fullscreen-bar'], 40);
-  check(`${tag}: reader focus controls are >= 40px`, readerTargets.offenders.length === 0, JSON.stringify(readerTargets));
+  // ---- Full-screen reader from the menu -------------------------------------------------------
+  const scrollBefore = await page.evaluate(() => document.querySelector('.document-views')?.scrollTop ?? 0);
+  await openMenu(page, 400);
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Full screen/ }).tap(); await settle(page, 600);
+  const reader = await page.evaluate(() => {
+    const overlay = document.querySelector('.reader-fullscreen-bar-phone');
+    const toolbar = document.querySelector('.app-toolbar');
+    const grid = document.querySelector('.workspace-grid').getBoundingClientRect();
+    return { overlay: Boolean(overlay), hidden: overlay?.classList.contains('is-hidden'), toolbar: toolbar ? getComputedStyle(toolbar).display : 'none', gridTop: grid.top, gridBottom: grid.bottom, scrollWidth: document.documentElement.scrollWidth, inner: innerWidth, position: overlay ? getComputedStyle(overlay).position : '' };
+  });
+  check(`${tag}: Menu → Full screen enters full screen without overflow`, reader.overlay && reader.scrollWidth <= reader.inner, JSON.stringify(reader));
+  check(`${tag}: full screen hides the app bar and the document fills the screen`, reader.toolbar === 'none' && reader.gridTop <= 24.5 && near(reader.gridBottom, height, 1), JSON.stringify(reader));
+  check(`${tag}: the overlay is shown on entry and floats over the page (absolute)`, reader.hidden === false && reader.position === 'absolute', JSON.stringify(reader));
+  const readerTargets = await undersizedControls(page, ['.reader-fullscreen-bar-phone'], 44);
+  check(`${tag}: full-screen overlay controls are >= 44px`, readerTargets.count >= 4 && readerTargets.offenders.length === 0, JSON.stringify(readerTargets));
+  const names = await page.locator('.reader-fullscreen-bar-phone button').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')));
+  check(`${tag}: overlay offers Exit full screen, Find, Outline and Reading text size`, ['Exit full screen', 'Find in document', 'Outline', 'Reading text size'].every((name) => names.includes(name)), names.join('|'));
+  check(`${tag}: the reading progress hairline stays in full screen`, await page.locator('.reader-progress').count() === 1);
   await shot(page, `${tag}-reader`);
+  const fullScrollTop = await page.evaluate(() => document.querySelector('.document-views')?.scrollTop ?? 0);
+  await page.waitForFunction(() => document.querySelector('.reader-fullscreen-bar-phone')?.classList.contains('is-hidden'), undefined, { timeout: 9000 });
+  check(`${tag}: the overlay hides itself after a few seconds without moving the page`, (await page.evaluate(() => document.querySelector('.document-views')?.scrollTop ?? 0)) === fullScrollTop);
+  await page.touchscreen.tap(...(await plainPagePoint(page, width, height))); await settle(page, 350);
+  check(`${tag}: a tap on the page shows the overlay again`, await page.evaluate(() => !document.querySelector('.reader-fullscreen-bar-phone').classList.contains('is-hidden')));
+  await page.touchscreen.tap(...(await plainPagePoint(page, width, height))); await settle(page, 350);
+  check(`${tag}: the next tap hides it`, await page.evaluate(() => document.querySelector('.reader-fullscreen-bar-phone').classList.contains('is-hidden')));
+  const fullGuard = await guarded();
+  await page.goBack(); await settle(page, 450);
+  check(`${tag}: system Back exits full screen first and stays in the app`, fullGuard && (await page.locator('.reader-fullscreen-bar').count()) === 0 && await page.locator('.app-toolbar').isVisible());
+  check(`${tag}: the reading position is unchanged after a full-screen round trip`, Math.abs((await page.evaluate(() => document.querySelector('.document-views')?.scrollTop ?? 0)) - scrollBefore) <= 2);
+  // Exit button path
+  await openMenu(page, 400);
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Full screen/ }).tap(); await settle(page, 500);
   await page.locator('#reader-fullscreen-exit').tap(); await settle(page, 400);
-  check(`${tag}: exiting reader focus restores the app bar`, (await page.locator('.reader-fullscreen-bar').count()) === 0 && await page.locator('.app-toolbar').isVisible());
+  check(`${tag}: Exit full screen restores the app bar`, (await page.locator('.reader-fullscreen-bar').count()) === 0 && await page.locator('.app-toolbar').isVisible());
 }
 
 /** Welcome state (no document, recent files present). */
@@ -305,11 +405,12 @@ export async function runWelcomeShell({ page, tag, orientation, width, height, c
   check(`${tag}: app bar shows the app name without an Edit toggle`, (await page.locator('.app-bar-name').textContent()).trim() === 'Markdown' && (await page.locator('.toolbar-edit').count()) === 0);
   const toolbar = await rectOf(page, '.app-toolbar');
   check(`${tag}: app bar is ${portrait ? 56 : 48}px`, near(toolbar.height, portrait ? 56 : 48), `${toolbar.height}`);
-  const bottomShown = await page.evaluate(() => getComputedStyle(document.querySelector('.bottom-bar')).display !== 'none');
-  check(`${tag}: no bottom bar when there is nothing to switch and nothing to say`, !bottomShown);
+  const bottomHeight = await page.evaluate(() => document.querySelector('.bottom-bar').getBoundingClientRect().height);
+  check(`${tag}: no bottom bar chrome`, bottomHeight < 0.5, `${bottomHeight}`);
+  check(`${tag}: no view toggle without a document`, (await page.locator('.toolbar-view').count()) === 0);
   const targets = await undersizedControls(page, ['.app-toolbar'], 44);
   check(`${tag}: app bar controls are >= 44px`, targets.offenders.length === 0, JSON.stringify(targets));
-  await page.getByRole('button', { name: 'Open files' }).tap(); await settle(page, 450);
+  await openFilesDrawer(page);
   const rows = await page.evaluate(() => [...document.querySelectorAll('.left-sidebar .recent-sidebar-item')].map((row) => ({ h: row.getBoundingClientRect().height, text: row.textContent.trim() })));
   check(`${tag}: Files drawer lists "Open file" plus the recent files as 52px rows`, rows.length >= 2 && rows[0].text.startsWith('Open file') && rows.every((row) => row.h >= 51.5), JSON.stringify(rows));
   const text = await page.locator('.left-sidebar').innerText();
@@ -319,7 +420,7 @@ export async function runWelcomeShell({ page, tag, orientation, width, height, c
   check(`${tag}: drawer controls are >= 44px`, drawerTargets.offenders.length === 0, JSON.stringify(drawerTargets));
   await shot(page, `${tag}-drawer`);
   await page.keyboard.press('Escape'); await settle(page, 350);
-  await page.getByRole('button', { name: 'Menu' }).tap(); await settle(page, 450);
+  await openMenu(page);
   const sheet = page.getByRole('dialog', { name: 'Menu' });
   check(`${tag}: Menu without a document offers only app actions`, (await sheet.getByRole('button', { name: /^(Open file|Recent|Settings|Files)/ }).count()) === 4 && (await sheet.getByRole('button', { name: /^Copy source/ }).count()) === 0);
   await shot(page, `${tag}-menu`);

@@ -1,5 +1,8 @@
 <script lang="ts">
-  type PaletteCommand = readonly [string, () => void];
+  import Icon from './Icon.svelte';
+
+  /** [label, run, optional shortcut label]. */
+  type PaletteCommand = readonly [string, () => void, string?];
 
   interface Props {
     commands: readonly PaletteCommand[];
@@ -27,8 +30,15 @@
 
 <div class="modal-backdrop" role="presentation" onclick={(event) => event.target === event.currentTarget && onClose()}>
   <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette" tabindex="-1">
-    <div class="palette-input"><span class="palette-glyph" aria-hidden="true"></span><input id="palette-input" role="combobox" aria-expanded="true" aria-haspopup="listbox" aria-controls={listboxId} aria-autocomplete="list" aria-activedescendant={activeOptionId} value={query} aria-label="Command search" placeholder="Type a command…" oninput={(event) => onQueryChange(event.currentTarget.value)} onkeydown={onKeydown} /></div>
-    <div class="palette-list" id={listboxId} role="listbox" aria-label="Commands" bind:this={listElement}>{#each commands as [label, action], commandIndex}<button id={optionId(commandIndex)} class:active={commandIndex === index} type="button" role="option" aria-selected={commandIndex === index} tabindex="-1" onclick={() => onSelect(action)}>{label}<kbd aria-hidden="true" class="keycap keycap-enter"></kbd><span class="visually-hidden">Enter</span></button>{/each}</div>
-    <div class="palette-footer"><span>Navigate</span><span><kbd aria-hidden="true" class="keycap keycap-up"></kbd><span class="visually-hidden">Arrow up</span><kbd aria-hidden="true" class="keycap keycap-down"></kbd><span class="visually-hidden">Arrow down</span> Select</span><span><kbd>Esc</kbd> Close</span></div>
+    <div class="palette-input"><Icon name="search" size={16} /><input id="palette-input" role="combobox" aria-expanded="true" aria-haspopup="listbox" aria-controls={listboxId} aria-autocomplete="list" aria-activedescendant={activeOptionId} value={query} aria-label="Command search" placeholder="Type a command…" spellcheck="false" autocomplete="off" oninput={(event) => onQueryChange(event.currentTarget.value)} onkeydown={onKeydown} /></div>
+    <div class="palette-list" id={listboxId} role="listbox" aria-label="Commands" bind:this={listElement}>
+      {#each commands as [label, action, shortcut], commandIndex}
+        <button id={optionId(commandIndex)} class:active={commandIndex === index} type="button" role="option" aria-selected={commandIndex === index} tabindex="-1" onclick={() => onSelect(action)}><span class="palette-label">{label}</span>{#if shortcut}<span class="palette-shortcut" aria-hidden="true">{shortcut}</span>{/if}<kbd aria-hidden="true" class="keycap keycap-enter"></kbd></button>
+      {/each}
+      {#if !commands.length}
+        <p class="palette-empty" role="status">No commands match “{query}”</p>
+      {/if}
+    </div>
+    <div class="palette-footer"><span><kbd aria-hidden="true" class="keycap keycap-up"></kbd><kbd aria-hidden="true" class="keycap keycap-down"></kbd> Navigate</span><span><kbd aria-hidden="true" class="keycap keycap-enter"></kbd> Select</span><span><kbd>Esc</kbd> Close</span></div>
   </div>
 </div>

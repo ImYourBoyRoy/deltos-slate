@@ -123,10 +123,9 @@
     {:else}
       <header class="media-preview-header">
         <div class="media-preview-heading">
-          <span class="eyebrow">Preview</span>
           <h2 id="media-preview-title">{media.title ?? (media.kind === 'diagram' ? 'Diagram' : media.kind === 'video' ? 'Video' : media.kind === 'embed' ? 'Video embed' : 'Image')}</h2>
         </div>
-        <button bind:this={closeButton} data-autofocus class="icon-button media-preview-close" type="button" aria-label="Close preview" title="Close preview (Esc)" onclick={onClose}>×</button>
+        <button bind:this={closeButton} data-autofocus class="icon-button media-preview-close" type="button" aria-label="Close preview" title="Close preview (Esc)" onclick={onClose}><Icon name="close" size={18} /></button>
       </header>
     {/if}
 
@@ -162,12 +161,10 @@
       </footer>
     {:else}
       <footer class="media-preview-controls" aria-label="Preview controls">
-        <button type="button" class="secondary-button" aria-label="Zoom out" title="Zoom out (-)" onclick={() => changeZoom(-1)} disabled={zoom <= 0.5}>−</button>
+        <button type="button" class="icon-button" aria-label="Zoom out" title="Zoom out (-)" onclick={() => changeZoom(-1)} disabled={zoom <= 0.5}><Icon name="minus" size={16} /></button>
         <button type="button" class="media-preview-zoom-level" title="Reset zoom (0)" onclick={() => (zoom = 1)} aria-live="polite">{Math.round(zoom * 100)}%</button>
-        <button type="button" class="secondary-button" aria-label="Zoom in" title="Zoom in (+)" onclick={() => changeZoom(1)} disabled={zoom >= 4}>+</button>
-        <button type="button" class="secondary-button media-preview-reset" onclick={() => (zoom = 1)} disabled={zoom === 1}>Reset</button>
-        {#if media.kind !== 'diagram'}<button type="button" class="secondary-button" onclick={retryPreview}>Reload preview</button>{/if}
-        <span class="media-preview-hint">Scroll to inspect larger previews · Esc to close</span>
+        <button type="button" class="icon-button" aria-label="Zoom in" title="Zoom in (+)" onclick={() => changeZoom(1)} disabled={zoom >= 4}><Icon name="plus" size={16} /></button>
+        {#if media.kind !== 'diagram'}<button type="button" class="icon-button" aria-label="Reload preview" title="Reload preview" onclick={retryPreview}><Icon name="refresh" size={16} /></button>{/if}
       </footer>
     {/if}
   </div>

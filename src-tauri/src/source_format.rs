@@ -90,9 +90,20 @@ pub fn infer_text_format(source: &str) -> (String, bool, Vec<String>) {
             _ => None,
         })
         .collect::<Vec<_>>();
-    let line_ending = if newline_sequences.iter().any(|ending| ending == "CRLF") {
+    // The dominant ending names the document. A single stray CRLF pasted into
+    // an LF file (or a lone CR in a progress line) must not make the editor
+    // treat the whole file as CRLF/CR-separated; ties keep the historical
+    // CRLF > CR > LF preference.
+    let count = |name: &str| {
+        newline_sequences
+            .iter()
+            .filter(|ending| *ending == name)
+            .count()
+    };
+    let (crlf, cr, lf) = (count("CRLF"), count("CR"), count("LF"));
+    let line_ending = if crlf > 0 && crlf >= cr && crlf >= lf {
         "CRLF"
-    } else if newline_sequences.iter().any(|ending| ending == "CR") {
+    } else if cr > 0 && cr >= lf {
         "CR"
     } else {
         "LF"
@@ -180,6 +191,39 @@ pub fn encode_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dominant_line_ending_names_a_mixed_document() {
+        let ending = |text: &str| infer_text_format(text).0;
+        assert_eq!(
+            ending("a\nb\nc\r\nd\ne\n"),
+            "LF",
+            "one stray CRLF in an LF file"
+        );
+        assert_eq!(
+            ending("a\r\nb\r\nc\nd\r\n"),
+            "CRLF",
+            "one stray LF in a CRLF file"
+        );
+        assert_eq!(
+            ending("a\nb\n50%\r100%\nc\n"),
+            "LF",
+            "a lone CR inside an LF file"
+        );
+        assert_eq!(ending("a\rb\rc\nd\r"), "CR");
+        assert_eq!(ending("a\r\nb\nc"), "CRLF", "ties keep CRLF over LF");
+        assert_eq!(ending("a\rb\nc"), "CR", "ties keep CR over LF");
+        assert_eq!(ending("single line"), "LF");
+        // New lines appended to the mostly-LF file keep the dominant ending.
+        let (line_ending, final_newline, sequences) = infer_text_format("a\nb\nc\r\nd\n");
+        let edited = apply_recorded_newlines(
+            "a\nb\nc\nd\ne\nf\n",
+            &line_ending,
+            final_newline,
+            &sequences,
+        );
+        assert_eq!(edited, "a\nb\nc\r\nd\ne\nf\n");
+    }
 
     #[test]
     fn utf16_round_trips_ascii_unicode_surrogates_and_mixed_newlines() {

@@ -1,4 +1,5 @@
-export const MAX_RECENT_DOCUMENTS = 5;
+/** Remembered natively (mirrors `MAX_RECENT` in settings.rs); the UI shows the newest few and offers the rest. */
+export const MAX_RECENT_DOCUMENTS = 30;
 
 /** Keep recent-document settings bounded, string-only, and free of duplicates. */
 export function normalizeRecentDocumentPaths(value: unknown): string[] {
@@ -23,7 +24,7 @@ export function normalizeRecentDocumentPaths(value: unknown): string[] {
   return paths;
 }
 
-/** Move an opened document to the front while preserving the five-item cap. */
+/** Move an opened document to the front while preserving the bounded list. */
 export function rememberRecentDocument(paths: readonly string[], path: string): string[] {
   return normalizeRecentDocumentPaths([path, ...paths]);
 }

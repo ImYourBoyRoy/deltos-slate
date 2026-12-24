@@ -25,7 +25,7 @@ describe('recent Markdown documents', () => {
   it('moves an opened path to the front and caps the history', () => {
     const paths = Array.from({ length: MAX_RECENT_DOCUMENTS }, (_, index) => `C:/docs/${index}.md`);
     expect(rememberRecentDocument(paths, defined(paths[3], 'fourth path'))).toEqual([
-      paths[3], paths[0], paths[1], paths[2], paths[4],
+      defined(paths[3], 'fourth path'), ...paths.filter((_, index) => index !== 3),
     ]);
     expect(rememberRecentDocument(paths, 'C:/docs/new.md')).toHaveLength(MAX_RECENT_DOCUMENTS);
   });

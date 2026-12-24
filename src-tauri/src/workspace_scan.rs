@@ -84,8 +84,10 @@ pub fn build_tree(
             .to_owned()
     };
     let mut children = Vec::new();
-    let current_type = fs::symlink_metadata(current)
-        .ok()
+    // One metadata call serves the type check and the file's modified time and size.
+    let current_metadata = fs::symlink_metadata(current).ok();
+    let current_type = current_metadata
+        .as_ref()
         .map(|metadata| metadata.file_type());
     if current_type.is_some_and(|file_type| file_type.is_symlink()) {
         return FileNode {
@@ -94,6 +96,8 @@ pub fn build_tree(
             relative_path,
             is_directory: false,
             children,
+            modified: None,
+            size: None,
         };
     }
     if current_type.is_some_and(|file_type| file_type.is_dir())
@@ -163,13 +167,28 @@ pub fn build_tree(
             }),
         }
     }
+    let is_directory = current_type.is_some_and(|file_type| file_type.is_dir());
+    let file_metadata = current_metadata.as_ref().filter(|_| !is_directory);
     FileNode {
         id: stable_id(&current.to_string_lossy()),
         name,
         relative_path,
-        is_directory: current_type.is_some_and(|file_type| file_type.is_dir()),
+        is_directory,
         children,
+        modified: file_metadata.and_then(modified_seconds),
+        size: file_metadata.map(fs::Metadata::len),
     }
+}
+
+/// Last-modified time as whole seconds since the Unix epoch, when the file
+/// system reports one that is not before it.
+fn modified_seconds(metadata: &fs::Metadata) -> Option<u64> {
+    metadata
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs())
 }
 
 /// Count the supported files already present in a rendered tree. This keeps
@@ -602,7 +621,10 @@ fn bounded_markdown_walk(
         .max_depth(max_depth)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| !should_ignore(entry.path()));
+        // The root is the folder the user chose; only directories below it are
+        // subject to the ignore list (a project folder may itself be called
+        // `build` or `dist`).
+        .filter_entry(|entry| entry.depth() == 0 || !should_ignore(entry.path()));
     for entry in walker {
         if files.len() >= MAX_TREE_NODES {
             warnings.push(WorkspaceWarning {
@@ -751,6 +773,8 @@ mod tests {
             name: "root".into(),
             relative_path: "".into(),
             is_directory: true,
+            modified: None,
+            size: None,
             children: vec![
                 FileNode {
                     id: "one".into(),
@@ -758,18 +782,24 @@ mod tests {
                     relative_path: "one.md".into(),
                     is_directory: false,
                     children: Vec::new(),
+                    modified: None,
+                    size: None,
                 },
                 FileNode {
                     id: "nested".into(),
                     name: "nested".into(),
                     relative_path: "nested".into(),
                     is_directory: true,
+                    modified: None,
+                    size: None,
                     children: vec![FileNode {
                         id: "two".into(),
                         name: "two.markdown".into(),
                         relative_path: "nested/two.markdown".into(),
                         is_directory: false,
                         children: Vec::new(),
+                        modified: None,
+                        size: None,
                     }],
                 },
             ],
@@ -979,5 +1009,25 @@ mod tests {
         );
         assert_eq!(sanitize_file_component(""), "_");
         assert_eq!(sanitize_file_component("a:b/c\\d.e"), "a_b_c_d_e");
+    }
+
+    #[test]
+    fn a_workspace_root_with_an_ignored_directory_name_is_still_indexed_and_searched() {
+        // `build`, `dist`, `target`, ... are skipped *below* the root, but the
+        // folder the user explicitly opened must never be filtered out.
+        let parent = tempdir().unwrap();
+        for name in ["build", "dist", "target", "Recovery"] {
+            let root = parent.path().join(name);
+            fs::create_dir_all(root.join("sub")).unwrap();
+            fs::write(root.join("a.md"), "# Alpha needle").unwrap();
+            fs::write(root.join("sub").join("b.md"), "# Beta").unwrap();
+            fs::create_dir_all(root.join("node_modules")).unwrap();
+            fs::write(root.join("node_modules").join("skip.md"), "# Skip").unwrap();
+            let db = parent.path().join(format!("{name}.sqlite3"));
+            let stats = index_workspace(&db, &root, 3).unwrap();
+            assert_eq!(stats.added, 2, "{name}: index must see the root's files");
+            assert_eq!(fts_count(&db), 2, "{name}");
+            assert_eq!(search_files(&root, "needle", 3).len(), 1, "{name}");
+        }
     }
 }
