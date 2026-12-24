@@ -1,6 +1,6 @@
 [package]
 name = "markdown-desktop"
-version = "1.1.2"
+version = "1.2.0"
 description = "A local-first cross-platform Markdown desktop reader and editor for documentation, notes, and AI-assisted workflows"
 keywords = ["markdown", "editor", "viewer", "desktop", "mermaid"]
 authors = ["Roy Dawson IV"]
@@ -27,7 +27,7 @@ tauri-plugin-opener = "^2.7.3"
 serde = { version = "^1.0.230", features = ["derive"] }
 serde_json = "^1.0.157"
 anyhow = "^1.0.105"
-ammonia = "^4.2.6"
+ammonia = "^4.2.7"
 # The app uses Comrak as a parser/HTML formatter, not its CLI or syntect
 # adapter. Keep the parser extensions used by the renderer while avoiding
 # unused CLI/highlighting dependencies (including bincode and yaml-rust).

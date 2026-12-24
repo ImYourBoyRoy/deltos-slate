@@ -4,3 +4,6 @@ overrides:
   # GHSA-wp8c-jm64-5g84: hast-util-from-html@2 pins parse5@7 (<8.1.1, DoS). parse5@8.1.1 is API-compatible
   # for the parse/parseFragment entry points it uses; verified by the paste tests.
   hast-util-from-html>parse5: ^8.1.1
+  # GHSA-mc5p-3gj7-h877: mermaid@12 pins es-toolkit 1.52 (>=1.26.0 <1.53.1). Same-major patch bump; the renderer
+  # smoke and mermaid theme tests cover the call sites.
+  mermaid>es-toolkit: ^1.53.1

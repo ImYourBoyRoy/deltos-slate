@@ -5,7 +5,26 @@ detailed execution work order remains local and gitignored at
 `Tasks/8-27-2026_Tasklist.md`; this file records the state that must survive a
 clone or handoff.
 
-Updated: 2026-12-20
+Updated: 2026-12-23
+
+## 2026-12-23 v1.2.0 release preparation
+
+- Versions are aligned at `1.2.0` in `package.json`, `src-tauri/Cargo.toml`,
+  `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`; `CHANGELOG.md` records
+  the release. The tag is created only when the release is published: pushing a
+  `v*` tag runs `.github/workflows/release.yml`, which builds a signed draft
+  release that is verified before it is published.
+- CI actions were refreshed to their latest releases and stay pinned by commit
+  (`pnpm/action-setup` 6.1.1, `actions/setup-node` 7.2.0, `swatinem/rust-cache`
+  2.9.3, `tauri-apps/tauri-action` 1.0.1, current `dtolnay/rust-toolchain`
+  stable).
+- Linked Split view, the full-screen reader, nine themes, the binary render
+  frame and the Android phone layout ship in this release. Android builds are
+  local debug builds; release CI does not produce Android artifacts.
+- Windows x64 packaged acceptance (`pnpm build:app`, then
+  `pnpm smoke:packaged -- --require-binary`) passed 20/20 on the 1.2.0
+  Windows x64 build (`ammonia` 4.2.7, Mermaid `es-toolkit` override). macOS, Linux, Windows ARM64, signing and notarization gates have not
+  run locally; they run in the tagged release workflow.
 
 ## 2026-12-21 time-sliced progressive document mount
 
