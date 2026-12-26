@@ -11,7 +11,8 @@
 ; The app was called "Markdown Desktop" up to 1.2.0. Replace that version, but
 ; keep its settings and recovered drafts: its uninstaller deletes its data
 ; folder, so the folder is copied first and nothing is removed unless that
-; worked. A running old version is left alone, because removing it would close
+; worked. If the new app already has data of its own, both are left as they are:
+; the old folder may hold newer drafts. A running old version is left alone, because removing it would close
 ; it with unsaved edits. This runs before our own files and file types are
 ; written, so the old uninstaller cannot take them away.
 !macro NSIS_HOOK_PREINSTALL
@@ -29,13 +30,16 @@
       ReadEnvStr $0 "APPDATA"
       ${If} $0 != ""
       ${AndIf} ${FileExists} "$0\com.markdownnative.desktop\*.*"
-      ${AndIfNot} ${FileExists} "$0\com.deltos.slate\*.*"
-        ClearErrors
-        CreateDirectory "$0\com.deltos.slate"
-        CopyFiles /SILENT "$0\com.markdownnative.desktop\*.*" "$0\com.deltos.slate"
-        ${If} ${Errors}
-          RMDir /r "$0\com.deltos.slate"
-          StrCpy $3 "failed"
+        ${If} ${FileExists} "$0\com.deltos.slate\*.*"
+          StrCpy $3 "both"
+        ${Else}
+          ClearErrors
+          CreateDirectory "$0\com.deltos.slate"
+          CopyFiles /SILENT "$0\com.markdownnative.desktop\*.*" "$0\com.deltos.slate"
+          ${If} ${Errors}
+            RMDir /r "$0\com.deltos.slate"
+            StrCpy $3 "failed"
+          ${EndIf}
         ${EndIf}
       ${EndIf}
       ${If} $3 == "ok"

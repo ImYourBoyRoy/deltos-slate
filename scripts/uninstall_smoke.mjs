@@ -154,6 +154,8 @@ const upgradeMarker = '{"upgradeSmoke":true}';
 
 try {
   if (previousSetup) {
+    // Earlier steps ran the new app on this runner. Someone who upgrades has not.
+    for (const dataDir of [appDataDir, localDataDir]) rmSync(dataDir, { recursive: true, force: true });
     run(resolve(previousSetup), ['/S', '/CurrentUser']);
     await waitForPath('Previous installer', join(previousDir, 'uninstall.exe'));
     mkdirSync(previousData, { recursive: true });

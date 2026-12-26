@@ -374,8 +374,8 @@ function inlineDecorations(view: EditorView, host: LivePreviewHost): InlineResul
                 : Decoration.replace({ widget: new FragmentWidget(text, 'picture', host, false) }).range(from, to));
               return false;
             }
-            const labelFrom = marks[0]?.to;
-            const labelTo = marks[1]?.from;
+            const labelFrom = marks[0]!.to;
+            const labelTo = marks[1]!.from;
             ranges.push(mark('cm-live-link').range(near(from, to) ? from : labelFrom, near(from, to) ? to : Math.max(labelFrom + 1, labelTo)));
             if (!near(from, to) && labelFrom < labelTo) { conceal(from, labelFrom); concealLines(labelTo, to); }
             return true;
@@ -403,7 +403,7 @@ function inlineDecorations(view: EditorView, host: LivePreviewHost): InlineResul
             eachLine(from, to, (start) => addLine(start, alert ? `cm-live-alert cm-live-alert-${alert}` : nested ? 'cm-live-quote cm-live-quote-2' : 'cm-live-quote'));
             if (alert && !near(first.from, first.to)) {
               const at = first.from + first.text.indexOf('[!');
-              ranges.push(Decoration.replace({ widget: new MarkWidget(alert[0]?.toUpperCase() + alert.slice(1), 'cm-live-alert-title') }).range(at, first.from + first.text.trimEnd().length));
+              ranges.push(Decoration.replace({ widget: new MarkWidget(alert[0]!.toUpperCase() + alert.slice(1), 'cm-live-alert-title') }).range(at, first.from + first.text.trimEnd().length));
             }
             return true;
           }
