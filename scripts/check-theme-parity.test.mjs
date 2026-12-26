@@ -55,14 +55,14 @@ describe('detects drift', () => {
   });
 
   it('a theme that lacks a token, or uses a non-literal colour', async () => {
-    const missing = await problemsAfter((edit) => edit('src/styles/themes.css', (css) => css.replace('--focus: #a6c4f4;', '')));
-    assert.ok(missing.some((error) => error.includes('"slate" is missing --focus')));
+    const missing = await problemsAfter((edit) => edit('src/styles/themes.css', (css) => css.replace('--focus: #94451a;', '')));
+    assert.ok(missing.some((error) => error.includes('"sepia" is missing --focus')));
     const literal = await problemsAfter((edit) => edit('src/styles/themes.css', (css) => css.replace('--link: #8db7f0;', '--link: rgb(1, 2, 3);')));
     assert.ok(literal.some((error) => error.includes('must be a literal #hex')));
   });
 
-  it('system drifting away from paper', async () => {
-    const errors = await problemsAfter((edit) => edit('src/styles/themes.css', (css) => css.replace(/(data-theme='system'\] \{[\s\S]*?--text: )#2b2b29/, '$1#2b2b2a')));
+  it('system drifting away from mist', async () => {
+    const errors = await problemsAfter((edit) => edit('src/styles/themes.css', (css) => css.replace(/(data-theme='system'\] \{[\s\S]*?--text: )#1e2733/, '$1#1e2734')));
     assert.ok(errors.some((error) => error.includes('system --text')));
   });
 

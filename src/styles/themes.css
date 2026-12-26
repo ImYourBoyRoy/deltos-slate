@@ -29,8 +29,8 @@
  */
 @layer tokens {
   /* ------------------------------------------------------------------ Ink
-     Warm charcoal. The default dark theme, also what an unknown id falls back to. */
-  :root, :root[data-theme='ink'], [data-theme-preview='ink'] {
+     Warm charcoal. */
+  :root[data-theme='ink'], [data-theme-preview='ink'] {
     color-scheme: dark;
     --app-bg: #111214; --sidebar: #151618; --panel: #1a1b1d; --panel-2: #202225; --raised: #232528; --sunken: #0e0f10; --hover: #292b2f; --code-bg: #0c0d0e;
     --text: #e8e4dc; --heading: #faf7f0; --muted: #aaa79f; --subtle: #918e87;
@@ -45,7 +45,7 @@
   }
 
   /* ----------------------------------------------------------------- Paper
-     Warm off-white with soft ink. The default light theme. */
+     Warm off-white with soft ink. */
   :root[data-theme='paper'], [data-theme-preview='paper'] {
     color-scheme: light;
     --app-bg: #f2efe8; --sidebar: #f6f3ec; --panel: #fcfbf7; --panel-2: #e8e5dd; --raised: #fffefb; --sunken: #ebe8e0; --hover: #e9e2d5; --code-bg: #e7e4dc;
@@ -58,23 +58,6 @@
     --code-text: #2b2b29; --quote-rule: #b9b2a2; --table-line: #d7d2c7; --table-head-line: #8e8879; --selection-bg: #ecd5a4; --selection-text: #1d1a14; --mirror-selection-bg: #bfe4dc; --mirror-selection-text: #0f2a26;
     --editor-link: #245f9f; --editor-url: #2a6d5c; --editor-heading: #74470f; --editor-keyword: #7d3f6c; --editor-literal: #2f6e3f;
     --editor-string: #7a4a93; --editor-escape: #8f5312; --editor-type: #21637c; --editor-property: #4d5598; --editor-meta: #596776;
-  }
-  /* "System" follows the OS: Ink (the :root default above) when the OS is dark, Paper when it is light.
-     This block repeats Paper; scripts/check-theme-parity.mjs asserts the two stay identical. */
-  @media (prefers-color-scheme: light) {
-    :root[data-theme='system'] {
-      color-scheme: light;
-      --app-bg: #f2efe8; --sidebar: #f6f3ec; --panel: #fcfbf7; --panel-2: #e8e5dd; --raised: #fffefb; --sunken: #ebe8e0; --hover: #e9e2d5; --code-bg: #e7e4dc;
-      --text: #2b2b29; --heading: #171817; --muted: #5f5d57; --subtle: #66645e;
-      --border: #d7d2c7; --border-strong: #8b8678;
-      --accent: #85500f; --accent-strong: #7c4d16; --accent-contrast: #fffdf8; --focus: #85500f;
-      --link: #285f9b;
-      --positive: #287047; --positive-surface: #e2eee5; --warning: #8a5a00; --warning-surface: #f5e9cc; --danger: #a33f35; --danger-surface: #f5e0dc;
-      --action-bg: #fffdf8; --action-text: #252321; --action-border: #cfc7b9; --action-hover: #ffffff;
-      --code-text: #2b2b29; --quote-rule: #b9b2a2; --table-line: #d7d2c7; --table-head-line: #8e8879; --selection-bg: #ecd5a4; --selection-text: #1d1a14; --mirror-selection-bg: #bfe4dc; --mirror-selection-text: #0f2a26;
-      --editor-link: #245f9f; --editor-url: #2a6d5c; --editor-heading: #74470f; --editor-keyword: #7d3f6c; --editor-literal: #2f6e3f;
-      --editor-string: #7a4a93; --editor-escape: #8f5312; --editor-type: #21637c; --editor-property: #4d5598; --editor-meta: #596776;
-    }
   }
 
   /* ---------------------------------------------------------------- Sepia
@@ -94,7 +77,7 @@
   }
 
   /* ----------------------------------------------------------------- Mist
-     Cool, quiet grey-blue light theme. */
+     Cool, quiet grey-blue. The default light theme. */
   :root[data-theme='mist'], [data-theme-preview='mist'] {
     color-scheme: light;
     --app-bg: #e9edf2; --sidebar: #eff2f6; --panel: #f8fafc; --panel-2: #dde3ea; --raised: #ffffff; --sunken: #e3e8ee; --hover: #dde4ed; --code-bg: #e4e9ef;
@@ -110,8 +93,8 @@
   }
 
   /* ---------------------------------------------------------------- Slate
-     Cool blue-grey dark theme. */
-  :root[data-theme='slate'], [data-theme-preview='slate'] {
+     Cool blue-grey, like the app's icon. The default dark theme, also what an unknown id falls back to. */
+  :root, :root[data-theme='slate'], [data-theme-preview='slate'] {
     color-scheme: dark;
     --app-bg: #12161c; --sidebar: #151a21; --panel: #1a2029; --panel-2: #232b36; --raised: #272f3c; --sunken: #0f1318; --hover: #2a3441; --code-bg: #0e1217;
     --text: #dce3ec; --heading: #f3f6fa; --muted: #9ba8ba; --subtle: #8793a6;
@@ -123,6 +106,24 @@
     --code-text: #dce3ec; --quote-rule: #4a586b; --table-line: #2f3947; --table-head-line: #66758a; --selection-bg: #2f4c7a; --selection-text: #f1f5fb; --mirror-selection-bg: #2f6b57; --mirror-selection-text: #eefaf4;
     --editor-link: #8db7f0; --editor-url: #6fcab6; --editor-heading: #a6c4f4; --editor-keyword: #d39fe0; --editor-literal: #93d0a2;
     --editor-string: #e6b48f; --editor-escape: #e9c27d; --editor-type: #7fcbe0; --editor-property: #aab9f2; --editor-meta: #8f9db2;
+  }
+
+  /* "System" follows the OS: Slate (the :root default above) when the OS is dark, Mist when it is light.
+     This block repeats Mist; scripts/check-theme-parity.mjs asserts the two stay identical. */
+  @media (prefers-color-scheme: light) {
+    :root[data-theme='system'] {
+      color-scheme: light;
+      --app-bg: #e9edf2; --sidebar: #eff2f6; --panel: #f8fafc; --panel-2: #dde3ea; --raised: #ffffff; --sunken: #e3e8ee; --hover: #dde4ed; --code-bg: #e4e9ef;
+      --text: #1e2733; --heading: #0e141c; --muted: #4f5b6b; --subtle: #596576;
+      --border: #cfd7e1; --border-strong: #7d8998;
+      --accent: #2f55b8; --accent-strong: #234a9e; --accent-contrast: #ffffff; --focus: #2f55b8;
+      --link: #1a5ca0;
+      --positive: #1f6e47; --positive-surface: #dcefe4; --warning: #84560a; --warning-surface: #f3e7c9; --danger: #b03a3a; --danger-surface: #f6dede;
+      --action-bg: #ffffff; --action-text: #1b2430; --action-border: #c4cdd9; --action-hover: #ffffff;
+      --code-text: #1e2733; --quote-rule: #aab5c4; --table-line: #cfd7e1; --table-head-line: #7f8b9c; --selection-bg: #c3d4f4; --selection-text: #0d1726; --mirror-selection-bg: #bfe8cf; --mirror-selection-text: #0b2515;
+      --editor-link: #1c5ba8; --editor-url: #1d6b5d; --editor-heading: #234a9e; --editor-keyword: #7a3a96; --editor-literal: #1d6a38;
+      --editor-string: #9a4426; --editor-escape: #8a5a10; --editor-type: #17607a; --editor-property: #4a4fa0; --editor-meta: #566272;
+    }
   }
 
   /* ---------------------------------------------------------------- Black
@@ -194,7 +195,7 @@
  * and arrowheads black, text unfilled (black) and the page a white polygon. These rules
  * recolour ONLY those defaults, so author colours (color=, fillcolor=) are untouched
  * and the diagram follows the active theme live. Mermaid bakes the theme tokens in
- * when it renders, so it is re-rendered on `markdown-desktop:themechange` instead.
+ * when it renders, so it is re-rendered on `deltos-slate:themechange` instead.
  */
 @layer components {
   :is(.diagram-output[data-diagram-language='dot'], .diagram-output[data-diagram-language='graphviz']) svg .graph > polygon[fill='white'] { fill: transparent; }

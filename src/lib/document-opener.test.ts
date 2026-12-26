@@ -45,7 +45,6 @@ function createHost(overrides: Partial<OpenerHost> = {}) {
       prepareCommit: vi.fn(async () => true),
       finishCommit: vi.fn(async () => undefined),
     },
-    flushPendingVisualEdit: () => true,
     setStatus: (message) => { statuses.push(message); },
     clearPaneSelection: () => { log.push('clear-selection'); },
     cacheSnapshot: (id) => { log.push(`snapshot:${id}`); },
@@ -60,9 +59,9 @@ describe('DocumentOpener', () => {
   it('opens a new document with a snapshot, one history entry and the shared hooks', async () => {
     const { host, log, statuses } = createHost();
     const opener = new DocumentOpener(host);
-    await opener.open({ loadingTitle: 'Opening', load: async () => document_('a'), errorPrefix: 'Could not open document', enterEditing: true, status: { during: 'Opening document…', after: 'Rendered from the current source' } });
+    await opener.open({ loadingTitle: 'Opening', load: async () => document_('a'), errorPrefix: 'Could not open document', enterEditing: true, status: { during: 'Opening document…', after: 'Ready' } });
     expect(log).toEqual(['before', 'snapshot:a', 'append:a', 'activate:a', 'after:a:true:true:true']);
-    expect(statuses).toEqual(['Opening document…', 'Rendered from the current source']);
+    expect(statuses).toEqual(['Opening document…', 'Ready']);
     expect(host.loading.finish).toHaveBeenCalledWith(1);
   });
 
@@ -121,15 +120,6 @@ describe('DocumentOpener', () => {
     expect(outcome).toBe('failed');
     expect(statuses.at(-1)).toBe('Could not open search result: no such file');
     expect(host.loading.finish).toHaveBeenCalled();
-  });
-
-  it('does not start when a visual edit cannot be flushed', async () => {
-    const load = vi.fn();
-    const { host } = createHost({ flushPendingVisualEdit: () => false });
-    const outcome = await new DocumentOpener(host).open({ loadingTitle: 't', load, errorPrefix: 'e' });
-    expect(outcome).toBe('blocked');
-    expect(load).not.toHaveBeenCalled();
-    expect(host.loading.begin).not.toHaveBeenCalled();
   });
 
   it('runs the after-mounted hook and skips tracking when asked', async () => {

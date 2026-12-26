@@ -74,3 +74,21 @@ describe('source selection index', () => {
     expect(index.byMapId.size).toBe(0);
   });
 });
+
+describe('reuse per source revision', () => {
+  const source = '# Café\n';
+  const sourceMap: SourceMap = {
+    version: 1,
+    sourceHash: 'sha256:reuse',
+    spans: [{ mapId: 'h', kind: 'heading', sourceByteStart: 0, sourceByteEnd: 7, startLine: 1, startColumn: 1, endLine: 1, endColumn: 7 }] as unknown as SourceMap['spans'],
+  };
+
+  it('returns the kept index only for the same source, map and hash', () => {
+    const first = buildSourceSelectionIndex(source, sourceMap, 'sha256:reuse');
+    expect(first.byMapId.get('h')).toEqual({ from: 0, to: 6 });
+    expect(buildSourceSelectionIndex(source, sourceMap, 'sha256:reuse')).toBe(first);
+    expect(buildSourceSelectionIndex(source, { ...sourceMap }, 'sha256:reuse')).not.toBe(first);
+    expect(buildSourceSelectionIndex('# Cafe!\n', sourceMap, 'sha256:reuse').byMapId.get('h')).toEqual({ from: 0, to: 7 });
+    expect(buildSourceSelectionIndex(source, sourceMap, 'sha256:other').entries).toEqual([]);
+  });
+});

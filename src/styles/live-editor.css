@@ -1,0 +1,109 @@
+/*
+ * The writing page: CodeMirror showing Markdown the way the reading view does.
+ * UNLAYERED like markdown-editor.css, because CodeMirror injects its own unlayered rules.
+ * Type, measure and spacing come from the --reader-* variables, as in markdown-view.css.
+ */
+.writing-pane { min-width: 0; min-height: 0; height: 100%; }
+.live-host { --doc-pad: clamp(24px, 5vw, 78px); --live-lead: var(--reader-leading); }
+.live-host .cm-editor.cm-live { font: 400 var(--reader-size)/var(--live-lead) var(--reader-font); }
+.live-host .cm-live.cm-focused { outline: 0; }
+.live-host .cm-live .cm-scroller { padding: 0; font: inherit; line-height: inherit; }
+.live-host .cm-live .cm-content { box-sizing: border-box; width: 100%; max-width: calc(var(--reader-measure) * var(--reader-size) + 2 * var(--doc-pad)); margin: 0 auto; padding: 36px var(--doc-pad) 45vh; caret-color: var(--accent-strong); }
+.live-host .cm-live .cm-content:focus-visible { outline: 0; }
+.live-host .cm-live .cm-line { padding: 0; text-align: var(--reader-align); hyphens: var(--reader-hyphens); }
+.live-host .cm-live .cm-line::selection, .live-host .cm-live .cm-line ::selection { background: color-mix(in srgb, var(--accent) 34%, transparent); }
+.live-host .cm-live .cm-placeholder { color: var(--muted); }
+
+.live-host .cm-live-ghost { color: var(--muted); opacity: .7; }
+
+/* Headings */
+.live-host .cm-live-h { color: var(--heading); font-weight: 650; letter-spacing: -.015em; }
+.live-host .cm-live-h * { font-weight: inherit; color: inherit; text-decoration: none; }
+.live-host .cm-live .cm-live-h1 { padding-block: 0 8px; font-size: clamp(1.75em, 3.4vw, 2.25em); font-weight: 700; line-height: 1.15; letter-spacing: -.025em; }
+.live-host .cm-live .cm-live-h2 { padding-block: 20px 0; font-size: 1.5em; line-height: 1.25; }
+.live-host .cm-live .cm-live-h3 { padding-block: 10px 0; font-size: 1.1875em; line-height: 1.35; }
+.live-host .cm-live .cm-live-h4 { padding-block: 6px 0; line-height: 1.4; }
+.live-host .cm-live .cm-live-h5, .live-host .cm-live .cm-live-h6 { font-size: .875em; line-height: 1.4; }
+.live-host .cm-live-h6 { color: var(--muted); }
+.live-host .cm-live .cm-live-underline { min-height: 0; line-height: .5; font-size: .5em; }
+/* A single blank line between blocks is the paragraph gap, not a whole empty line. */
+.live-host .cm-live .cm-live-gap { height: var(--reader-para-gap); line-height: var(--reader-para-gap); overflow: hidden; }
+
+/* Markers shown while the caret is inside what they mark. */
+.live-host .cm-live-syntax, .live-host .cm-live-syntax * { color: var(--muted); font-weight: 400; text-decoration: none; }
+.live-host .cm-live-code { padding: .1em .38em; border-radius: 4px; background: var(--code-bg); color: var(--heading); font: .875em/1.6 var(--font-mono); }
+.live-host .cm-live-link, .live-host .cm-live-link * { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, var(--link) 38%, transparent); text-underline-offset: .22em; }
+.live-host .cm-live-footnote { color: var(--link); font-size: .75em; vertical-align: super; line-height: 0; text-decoration: none; }
+
+/* Lists: the marker hangs in the indent, wrapped lines line up with the text. */
+.live-host .cm-live .cm-live-li { padding-inline-start: calc(var(--li) * 1.6em); }
+.live-host .cm-live-marker { display: inline-block; box-sizing: border-box; min-width: 1.6em; margin-inline-start: -1.6em; padding-inline-end: .45em; text-align: end; color: var(--muted); white-space: pre; }
+.live-host .cm-live-bullet { padding-inline-end: .62em; }
+.live-host .cm-live-task { padding-inline-end: .55em; }
+.live-host .cm-live-task input { appearance: none; box-sizing: border-box; position: relative; width: 1.0625em; height: 1.0625em; margin: 0; border: 1.5px solid var(--border-strong); border-radius: 4px; background: transparent; vertical-align: -.16em; cursor: pointer; }
+.live-host .cm-live-task input::before { content: ''; position: absolute; inset: -.75em; }
+.live-host .cm-live-task input:checked { border-color: var(--accent); background: var(--accent); }
+.live-host .cm-live-task input:checked::after { content: ''; position: absolute; inset: 0; background: var(--accent-contrast); mask: no-repeat center / 76% url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.8' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+
+/* Quotes and callouts */
+.live-host .cm-live .cm-live-quote { padding-inline-start: 18px; border-inline-start: 3px solid var(--quote-rule); color: var(--muted); }
+.live-host .cm-live .cm-live-quote-2 { padding-inline-start: 36px; }
+.live-host .cm-live .cm-live-alert { --alert: var(--editor-link); padding-inline-start: 18px; border-inline-start: 3px solid var(--alert); }
+.live-host .cm-live .cm-live-alert-tip { --alert: var(--positive); }
+.live-host .cm-live .cm-live-alert-important { --alert: var(--editor-string); }
+.live-host .cm-live .cm-live-alert-warning { --alert: var(--warning); }
+.live-host .cm-live .cm-live-alert-caution { --alert: var(--danger); }
+.live-host .cm-live-alert-title { color: var(--alert); font-weight: 600; }
+
+/* Code */
+.live-host .cm-live .cm-live-codeline, .live-host .cm-live .cm-live-source { padding-inline: 16px; background: var(--code-bg); color: var(--code-text); font: .875em/1.6 var(--font-mono); text-align: start; hyphens: none; }
+.live-host .cm-live .cm-live-code-first, .live-host .cm-live .cm-live-source { padding-block-start: 4px; }
+.live-host .cm-live .cm-live-code-first { border-start-start-radius: 8px; border-start-end-radius: 8px; }
+.live-host .cm-live .cm-live-code-last { padding-block-end: 4px; border-end-start-radius: 8px; border-end-end-radius: 8px; }
+.live-host .cm-live-fence, .live-host .cm-live-fence * { color: var(--muted); font-size: 1em; }
+.live-host .cm-live .cm-live-codeline.cm-live-fence-quiet { font: .75em/1.8 var(--font-sans); }
+.live-host .cm-live .cm-live-fence-quiet.cm-live-code-last { height: 10px; line-height: 6px; overflow: hidden; }
+.live-host .cm-live .cm-live-meta { color: var(--muted); font: .8125em/1.6 var(--font-mono); }
+.live-host .cm-live-meta * { color: inherit; font-weight: 400; text-decoration: none; }
+
+/* A rule across the page */
+.live-host .cm-live-rule { display: inline-block; width: 100%; height: 1px; vertical-align: middle; background: var(--border-strong); }
+
+/* Drawn pieces: the reading view's component without its page margins. */
+/* The editor keeps every space and line break; inside a drawn piece those would show as empty lines. */
+.live-host :is(.cm-live-fragment, .cm-live-table) { white-space: normal; }
+.live-host .cm-live-fragment { position: relative; cursor: text; }
+.live-host .cm-live-fragment .markdown-view, .live-host .cm-live-table .markdown-view { max-width: none; margin: 0; padding: 0; font-size: 1em; }
+.live-host div.cm-live-fragment { padding-block: 4px; min-height: 1.7em; }
+.live-host .cm-live-fragment .markdown-view > :first-child, .live-host .cm-live-table .markdown-view > :first-child { margin-block-start: 0; }
+.live-host .cm-live-fragment .markdown-view > :last-child, .live-host .cm-live-table .markdown-view > :last-child { margin-block-end: 0; }
+.live-host span.cm-live-fragment, .live-host span.cm-live-fragment > span, .live-host span.cm-live-fragment :is(.markdown-view-shell, .markdown-view, .markdown-view > p) { display: inline; }
+.live-host span.cm-live-fragment .markdown-view > p { margin: 0; text-align: inherit; }
+.live-host .cm-live-failed { color: var(--muted); font-size: .875em; }
+.live-host .cm-live-edit { position: absolute; z-index: 2; inset-block-start: 4px; inset-inline-end: 4px; min-height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: 500 .75rem/1 var(--font-sans); cursor: pointer; opacity: 0; transition: opacity 120ms ease; }
+.live-host .cm-live-fragment:hover .cm-live-edit, .live-host .cm-live-edit:focus-visible { opacity: 1; }
+@media (hover: none) { .live-host .cm-live-edit { opacity: 1; min-height: 44px; } }
+
+/* Tables */
+.live-host .cm-live-table { padding-block: 4px; overflow-x: auto; }
+.live-host .cm-live-table :is(td, th) { cursor: text; min-width: 3em; }
+.live-host .cm-live-table .is-editing { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 6%, transparent); caret-color: var(--accent-strong); }
+.live-host .cm-live-table-tools { display: none; position: sticky; inset-inline-start: 0; flex-wrap: wrap; gap: 6px; padding-block: 6px 2px; }
+.live-host .cm-live-table:focus-within .cm-live-table-tools { display: flex; }
+.live-host .cm-live-table-tools button { min-height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: 500 .75rem/1 var(--font-sans); cursor: pointer; }
+.live-host .cm-live-table-tools button:hover { background: var(--hover); }
+
+/* Phones */
+:root[data-layout='compact'] .live-host, :root[data-layout='short'] .live-host { --doc-pad: 18px; }
+:root[data-layout='compact'] .live-host .cm-live .cm-content, :root[data-layout='short'] .live-host .cm-live .cm-content { padding: 16px var(--doc-pad) 40vh; overflow-wrap: anywhere; }
+:root[data-layout='compact'] .live-host .cm-editor.cm-live, :root[data-layout='short'] .live-host .cm-editor.cm-live { font-size: var(--reader-size); line-height: var(--live-lead); }
+:root[data-layout='compact'] .live-host .cm-live .cm-line, :root[data-layout='short'] .live-host .cm-live .cm-line { padding-inline-end: 0; }
+/* Enter adds rows; the buttons are back when the keyboard closes. */
+:root[data-layout='short'][data-keyboard='open'] .live-host .cm-live-table:focus-within .cm-live-table-tools { display: none; }
+:root[data-layout='compact'] .cm-live-table-tools button, :root[data-layout='short'] .cm-live-table-tools button { min-height: 44px; padding-inline: 14px; font-size: .8125rem; }
+@media (forced-colors: active) {
+  .live-host .cm-live-rule { background: CanvasText; }
+  .live-host .cm-live-task input { border-color: ButtonText; }
+  .live-host .cm-live-task input:checked { forced-color-adjust: none; border-color: Highlight; background: Highlight; }
+}
+@media (prefers-reduced-motion: reduce) { .live-host .cm-live-edit { transition: none; } }

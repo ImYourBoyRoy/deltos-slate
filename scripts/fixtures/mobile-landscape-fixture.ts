@@ -71,6 +71,8 @@ Object.assign(window, {
       if (command === 'plugin:event|unlisten') { events.delete(args.event as string); return; }
       if (command === 'plugin:window|set_title') return;
       if (command === 'get_recent_documents') return new URLSearchParams(location.search).has('recents') ? ['/simulated/notes/Landscape fixture.md', '/simulated/notes/Project plan.md', '/simulated/notes/Reading list.md', '/simulated/work/Release checklist.md'] : [];
+      if (command === 'get_recent_previews') return [{ path: '/simulated/notes/Project plan.md', title: 'Project plan', excerpt: 'Milestones, owners and dates for the spring release, with the open questions at the end.', modified: Math.floor(Date.now() / 1000) - 7200, missing: false }];
+      if (command === 'list_versions') return [];
       if (command === 'get_app_setting') return appSettings.get(args.key as string) ?? null;
       if (command === 'set_app_setting') { appSettings.set(args.key as string, args.value); return; }
       if (command === 'plugin:store|load') return 1;
@@ -82,7 +84,7 @@ Object.assign(window, {
       if (command === 'read_document') return String(args.documentId).startsWith('notes-') ? opened('', String(args.documentId)) : opened(fixture.saved);
       if (command === 'acceptance_context') return { enabled: false };
       if (command === 'list_recovery') return [];
-      if (command === 'render_source') { if (fixture.failRender) throw 'Render worker unavailable'; fixture.source = args.source as string; return render(fixture.source); }
+      if (command === 'render_source') { if (fixture.failRender) throw 'Render worker unavailable'; if (args.documentId) fixture.source = args.source as string; return render(args.source as string); }
       if (command === 'resolve_asset') return { assetId: 'figure', dataUri: `data:image/svg+xml;base64,${btoa(figure)}`, mime: 'image/svg+xml' };
       if (command === 'validate_recent_document_paths') return (args.paths as string[] | undefined) ?? [];
       if (command === 'lint_document_references') return [];

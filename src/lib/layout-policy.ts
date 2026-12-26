@@ -65,8 +65,6 @@ export interface VisualViewportMetrics {
   layoutHeight: number;
   /** `visualViewport.height`. */
   visualHeight: number;
-  /** `visualViewport.offsetTop`. */
-  offsetTop: number;
   /** `visualViewport.scale` (1 unless pinch-zoomed). */
   scale: number;
 }
@@ -78,9 +76,10 @@ export interface VisualViewportMetrics {
  * window itself resizes; an edge-to-edge activity does not, so the layout viewport
  * stays full height while the *visual* viewport shrinks. Where the layout viewport
  * does shrink, both heights match and this is 0, so the two behaviours never add up.
+ * How far the visual viewport is panned does not matter: the keyboard is just as tall.
  */
-export function keyboardInsetFor({ layoutHeight, visualHeight, offsetTop, scale }: VisualViewportMetrics): number {
+export function keyboardInsetFor({ layoutHeight, visualHeight, scale }: VisualViewportMetrics): number {
   if (!(scale <= 1.01)) return 0; // pinch zoom also shrinks the visual viewport
-  const inset = Math.round(layoutHeight - visualHeight - offsetTop);
+  const inset = Math.round(layoutHeight - visualHeight);
   return inset >= KEYBOARD_MIN_INSET ? inset : 0;
 }

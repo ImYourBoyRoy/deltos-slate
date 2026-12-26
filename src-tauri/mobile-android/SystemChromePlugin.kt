@@ -1,4 +1,4 @@
-package com.markdownnative.desktop
+package com.deltos.slate
 
 // Source of truth for the Android half of "system chrome follows the theme".
 // `tauri android init` generates src-tauri/gen/android (git-ignored);
@@ -20,6 +20,8 @@ package com.markdownnative.desktop
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -33,6 +35,7 @@ import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 
 @InvokeArg
@@ -46,16 +49,23 @@ class ImmersiveArgs {
     var enabled: Boolean = false
 }
 
+@InvokeArg
+class OrientationArgs {
+    /** `auto`, `portrait` or `landscape`, already validated in Rust. */
+    lateinit var mode: String
+}
+
 /** Process-wide state shared by MainActivity (cold start) and the plugin (live updates). */
 object SystemChrome {
     private const val PREFS = "system_chrome"
     private const val KEY_BACKGROUND = "background"
+    private const val KEY_ORIENTATION = "orientation"
     private const val TAG = "SystemChrome"
 
     /**
      * Splash palettes, nearest match wins. Keep in sync with SPLASH_PALETTE in
      * scripts/android-versions.mjs (a test compares them); each id has a
-     * `Theme.markdown_desktop.Starting.<id>` style in the generated resources.
+     * `Theme.deltos_slate.Starting.<id>` style in the generated resources.
      */
     private val SPLASH_PALETTE = listOf(
         "Light" to 0xF2EFE8,
@@ -110,9 +120,41 @@ object SystemChrome {
         if (enabled || changed) applyImmersive(activity)
     }
 
-    /** Re-assert hidden bars (focus regained, rotation): the system can reveal them. A no-op unless immersive. */
+    /** Re-assert which bars show (focus regained, rotation): the system can reveal them. */
     fun reapplyImmersive(activity: Activity) {
-        if (immersive) applyImmersive(activity)
+        applyImmersive(activity)
+    }
+
+    /**
+     * A phone on its side has little height to give away, so the status bar steps back there and a
+     * swipe from the edge shows it for a moment. Tablets and portrait keep it.
+     */
+    private fun sideways(activity: Activity): Boolean {
+        val now = activity.resources.configuration
+        return now.orientation == Configuration.ORIENTATION_LANDSCAPE && now.smallestScreenWidthDp < 600
+    }
+
+    /** The app was opened with "New note" and the page has not made it yet. */
+    @Volatile var noteAsked = false
+
+    /** Keep the screen the way the reader chose; saved so the next start is already turned. */
+    fun setOrientation(activity: Activity, mode: String) {
+        activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ORIENTATION, mode).apply()
+        applyOrientation(activity, mode)
+    }
+
+    fun restoreOrientation(activity: Activity) {
+        val mode = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ORIENTATION, null) ?: return
+        applyOrientation(activity, mode)
+    }
+
+    private fun applyOrientation(activity: Activity, mode: String) {
+        activity.requestedOrientation = when (mode) {
+            // Either way up, but never the other way round.
+            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
 
     private fun applyImmersive(activity: Activity) {
@@ -120,6 +162,10 @@ object SystemChrome {
         if (immersive) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else if (sideways(activity)) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+            controller.hide(WindowInsetsCompat.Type.statusBars())
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
@@ -136,7 +182,7 @@ object SystemChrome {
         val rgb = color and 0xFFFFFF
         val nearest = SPLASH_PALETTE.minByOrNull { (_, value) -> distance(rgb, value) } ?: return
         val id = activity.resources.getIdentifier(
-            "Theme.markdown_desktop.Starting.${nearest.first}", "style", activity.packageName,
+            "Theme.deltos_slate.Starting.${nearest.first}", "style", activity.packageName,
         )
         Log.d(TAG, "splash theme ${nearest.first} -> $id")
         if (id != 0) activity.splashScreen.setSplashScreenTheme(id)
@@ -185,6 +231,32 @@ class SystemChromePlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(ImmersiveArgs::class.java)
         activity.runOnUiThread {
             SystemChrome.setImmersive(activity, args.enabled)
+            invoke.resolve()
+        }
+    }
+    @Command
+    fun setOrientation(invoke: Invoke) {
+        val args = invoke.parseArgs(OrientationArgs::class.java)
+        activity.runOnUiThread {
+            SystemChrome.setOrientation(activity, args.mode)
+            invoke.resolve()
+        }
+    }
+
+    @Command
+    fun takeQuickNote(invoke: Invoke) {
+        val asked = SystemChrome.noteAsked
+        SystemChrome.noteAsked = false
+        invoke.resolve(JSObject().put("asked", asked))
+    }
+
+    @Command
+    fun showKeyboard(invoke: Invoke) {
+        activity.runOnUiThread {
+            SystemChrome.webView?.let { view ->
+                view.requestFocus()
+                WindowCompat.getInsetsController(activity.window, view).show(WindowInsetsCompat.Type.ime())
+            }
             invoke.resolve()
         }
     }

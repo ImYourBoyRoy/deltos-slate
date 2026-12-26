@@ -11,6 +11,7 @@ import {
   RECENT_SHOWN,
   sortTree,
   welcomeRecents,
+  withDeletedLast,
   workspaceFilePath,
 } from './library';
 import type { FileNode } from './types';
@@ -150,5 +151,14 @@ describe('welcomeRecents', () => {
     expect(list[0]).toBe('/docs/r5.md');
     expect(list).not.toContain('/docs/gone.md');
     expect(list.filter((path) => path === '/docs/r5.md')).toHaveLength(1);
+  });
+});
+
+describe('withDeletedLast', () => {
+  const folder = (name: string) => ({ id: name, name, relativePath: name, isDirectory: true, children: [] }) as unknown as FileNode;
+  const root = { ...folder(''), children: [folder('Recently deleted'), folder('Work')] };
+  it('moves the phone folder of deleted documents to the end, and leaves other workspaces alone', () => {
+    expect(withDeletedLast(root, true).children.map((node) => node.name)).toEqual(['Work', 'Recently deleted']);
+    expect(withDeletedLast(root, false)).toBe(root);
   });
 });

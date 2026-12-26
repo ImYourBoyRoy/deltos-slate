@@ -30,7 +30,7 @@ pub(crate) fn read_import_file(path: PathBuf) -> Result<Vec<u8>, CommandError> {
     )
 }
 
-fn read_bounded_file(
+pub(crate) fn read_bounded_file(
     path: &Path,
     max_bytes: u64,
     limit_message: &str,
@@ -183,10 +183,12 @@ pub fn startup_path_grants(
         .filter(|arg| !arg.starts_with('-'))
         .filter_map(|arg| {
             let path = PathBuf::from(&arg);
-            if security::is_markdown(&path) {
+            if let Some(kind) = crate::convert_commands::grant_kind(&path)
+                && !path.is_dir()
+            {
                 security::canonical_existing(&arg)
                     .ok()
-                    .and_then(|path| issue_path_grant(state, path, PathGrantKind::Document).ok())
+                    .and_then(|path| issue_path_grant(state, path, kind).ok())
             } else {
                 security::canonical_workspace(&arg)
                     .ok()
@@ -211,7 +213,7 @@ pub async fn validate_recent_document_paths(
             let Some(known) = crate::settings::is_recent(&app, &raw)? else {
                 continue;
             };
-            if !known.is_file() || !security::is_markdown(&known) {
+            if !known.is_file() || !security::is_document(&known) {
                 continue;
             }
             let text = crate::display_path::display_string(&known);
@@ -244,7 +246,7 @@ pub async fn issue_recent_document_grant(
     let Ok(path) = security::canonical_existing(&known.to_string_lossy()) else {
         return Ok(None);
     };
-    if !security::is_markdown(&path) {
+    if !security::is_document(&path) {
         return Err(CommandError::Invalid(
             "Only Markdown documents can be opened from Recent.".into(),
         ));
@@ -264,7 +266,7 @@ fn resume_target(
     if !phone || launched_with_items {
         return None;
     }
-    remembered.filter(|path| path.is_file() && security::is_markdown(path))
+    remembered.filter(|path| path.is_file() && security::is_document(path))
 }
 
 /// Launch with nothing to open (phones): the document the reader was in, as the
@@ -313,8 +315,12 @@ pub fn issue_asset_drop_grants(state: &SharedState, paths: Vec<PathBuf>) -> Vec<
 /// private app storage (open) or staged as a private Save As target (save);
 /// the returned path is then fed through the normal grant flow. A selection
 /// that cannot be used is an error, never a silent "cancelled".
-async fn choose_file(
+///
+/// `location` is an id from `list_storage_locations`; the dialog then starts in
+/// that folder. It is only a starting point, the user still chooses.
+pub(crate) async fn choose_file(
     app: AppHandle,
+    location: Option<String>,
     title: &'static str,
     filter: Option<(&'static str, &'static [&'static str])>,
     file_name: Option<String>,
@@ -323,6 +329,8 @@ async fn choose_file(
 ) -> Result<Option<PathBuf>, CommandError> {
     #[cfg(desktop)]
     let _ = kind;
+    #[cfg(mobile)]
+    let _ = &location;
     // Android: the dialog plugin maps filter extensions to MIME types, drops the
     // ones the device does not know and then offers `*/*` (every file). Open
     // Markdown therefore uses the app's own picker, which sends an explicit MIME
@@ -340,6 +348,10 @@ async fn choose_file(
         #[cfg(mobile)]
         let suggested_name = file_name.clone();
         let mut dialog = app.dialog().file().set_title(title);
+        #[cfg(desktop)]
+        if let Some(folder) = location.as_deref().and_then(crate::cloud_folders::resolve) {
+            dialog = dialog.set_directory(folder);
+        }
         if let Some((name, extensions)) = filter {
             dialog = dialog.add_filter(name, extensions);
         }
@@ -376,11 +388,13 @@ async fn choose_file(
 pub async fn pick_markdown_path(
     app: AppHandle,
     state: State<'_, SharedState>,
+    location: Option<String>,
 ) -> Result<Option<PathGrant>, CommandError> {
     let Some(path) = choose_file(
         app,
-        "Open Markdown",
-        Some(("Markdown", &["md", "markdown", "mdown", "mkdown"])),
+        location,
+        "Open a document",
+        Some(("Documents", crate::convert_commands::PICKER_EXTENSIONS)),
         None,
         false,
         crate::mobile_files::ImportKind::Markdown,
@@ -390,12 +404,12 @@ pub async fn pick_markdown_path(
         return Ok(None);
     };
     let path = security::canonical_existing(&path.to_string_lossy())?;
-    if !security::is_markdown(&path) {
+    let Some(kind) = crate::convert_commands::grant_kind(&path) else {
         return Err(CommandError::Message(
-            "Only Markdown documents can be opened here.".into(),
+            "This kind of file cannot be opened here.".into(),
         ));
-    }
-    issue_path_grant(state.inner(), path, PathGrantKind::Document).map(Some)
+    };
+    issue_path_grant(state.inner(), path, kind).map(Some)
 }
 
 /// Android and iOS return content URIs or security-scoped bookmarks, not
@@ -406,6 +420,7 @@ pub async fn pick_markdown_path(
 pub async fn pick_workspace_path(
     _app: AppHandle,
     _state: State<'_, SharedState>,
+    _location: Option<String>,
 ) -> Result<Option<PathGrant>, CommandError> {
     Err(CommandError::Message(
         "Opening a workspace folder is not available on mobile yet.".into(),
@@ -417,11 +432,14 @@ pub async fn pick_workspace_path(
 pub async fn pick_workspace_path(
     app: AppHandle,
     state: State<'_, SharedState>,
+    location: Option<String>,
 ) -> Result<Option<PathGrant>, CommandError> {
     let selected = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_title("Open Workspace")
+        let mut dialog = app.dialog().file().set_title("Open Workspace");
+        if let Some(folder) = location.as_deref().and_then(crate::cloud_folders::resolve) {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog
             .blocking_pick_folder()
             .and_then(|path| path.into_path().ok())
     })
@@ -455,6 +473,7 @@ pub async fn pick_import_path(
     };
     let Some(path) = choose_file(
         app,
+        None,
         "Import document",
         Some((name, extensions)),
         None,
@@ -476,7 +495,8 @@ pub async fn pick_image_path(
 ) -> Result<Option<PathGrant>, CommandError> {
     let Some(path) = choose_file(
         app,
-        "Choose replacement image",
+        None,
+        "Choose a picture",
         Some((
             "Images",
             &["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"],
@@ -499,11 +519,32 @@ pub async fn pick_save_path(
     app: AppHandle,
     state: State<'_, SharedState>,
     file_name: String,
+    location: Option<String>,
 ) -> Result<Option<PathGrant>, CommandError> {
+    // Dialogs save under the first filter's extension, so the suggested type
+    // goes first and the others stay available.
+    let suggested = Path::new(&file_name);
+    let filter: (&'static str, &'static [&'static str]) = if crate::textpack::is_slate(suggested) {
+        (
+            "Slate or Markdown",
+            &["slate", "md", "markdown", "mdown", "mkdown", "textpack"],
+        )
+    } else if crate::textpack::is_pack(suggested) {
+        (
+            "TextPack, Slate or Markdown",
+            &["textpack", "slate", "md", "markdown", "mdown", "mkdown"],
+        )
+    } else {
+        (
+            "Markdown or Slate",
+            &["md", "markdown", "mdown", "mkdown", "slate", "textpack"],
+        )
+    };
     let Some(path) = choose_file(
         app,
-        "Save Markdown As",
-        Some(("Markdown", &["md", "markdown", "mdown", "mkdown"])),
+        location,
+        "Save As",
+        Some(filter),
         Some(file_name),
         true,
         crate::mobile_files::ImportKind::Markdown,
@@ -512,7 +553,17 @@ pub async fn pick_save_path(
     else {
         return Ok(None);
     };
-    let path = with_default_markdown_extension(path);
+    let target = resolve_save_target(&with_default_markdown_extension(path))?;
+    if !security::is_document(&target) {
+        return Err(CommandError::Message(
+            "Save As requires a Markdown or Slate file name.".into(),
+        ));
+    }
+    issue_path_grant(state.inner(), target, PathGrantKind::Save).map(Some)
+}
+
+/// A file name (existing or not) in an existing, canonical folder.
+pub(crate) fn resolve_save_target(path: &Path) -> Result<PathBuf, CommandError> {
     let file_name = path
         .file_name()
         .ok_or_else(|| CommandError::Message("Save As requires a file name.".into()))?;
@@ -523,13 +574,52 @@ pub async fn pick_save_path(
         .map_err(|error| {
             CommandError::Message(format!("cannot resolve destination folder: {error}"))
         })?;
-    let target = parent.join(file_name);
-    if !security::is_markdown(&target) {
-        return Err(CommandError::Message(
-            "Save As requires a Markdown file path.".into(),
-        ));
+    Ok(parent.join(file_name))
+}
+
+/// Choose where an exported copy goes. The grant only allows writing that one
+/// file, and only with the extension of the chosen format.
+#[tauri::command]
+pub async fn pick_export_path(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    file_name: String,
+    format: String,
+) -> Result<Option<PathGrant>, CommandError> {
+    let (title, label, extensions): (&'static str, &'static str, &'static [&'static str]) =
+        match format.as_str() {
+            "slate" => ("Export Slate document", "Slate document", &["slate"]),
+            "textpack" => ("Export TextPack", "TextPack bundle", &["textpack"]),
+            "html" => ("Export HTML", "Web page", &["html", "htm"]),
+            _ => return Err(CommandError::Invalid("unsupported export format".into())),
+        };
+    let Some(mut path) = choose_file(
+        app,
+        None,
+        title,
+        Some((label, extensions)),
+        Some(file_name),
+        true,
+        crate::mobile_files::ImportKind::Markdown,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    // Mobile targets are private staging paths; the provider owns the name.
+    if cfg!(desktop) {
+        let has_extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| extensions.contains(&value.to_ascii_lowercase().as_str()));
+        if !has_extension {
+            let mut name = path.file_name().unwrap_or_default().to_os_string();
+            name.push(format!(".{}", extensions[0]));
+            path.set_file_name(name);
+        }
     }
-    issue_path_grant(state.inner(), target, PathGrantKind::Save).map(Some)
+    let target = resolve_save_target(&path)?;
+    issue_path_grant(state.inner(), target, PathGrantKind::Export).map(Some)
 }
 
 #[tauri::command]
@@ -541,7 +631,12 @@ pub async fn open_document_grant(
     compatibility_target: Option<String>,
 ) -> Result<tauri::ipc::Response, CommandError> {
     let path = take_path_grant(state.inner(), token, PathGrantKind::Document)?;
+    #[cfg(mobile)]
+    let (refresh_app, copy) = (app.clone(), path.clone());
     let opened = open_path(app, state, path, profile, compatibility_target).await?;
+    // The document shows at once; a newer original replaces it when it arrives.
+    #[cfg(mobile)]
+    crate::mobile_files::spawn_refresh(refresh_app, opened.id.clone(), copy);
     crate::render_frame::response_for_opened(&opened)
 }
 

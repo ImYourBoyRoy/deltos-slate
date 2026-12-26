@@ -174,19 +174,6 @@ export function contentElementForMappedElements(elements: HTMLElement[], kind: s
     ?? null;
 }
 
-/** Explain why a mapped block remains source-only in visual Edit mode. */
-export function sourceOnlyReason(element: HTMLElement): string {
-  const kind = element.dataset.mapKind ?? '';
-  if (element.querySelector('img') && element.dataset.visualEditable !== 'true') {
-    return 'This image-containing block is safest to edit with its source controls';
-  }
-  if (element.querySelector('ul, ol')) return 'This block contains a nested list';
-  if (element.querySelector('br')) return 'This block contains a hard break';
-  if (kind === 'blockquote') return 'Blockquotes retain their source structure';
-  if (kind === 'details' || kind === 'html_block') return 'This HTML structure is safest to edit in source';
-  if (kind === 'math' || kind === 'diagram' || kind === 'code_block') return 'This rendered object has source-only syntax controls';
-  return 'This Markdown structure is safest to edit in source';
-}
 
 export function ownerElementForMappedElements(elements: HTMLElement[], kind: string): HTMLElement | null {
   if (kind === 'code_block') {

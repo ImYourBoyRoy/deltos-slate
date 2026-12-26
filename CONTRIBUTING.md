@@ -1,4 +1,4 @@
-# Contributing to Markdown Desktop
+# Contributing to Deltos Slate
 
 Thanks for helping. This page only routes you to the right place; the
 authoritative commands live in one spot each so they do not drift.

@@ -13,9 +13,18 @@ pub(crate) use store_assets::*;
 #[path = "store_paths.rs"]
 mod store_paths;
 pub(crate) use store_paths::*;
+#[path = "store_files.rs"]
+mod store_files;
+pub(crate) use store_files::*;
+#[path = "store_library.rs"]
+mod store_library;
+pub(crate) use store_library::*;
 #[path = "store_recovery.rs"]
 mod store_recovery;
 pub(crate) use store_recovery::*;
+#[path = "store_history.rs"]
+mod store_history;
+pub(crate) use store_history::*;
 
 use crate::markdown;
 use crate::model::{
@@ -62,7 +71,15 @@ fn save_document_inner(
 ) -> Result<SaveResult, CommandError> {
     let record = document_record(&state, &document_id)?;
 
-    let result = save_record(&record, &expected_revision, &source)?;
+    let result = save_record(&record, &expected_revision, &source, |replaced| {
+        keep_replaced(&app, &record.path, replaced);
+    })?;
+    #[cfg(mobile)]
+    crate::mobile_files::spawn_write_back(
+        app.clone(),
+        document_id,
+        crate::textpack::user_path(&record.path),
+    );
     if let Some(workspace_id) = record.workspace_id.as_deref()
         && let Err(error) = queue_workspace_index(&app, state.inner(), workspace_id)
     {
@@ -84,8 +101,9 @@ fn save_record(
     record: &StoredDocument,
     expected_revision: &str,
     source: &str,
+    before_replacing: impl FnOnce(&[u8]),
 ) -> Result<SaveResult, CommandError> {
-    if !record.path.is_file() {
+    if !crate::textpack::user_path(&record.path).is_file() {
         return Err(CommandError::Message(
             "The original file is missing. Use Save As to choose a new Markdown path.".into(),
         ));
@@ -95,15 +113,16 @@ fn save_record(
     if let Some(parent) = record.path.parent() {
         remove_legacy_lock_files(parent);
     }
+    crate::textpack::sync_locked(&record.path)?;
     let current_bytes = fs::read(&record.path)?;
     let current_revision = revision_for(&current_bytes);
     if current_revision != expected_revision {
         let (disk_source, encoding, _bom, line_ending, final_newline, _sequences) =
             decode_bytes(&current_bytes, &record.path)?;
+        let shown = crate::textpack::user_path(&record.path);
         let disk_meta = DocumentMeta {
-            path: crate::display_path::display_string(&record.path),
-            file_name: record
-                .path
+            path: crate::display_path::display_string(&shown),
+            file_name: shown
                 .file_name()
                 .and_then(|value| value.to_str())
                 .unwrap_or_default()
@@ -112,7 +131,7 @@ fn save_record(
             encoding,
             line_ending,
             final_newline,
-            modified_at: fs::metadata(&record.path)
+            modified_at: fs::metadata(&shown)
                 .ok()
                 .and_then(|metadata| metadata.modified().ok())
                 .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
@@ -134,7 +153,10 @@ fn save_record(
         record.final_newline,
         &record.newline_sequences,
     )?;
-    atomic_write_locked(&record.path, &bytes)?;
+    before_replacing(&current_bytes);
+    if !crate::textpack::save_locked(&record.path, &bytes, source)? {
+        atomic_write_locked(&record.path, &bytes)?;
+    }
     let meta = document_meta(&record.path, &bytes, record, "github")?;
     Ok(SaveResult {
         revision: revision_for(&bytes),
@@ -151,6 +173,7 @@ pub async fn check_document_revision(
     run_blocking(move || {
         let state = app.state::<SharedState>();
         let record = document_record(state.inner(), &document_id)?;
+        crate::textpack::sync(&record.path)?;
         let bytes = fs::read(&record.path)?;
         Ok(revision_for(&bytes) == expected_revision)
     })
@@ -170,29 +193,42 @@ pub async fn save_document_as(
     let target = take_path_grant(state.inner(), path_grant, PathGrantKind::Save)?;
     let target_identity = fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
     let record = document_record(state.inner(), &document_id)?;
-    if !security::is_markdown(&target) {
+    if !security::is_document(&target) {
         return Err(CommandError::Invalid(
-            "Save As requires a Markdown file path.".into(),
+            "Save As requires a Markdown or Slate file path.".into(),
         ));
     }
-    let target_already_open = lock_state(&state)
-        .documents
-        .values()
-        .any(|candidate| candidate.id != document_id && candidate.path == target_identity);
+    let target_already_open = lock_state(&state).documents.values().any(|candidate| {
+        candidate.id != document_id
+            && crate::textpack::user_path(&candidate.path) == target_identity
+    });
     if target_already_open {
         return Err(CommandError::Invalid(
-            "Save As cannot replace a Markdown file that is already open in another tab.".into(),
+            "Save As cannot replace a file that is already open in another tab.".into(),
         ));
     }
     {
         let target = target.clone();
-        #[cfg(mobile)]
         let export_app = app.clone();
+        let workspace_root = explicit_workspace_root(state.inner(), &record);
+        let profile = profile.clone().unwrap_or_else(|| "github".into());
         run_blocking(move || {
             let _write_lock = acquire_write_lock(&target);
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
+            if crate::textpack::is_pack(&target) {
+                return save_as_pack(
+                    &export_app,
+                    &record,
+                    &source,
+                    &profile,
+                    workspace_root.as_deref(),
+                    &target,
+                );
+            }
+            // A bundle saved as plain Markdown needs its images beside it.
+            copy_companion_files(&record.path, &source, &target)?;
             let bytes = encode_source(
                 &source,
                 &record.encoding,
@@ -224,6 +260,100 @@ pub async fn save_document_as(
     crate::render_frame::response_for_opened(&opened)
 }
 
+/// The root local references may use besides the document's own folder.
+pub(crate) fn explicit_workspace_root(
+    state: &SharedState,
+    record: &StoredDocument,
+) -> Option<PathBuf> {
+    let id = record.workspace_id.as_deref()?;
+    workspace_record(state, id)
+        .ok()
+        .map(|workspace| workspace.root)
+}
+
+fn save_as_pack(
+    app: &AppHandle,
+    record: &StoredDocument,
+    source: &str,
+    profile: &str,
+    workspace_root: Option<&Path>,
+    target: &Path,
+) -> Result<(), CommandError> {
+    use crate::bundle_export;
+    let mut bundle = bundle_export::collect(
+        record,
+        source,
+        profile,
+        workspace_root,
+        &std::collections::HashMap::new(),
+    );
+    bundle
+        .assets
+        .extend(crate::convert_commands::extra_files(&record.path, source));
+    let bytes = bundle_export::pack_bytes(target, &bundle)?;
+    #[cfg(mobile)]
+    crate::mobile_files::export_to_destination(app, target, &bytes)?;
+    atomic_write_locked(target, &bytes)?;
+    if let Err(error) = app.emit("textpack-saved", &bundle.report) {
+        log::warn!("could not report the TextPack contents: {error}");
+    }
+    Ok(())
+}
+
+/// Copy the images of a TextPack next to a Markdown copy of its text. Nothing
+/// is overwritten: a different file with the same name stops the save before
+/// anything is written.
+fn copy_companion_files(document: &Path, source: &str, target: &Path) -> Result<(), CommandError> {
+    let folder = target.parent().unwrap_or(Path::new("."));
+    let mut pending = Vec::new();
+    for (relative, from) in crate::textpack::companion_files(document, source) {
+        let to = folder.join(&relative);
+        if to.exists() {
+            if fs::read(&to)? == fs::read(&from)? {
+                continue;
+            }
+            return Err(CommandError::Invalid(format!(
+                "The folder already has a different {}. Choose an empty folder.",
+                relative.display()
+            )));
+        }
+        pending.push((from, to));
+    }
+    for (from, to) in pending {
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        crate::asset_ops::create_asset_file_exclusive(&to, &fs::read(from)?)?;
+    }
+    Ok(())
+}
+
+/// Write an exported file to the place the user picked (a content URI on
+/// mobile, a path on desktop).
+pub(crate) fn write_export_target(
+    app: &AppHandle,
+    target: &Path,
+    bytes: &[u8],
+) -> Result<(), CommandError> {
+    #[cfg(mobile)]
+    {
+        if !crate::mobile_files::export_to_destination(app, target, bytes)? {
+            // Staged to be shared (mobile_library.rs), not saved somewhere.
+            return atomic_write(target, bytes).map_err(CommandError::from);
+        }
+        // Only the exported copy matters; drop the empty staging folder.
+        if let Some(parent) = target.parent() {
+            let _ = fs::remove_dir(parent);
+        }
+        Ok(())
+    }
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        atomic_write(target, bytes).map_err(CommandError::from)
+    }
+}
+
 #[tauri::command]
 pub async fn close_document(
     app: AppHandle,
@@ -252,6 +382,7 @@ fn inspect_document_inner(
     document_id: String,
 ) -> Result<ConflictResult, CommandError> {
     let record = document_record(&state, &document_id)?;
+    crate::textpack::sync(&record.path)?;
     let current_bytes = fs::read(&record.path).map_err(|e| CommandError::Message(e.to_string()))?;
     let (disk_source, encoding, _bom, line_ending, final_newline, newline_sequences) =
         decode_bytes(&current_bytes, &record.path)?;
@@ -284,6 +415,7 @@ fn adopt_disk_revision_inner(
     document_id: String,
 ) -> Result<SaveResult, CommandError> {
     let mut record = document_record(&state, &document_id)?;
+    crate::textpack::sync(&record.path)?;
     refresh_record_format(&mut record)?;
     let bytes = fs::read(&record.path).map_err(|e| CommandError::Message(e.to_string()))?;
     let meta = document_meta(&record.path, &bytes, &record, "github")?;
@@ -354,7 +486,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 /// this process. The lock lives in memory: an on-disk lock file next to the
 /// document would be visible to the user, never cleaned up, and (when named
 /// after an id containing `:`) would create an NTFS alternate data stream.
-struct WriteLock {
+pub(crate) struct WriteLock {
     key: String,
 }
 
@@ -374,7 +506,7 @@ fn write_lock_registry() -> &'static (
     })
 }
 
-fn acquire_write_lock(path: &Path) -> WriteLock {
+pub(crate) fn acquire_write_lock(path: &Path) -> WriteLock {
     let key = if cfg!(any(windows, target_os = "macos")) {
         path.to_string_lossy().to_lowercase()
     } else {
@@ -432,7 +564,7 @@ fn remove_legacy_lock_files(parent: &Path) {
     }
 }
 
-fn atomic_write_locked(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn atomic_write_locked(path: &Path, bytes: &[u8]) -> Result<()> {
     // The lock serializes revision checks and replacement for this path. The
     // temporary file is flushed before rename, and the parent directory is
     // flushed where the platform permits it. Directory metadata flushing is
@@ -443,6 +575,14 @@ fn atomic_write_locked(path: &Path, bytes: &[u8]) -> Result<()> {
         .ok_or_else(|| anyhow!("file has no parent directory"))?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     temp.write_all(bytes)?;
+    commit_temp_file(temp, path)
+}
+
+/// Flush a finished temporary file and move it over `path`.
+pub(crate) fn commit_temp_file(temp: tempfile::NamedTempFile, path: &Path) -> Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow!("file has no parent directory"))?;
     #[cfg(not(windows))]
     if let Ok(metadata) = fs::metadata(path) {
         temp.as_file().set_permissions(metadata.permissions())?;
@@ -503,7 +643,9 @@ fn watch_document(app: &AppHandle, state: &State<'_, SharedState>, record: &Stor
     let document_id = record.id.clone();
     let workspace_id = record.workspace_id.clone();
     let handle = app.clone();
-    let watcher = build_document_watcher(&record.path, move || {
+    // For a bundle, the file that changes is the pack itself.
+    let watched = crate::textpack::user_path(&record.path);
+    let watcher = build_document_watcher(&watched, move || {
         if let Err(error) = handle.emit("document-changed", document_id.clone()) {
             log::warn!("could not emit document-changed: {error}");
         }
@@ -578,6 +720,61 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn a_textpack_saves_through_the_normal_path_and_detects_outside_changes() {
+        crate::textpack::init_for_tests();
+        let dir = tempdir().unwrap();
+        let folder = dir.path().canonicalize().unwrap();
+        let pack = folder.join("Notes.textpack");
+        let image = vec![("assets/a.png".to_owned(), b"png".to_vec())];
+        let write = |text: &str| {
+            fs::write(
+                &pack,
+                crate::textpack::build("Notes", text.as_bytes(), &image).unwrap(),
+            )
+            .unwrap();
+        };
+        write("![a](assets/a.png)\r\n");
+        let working = crate::textpack::open(&pack).unwrap();
+        let record = build_document_record(&working, None).unwrap();
+        let bytes = fs::read(&working).unwrap();
+        let meta = document_meta(&working, &bytes, &record, "github").unwrap();
+        assert_eq!(meta.file_name, "Notes.textpack");
+
+        let saved = save_record(
+            &record,
+            &revision_for(&bytes),
+            "![a](assets/a.png)\nmore\n",
+            |_| (),
+        )
+        .unwrap();
+        // The document's own line endings survive inside the bundle too.
+        assert_eq!(
+            crate::textpack::read_text(&pack).unwrap(),
+            b"![a](assets/a.png)\r\nmore\r\n"
+        );
+
+        write("someone else\r\n");
+        assert!(matches!(
+            save_record(&record, &saved.revision, "mine\n", |_| ()),
+            Err(CommandError::Conflict(conflict)) if conflict.disk_source.starts_with("someone else")
+        ));
+        assert_eq!(
+            crate::textpack::read_text(&pack).unwrap(),
+            b"someone else\r\n"
+        );
+
+        // Saved as plain Markdown, the images it uses land beside the copy.
+        let out = folder.join("out");
+        fs::create_dir(&out).unwrap();
+        let text = "![a](assets/a.png)";
+        copy_companion_files(&working, text, &out.join("Notes.md")).unwrap();
+        assert_eq!(fs::read(out.join("assets/a.png")).unwrap(), b"png");
+        fs::write(out.join("assets/a.png"), b"different").unwrap();
+        assert!(copy_companion_files(&working, text, &out.join("Notes.md")).is_err());
+        assert_eq!(fs::read(out.join("assets/a.png")).unwrap(), b"different");
+    }
+
+    #[test]
     fn recovered_baseline_conflicts_with_a_later_disk_write_and_utf16_saves_stay_encoded() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("recovered.md");
@@ -594,12 +791,12 @@ mod tests {
             newline_sequences: vec![],
         };
         let base = revision_for(&original);
-        let saved = save_record(&record, &base, "Edited é 😀").unwrap();
+        let saved = save_record(&record, &base, "Edited é 😀", |_| ()).unwrap();
         let bytes = fs::read(&path).unwrap();
         assert_eq!(decode_bytes(&bytes, &path).unwrap().0, "Edited é 😀");
         assert_eq!(saved.revision, revision_for(&bytes));
         assert!(matches!(
-            save_record(&record, &base, "Recovered edits"),
+            save_record(&record, &base, "Recovered edits", |_| ()),
             Err(CommandError::Conflict(_))
         ));
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -811,7 +1008,7 @@ mod tests {
         fs::write(&path, &original).unwrap();
         fs::write(dir.path().join(".markdown-desktop-id"), b"").unwrap();
         let record = build_document_record(&path, None).unwrap();
-        save_record(&record, &revision_for(&original), "b").unwrap();
+        save_record(&record, &revision_for(&original), "b", |_| ()).unwrap();
         assert!(!dir.path().join(".markdown-desktop-id").exists());
         assert_eq!(fs::read(&path).unwrap(), b"b");
     }

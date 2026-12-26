@@ -47,22 +47,19 @@ function createHarness(renderSource: RenderControllerOptions['renderSource']) {
   const snapshots: string[] = [];
   const recovery: string[] = [];
   const statuses: string[] = [];
-  const setIncrementalCommit = vi.fn();
   const controller = createRenderController({
     getTabs: () => tabs,
     setTabs: (nextTabs) => { tabs = nextTabs; },
     getActiveId: () => 'doc',
     getProfile: () => 'github' as MarkdownProfile,
     getCompatibilityTarget: () => 'githubReadme' as CompatibilityTarget,
-    getIncrementalCommit: () => ({}),
     renderSource,
     cacheSnapshot: (tabId, source) => { snapshots.push(`${tabId}:${source}`); },
-    setIncrementalCommit,
     scheduleFilesystemLintRefresh: vi.fn(),
     scheduleRecoverySnapshot: (tabId, source) => { recovery.push(`${tabId}:${source}`); },
     setStatusMessage: (message) => { statuses.push(message); },
   });
-  return { controller, getTabs: () => tabs, setTabs: (nextTabs: Tab[]) => { tabs = nextTabs; }, snapshots, recovery, statuses, setIncrementalCommit };
+  return { controller, getTabs: () => tabs, setTabs: (nextTabs: Tab[]) => { tabs = nextTabs; }, snapshots, recovery, statuses };
 }
 
 describe('render controller', () => {
@@ -125,7 +122,6 @@ describe('render controller', () => {
     harness.controller.enqueue('doc', 'one', harness.controller.nextGeneration('doc'));
     await flushQueue();
 
-    expect(harness.setIncrementalCommit).toHaveBeenCalledWith(undefined, undefined);
     expect(harness.statuses).toEqual(['Preview refresh failed; retry the edit or reopen the document.']);
     harness.controller.dispose();
   });

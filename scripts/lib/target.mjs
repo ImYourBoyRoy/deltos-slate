@@ -43,7 +43,7 @@ export function resolveTarget(args, { label = 'Tauri', hostPlatform = process.pl
     targetTriple,
     targetPlatform,
     targetArchitecture,
-    binaryName: targetPlatform === 'win32' ? 'markdown-desktop.exe' : 'markdown-desktop',
+    binaryName: targetPlatform === 'win32' ? 'deltos-slate.exe' : 'deltos-slate',
     platformDirectory: `${targetPlatform}-${targetArchitecture}`,
   };
 }

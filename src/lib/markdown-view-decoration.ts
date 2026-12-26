@@ -17,7 +17,6 @@ function spanLookupFor(sourceMap: SourceMap): SpanLookup {
 function decorateFence(
   pre: HTMLPreElement,
   spanFor: SpanLookup,
-  editable: boolean,
   onRevealSource: (mapId: string) => void,
 ) {
   if (pre.dataset.fenceDecorated === 'true') return;
@@ -44,8 +43,8 @@ function decorateFence(
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'fence-source-button';
-    button.textContent = editable ? 'Open in source' : 'Reveal in source';
-    button.setAttribute('aria-label', `${editable ? 'Open' : 'Reveal'} ${language} code block in the Markdown source`);
+    button.textContent = 'Show in Raw';
+    button.setAttribute('aria-label', `Show this ${language} block in Raw`);
     button.addEventListener('pointerdown', (event) => event.stopPropagation());
     button.addEventListener('click', (event) => {
       event.preventDefault();
@@ -62,14 +61,13 @@ function decorateFence(
 export function decorateFenceChrome(
   host: ParentNode,
   sourceMapForRender: SourceMap,
-  editable: boolean,
   onRevealSource: (mapId: string) => void,
 ) {
   const fences = host instanceof Element && host.matches('pre')
     ? [host as HTMLPreElement, ...host.querySelectorAll<HTMLPreElement>('pre')]
     : [...host.querySelectorAll<HTMLPreElement>('pre')];
   const spanFor = spanLookupFor(sourceMapForRender);
-  fences.forEach((pre) => decorateFence(pre, spanFor, editable, onRevealSource));
+  fences.forEach((pre) => decorateFence(pre, spanFor, onRevealSource));
 }
 
 export function decorateTaskCheckboxes(host: ParentNode) {
@@ -135,22 +133,20 @@ const DECORATION_SELECTOR = 'input[type="checkbox"], pre, [data-map-id]';
 export function decorateRenderedRoot(
   root: ParentNode,
   sourceMapForRender: SourceMap,
-  editable: boolean,
   onRevealSource: (mapId: string) => void,
 ) {
-  runSteps(decorateRenderedRootSteps(root, sourceMapForRender, editable, onRevealSource));
+  runSteps(decorateRenderedRootSteps(root, sourceMapForRender, onRevealSource));
 }
 
 /** Time-sliced `decorateRenderedRoot`; stops early when `isCurrent` turns false. */
 export async function decorateRenderedRootAsync(
   root: ParentNode,
   sourceMapForRender: SourceMap,
-  editable: boolean,
   onRevealSource: (mapId: string) => void,
   pace: Pace,
   isCurrent?: () => boolean,
 ): Promise<void> {
-  await runStepsSliced(decorateRenderedRootSteps(root, sourceMapForRender, editable, onRevealSource), pace, isCurrent);
+  await runStepsSliced(decorateRenderedRootSteps(root, sourceMapForRender, onRevealSource), pace, isCurrent);
 }
 
 /**
@@ -161,7 +157,6 @@ export async function decorateRenderedRootAsync(
 export function* decorateRenderedRootSteps(
   root: ParentNode,
   sourceMapForRender: SourceMap,
-  editable: boolean,
   onRevealSource: (mapId: string) => void,
 ): Steps<void> {
   const spanFor = spanLookupFor(sourceMapForRender);
@@ -171,7 +166,7 @@ export function* decorateRenderedRootSteps(
       return;
     }
     applyMapTooltip(node as HTMLElement, spanFor);
-    if (node.tagName === 'PRE') decorateFence(node as HTMLPreElement, spanFor, editable, onRevealSource);
+    if (node.tagName === 'PRE') decorateFence(node as HTMLPreElement, spanFor, onRevealSource);
   };
   if (root instanceof Element && root.matches(DECORATION_SELECTOR)) decorate(root);
   for (const child of [...root.children]) {

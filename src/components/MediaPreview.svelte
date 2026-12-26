@@ -4,6 +4,7 @@
     nextMediaPreviewZoom,
     type MediaPreview as MediaPreviewData,
   } from '../lib/media-preview';
+  import { setStyledMarkup } from '../lib/csp-nonce';
   import { layout } from '../lib/layout-policy.svelte';
   import Dialog from './Dialog.svelte';
   import Icon from './Icon.svelte';
@@ -98,6 +99,8 @@
     return `transform: scale(${zoom});`;
   }
 
+  const styledDiagram = (markup: string) => (element: HTMLElement) => setStyledMarkup(element, markup);
+
   function retryPreview() {
     previewError = false;
     previewLoading = media.kind === 'video' || media.kind === 'embed';
@@ -106,7 +109,7 @@
 </script>
 
 <Dialog id="media-preview-dialog" class="media-preview-dialog" labelledby="media-preview-title" {onClose}>
-  <div class="media-preview-body" style="display: contents" role="presentation" onkeydown={handleKeydown}>
+  <div class="media-preview-body" role="presentation" onkeydown={handleKeydown}>
     {#if layout.sidebarsAreDrawers}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <header
@@ -137,9 +140,7 @@
       {/if}
       {#key previewAttempt}
       {#if media.kind === 'diagram'}
-        <div class="media-preview-art media-preview-diagram" style={zoomStyle()}>
-          {@html media.svgMarkup}
-        </div>
+        <div class="media-preview-art media-preview-diagram" style={zoomStyle()} {@attach styledDiagram(media.svgMarkup)}></div>
       {:else if media.kind === 'video'}
         <video class="media-preview-art media-preview-video" style={zoomStyle()} src={media.src} poster={media.poster} controls playsinline preload="metadata" aria-label={media.alt} onloadedmetadata={() => (previewLoading = false)} onerror={() => { previewLoading = false; previewError = true; }}>
           <track kind="captions" srclang="en" label="Captions" />

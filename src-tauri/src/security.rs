@@ -34,6 +34,11 @@ pub fn is_markdown(path: &Path) -> bool {
     )
 }
 
+/// Anything the app opens as a document: a Markdown file or a TextPack bundle.
+pub fn is_document(path: &Path) -> bool {
+    is_markdown(path) || crate::textpack::is_pack(path)
+}
+
 pub fn safe_child(root: &Path, relative: &str) -> Result<PathBuf> {
     let canonical_root = root
         .canonicalize()

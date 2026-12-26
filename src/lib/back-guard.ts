@@ -46,7 +46,10 @@ export class BackGuard {
         this.#host.clearTimeout(this.#timer);
         this.#timer = undefined;
       }
-      if (!this.#pushed) {
+      // history.back() is asynchronous. An entry pushed while one is on its way
+      // would be the one it removes, and the next close would leave the page:
+      // wait for it to arrive (#onPop pushes then).
+      if (!this.#pushed && !this.#ignorePop) {
         this.#host.history.pushState(BACK_GUARD_STATE, '');
         this.#pushed = true;
       }
@@ -62,6 +65,11 @@ export class BackGuard {
       this.#ignorePop = true;
       this.#host.history.back();
     }, 0);
+  }
+
+  /** Back as Android reports it to a listener, without a trip through the history. */
+  press(): void {
+    if (this.#isOpen()) this.#closeTop();
   }
 
   dispose(): void {
@@ -80,6 +88,7 @@ export class BackGuard {
   #onPop = (): void => {
     if (this.#ignorePop) {
       this.#ignorePop = false;
+      if (this.#open) this.sync(true);
       return;
     }
     if (!this.#pushed) return;

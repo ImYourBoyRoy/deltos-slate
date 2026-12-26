@@ -14,11 +14,16 @@ export class ShellSelection {
   selectedMapId = $state<string | undefined>();
   /** Source range projected from the rendered pane (or a Find/issue reveal). */
   selectedVisual = $state.raw<TextSelection | undefined>();
+  /** Counts caret moves on the rendered page: inside one block the selection itself stays the same. */
+  caretMoves = $state(0);
+  /** Where the rendered page puts the caret after its next render, so typing can go on. */
+  caretRequest = $state.raw<TextSelection | null>(null);
 
   /** Reset everything when the visible document changes. */
   clear(): void {
     this.editor = { from: 0, to: 0 };
     this.sourceActive = false;
+    this.caretRequest = null;
     this.hoveredMapId = undefined;
     this.selectedMapId = undefined;
     this.selectedVisual = undefined;

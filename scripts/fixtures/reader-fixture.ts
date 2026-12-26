@@ -172,7 +172,7 @@ function fileNode(paths: string[]) {
 }
 const IMPORT_ID = '0123456789abcdef0123456789abcdef';
 const recentPaths = Array.from({ length: recentCount }, (_unused, index) => (index % 2 === 0
-  ? `/data/data/com.markdownnative.desktop/files/imports/${IMPORT_ID.slice(0, 31)}${index}/Trip plan ${index + 1}.md`
+  ? `/data/data/com.deltos.slate/files/imports/${IMPORT_ID.slice(0, 31)}${index}/Trip plan ${index + 1}.md`
   : `/storage/emulated/0/Documents/Journal/entry-${index + 1}.md`));
 
 const GONE = '/simulated/docs/gone-pin.md';
@@ -228,11 +228,13 @@ Object.assign(window, {
       if (command === 'open_workspace_grant' || command === 'refresh_workspace') {
         return workspaceInfo();
       }
-      if (command === 'search_workspace') return workspaceFiles.map((file, index) => ({ documentId: `ws:${file}`, path: `/simulated/notes/${file}`, relativePath: file, title: file.split('/').pop(), snippet: `Match for ${String(args.query)} in ${file}`, line: index + 1 }));
+      if (command === 'search_workspace') return workspaceFiles.filter((file) => file.toLowerCase().includes(String(args.query).toLowerCase())).map((file, index) => ({ documentId: `ws:${file}`, path: `/simulated/notes/${file}`, relativePath: file, title: file.split('/').pop(), snippet: `Match for ${String(args.query)} in ${file}`, line: index + 1 }));
       if (command === 'document_backlinks') return [];
       if (command === 'acceptance_context') return { enabled: false };
       if (command === 'list_recovery') return [];
       if (command === 'get_recent_documents') return recentPaths;
+      if (command === 'get_recent_previews') return recentPaths.map((path, index) => ({ path, title: '', excerpt: `First words of note ${index + 1}.`, modified: Math.floor(Date.now() / 1000) - (index + 1) * 86_400, missing: false }));
+      if (command === 'list_versions') return [];
       if (command === 'set_recent_documents') return args.paths;
       if (command === 'validate_recent_document_paths') return args.paths ?? recentPaths;
       if (command === 'pick_markdown_path') return null;

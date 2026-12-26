@@ -37,7 +37,8 @@
 }
 
 @layer components {
-  .app-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; color: var(--text); background: var(--app-bg); }
+  /* clip, not hidden: focusing something near a closed drawer must not slide the whole app sideways. */
+  .app-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; overflow: clip; color: var(--text); background: var(--app-bg); }
 
   /* ---------------------------------------------------------------- controls
      One control system for the desktop shell: 28px bar controls, 32px dialog and
@@ -185,24 +186,6 @@
   .search-result small, .info-row small, .issue-row small { display: block; overflow: hidden; margin-block-start: 2px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; font-size: .75rem; }
   .document-area { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--app-bg); }
 
-  /* ----------------------------------------------------------------- welcome */
-  .welcome { display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: safe center; min-height: 0; margin: auto; padding: 40px 50px; overflow-y: auto; }
-  .welcome-logo { width: 52px; height: 52px; margin-block-end: 22px; object-fit: contain; }
-  .eyebrow, .doc-type { margin: 0 0 10px; color: var(--muted); font-size: .8125rem; font-weight: 500; }
-  .welcome h1 { margin: 0; color: var(--heading); font-size: clamp(2rem, 4vw, 2.75rem); font-weight: 650; line-height: 1.08; letter-spacing: -.03em; }
-  .welcome h1 em { color: var(--accent-strong); font-style: normal; }
-  .welcome-copy { max-width: 480px; margin: 18px 0 24px; color: var(--muted); font-size: .9375rem; line-height: 1.6; }
-  .welcome-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .welcome-hints { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-block-start: 32px; color: var(--muted); font-size: .75rem; }
-  .welcome-hints kbd { margin-inline-end: 5px; }
-  .welcome-recent { width: min(520px, 100%); margin-block-start: 32px; }
-  .welcome-recent h2 { margin: 0 0 6px; color: var(--muted); font-size: .8125rem; font-weight: 500; }
-  .welcome-recent-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
-  .welcome-recent-list button { display: grid; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--ctl-radius); color: var(--text); background: transparent; text-align: start; cursor: pointer; }
-  .welcome-recent-list button:hover { background: var(--hover); }
-  .welcome-recent-list button:focus-visible { background: var(--hover); outline: 2px solid var(--accent); outline-offset: -2px; }
-  .welcome-recent-list strong { font-size: .8125rem; font-weight: 500; }
-  .welcome-recent-list small { color: var(--muted); font-size: .75rem; }
   /* The find bar is its own inline-size container: the compact layout below
      follows the pane width, not the window width. */
   .find-bar { container: find-bar / inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px clamp(24px, 5vw, 78px); border-block-end: 1px solid var(--border); background: var(--panel); }
@@ -219,16 +202,15 @@
   .header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
   .header-actions button { min-height: var(--ctl-h); padding: 0 8px; border: 0; border-radius: var(--ctl-radius); color: var(--muted); background: transparent; font-size: .75rem; cursor: pointer; }
   .header-actions button:hover { color: var(--text); background: var(--hover); }
-  .header-actions .issue-summary { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; }
   .header-actions .compatibility-indicator { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
   .compatibility-indicator-dot { border-radius: 50%; }
   .compatibility-indicator.compatibility-error { color: var(--danger); }
   .compatibility-indicator.compatibility-warning { color: var(--accent-strong); }
   .compatibility-indicator.compatibility-info { color: var(--accent-strong); }
   .compatibility-indicator.compatibility-off { color: var(--faint); }
-  .issue-summary-error, .issue-error { color: var(--danger); }
-  .issue-summary-warning, .issue-warning { color: var(--accent-strong); }
-  .issue-summary-info, .issue-info { color: var(--muted); }
+  .issue-error { color: var(--danger); }
+  .issue-warning { color: var(--accent-strong); }
+  .issue-info { color: var(--muted); }
   .document-views { flex: 1 1 auto; min-height: 0; height: auto; overflow: auto; }
   .document-views.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: hidden; }
   .document-views:not(.split) .rendered-pane { overflow: visible; }
@@ -237,6 +219,7 @@
   .document-views.split .rendered-pane { border-inline-end: 1px solid var(--border); }
   .source-pane { background: color-mix(in srgb, var(--panel) 40%, transparent); }
   .source-pane.source-hidden { display: none; }
+
 
   /* --------------------------------------------------------- inspector pane
      Five panels in one row: icon tabs (name in the tooltip and the accessible
@@ -262,8 +245,6 @@
   .status-live.ready { background: var(--success); }
   .toolbar-edit:disabled, .view-switcher button:disabled { opacity: .35; cursor: default; }
   .heading-actions { display: flex; align-items: center; gap: 2px; }
-  .depth-control { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: .75rem; font-weight: 400; }
-  .depth-control strong { min-width: 1.2em; color: var(--text); font-weight: 500; text-align: center; }
   .file-tree-shell { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
   .file-tree-shell.scanning .file-tree { filter: blur(3px); pointer-events: none; transform: scale(0.995); }
   .tree-scan-overlay { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--text); background: color-mix(in srgb, var(--sidebar) 60%, transparent); font-size: .75rem; }
@@ -472,13 +453,6 @@
 @layer utilities {
   .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 
-  /* Last layer, so no !important is needed to beat the component rules. */
-  @media print {
-    .app-toolbar, .left-sidebar, .right-sidebar, .bottom-bar, .document-header { display: none; }
-    .document-views { height: auto; overflow: visible; }
-    .markdown-view { max-width: none; color: #111; }
-  }
-
   /*
    * Forced colors (Windows High Contrast and similar). System colours only.
    * Focus keeps a real outline, box-shadow-only indicators get an outline
@@ -494,7 +468,7 @@
     :is(.icon-button, .tab-close, .new-tab, .view-switcher button, .sidebar-tabs button, .right-tabs button, .sidebar-heading button, .recent-sidebar-clear, .recent-sidebar-remove) { outline: 1px solid ButtonText; outline-offset: -1px; }
 
     /* Rows: edge on hover. */
-    :is(.tree-row, .outline-row, .search-result, .info-row, .issue-row, .recent-sidebar-item, .palette-list button, .slash-menu button, .context-menu button):hover { outline: 1px solid Highlight; outline-offset: -1px; }
+    :is(.tree-row, .outline-row, .search-result, .info-row, .issue-row, .recent-sidebar-item, .palette-list button, .context-menu button):hover { outline: 1px solid Highlight; outline-offset: -1px; }
 
     /* Selected / active / pressed. */
     :is(
@@ -515,7 +489,6 @@
     .tree-row.active,
     .palette-list button.active,
     .palette-list [role="option"][aria-selected="true"],
-    .slash-menu button.active,
     .recent-sidebar-row.active,
     .outline-row[aria-current="location"]
     ) { color: HighlightText; background: Highlight; outline: 2px solid ButtonText; outline-offset: -2px; }
@@ -537,7 +510,6 @@
     .tree-row.active,
     .palette-list button.active,
     .palette-list [role="option"][aria-selected="true"],
-    .slash-menu button.active,
     .recent-sidebar-row.active,
     .outline-row[aria-current="location"]
     ) :is(span, strong, small, kbd, svg) { color: inherit; }
@@ -562,6 +534,5 @@
     .map-find-active, .map-selected, .map-source-selected { outline-color: Highlight; }
     .source-selection-range { forced-color-adjust: none; background: color-mix(in srgb, Highlight 40%, transparent); }
     ::highlight(markdown-source-selection) { background-color: Highlight; color: HighlightText; }
-    .block-handle.is-active, .block-handle.is-selected, .block-handle:focus-within { outline: 1px solid CanvasText; }
   }
 }

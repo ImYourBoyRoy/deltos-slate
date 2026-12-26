@@ -27,11 +27,8 @@ const acceptanceSuites = [
   'src/lib/source-sync.test.ts',
   'src/lib/html-sub-spans.test.ts',
   'src/lib/split-scroll-link.test.ts',
-  'src/lib/rendered-pane-contract.test.ts',
-  'src/lib/markdown-view-visual-editing.test.ts',
-  'src/lib/markdown-view-render.test.ts',
-  'src/lib/visual-structure.test.ts',
-  'src/lib/rich-visual-edit.test.ts',
+  'src/lib/live-editor.test.ts',
+  'src/lib/autosave.test.ts',
   'src/components/MarkdownView.test.ts',
 ];
 
@@ -40,8 +37,9 @@ const requiredModules = [
   'src/lib/document-revision.ts',
   'src/lib/html-sub-spans.ts',
   'src/lib/split-scroll-link.ts',
-  'src/lib/rendered-pane-contract.ts',
-  'src/lib/markdown-view-visual-editing.ts',
+  'src/lib/live-preview.ts',
+  'src/lib/live-keys.ts',
+  'src/lib/autosave.ts',
 ];
 
 const failures = [];

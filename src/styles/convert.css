@@ -1,0 +1,35 @@
+/* The dialog that shows a document of another app (ConvertDialog, GoogleLinkDialog). */
+dialog.app-dialog.dlg.convert-dialog { width: min(860px, calc(100vw - 48px)); }
+.convert-body { display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.convert-body > * { flex: none; }
+.convert-body > .convert-page { flex: 0 1 min(56vh, 640px); min-height: 120px; padding: 0 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--app-bg); overflow: auto; }
+.convert-page:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.convert-page .markdown-view { max-width: none; margin: 0; padding: 16px 0; }
+.convert-more { padding-block: 0 16px; }
+.convert-notes { max-height: 30vh; color: var(--text); font-size: .8125rem; line-height: 1.6; overflow: auto; }
+.convert-notes > summary { display: list-item; width: max-content; max-width: 100%; min-height: 24px; border-radius: 4px; font-weight: 500; cursor: pointer; }
+.convert-notes > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.convert-notes > ul { margin: 4px 0 0; padding-inline-start: 20px; color: var(--muted); overflow-wrap: anywhere; }
+.convert-error, .convert-explain { overflow-wrap: anywhere; }
+.convert-error { color: var(--danger); }
+.convert-place { align-self: center; margin-inline-end: auto; }
+
+:root:is([data-layout='compact'], [data-layout='short']) .convert-notes { font-size: 1rem; }
+:root:is([data-layout='compact'], [data-layout='short']) .convert-notes > summary { min-height: 44px; line-height: 44px; }
+:root:is([data-layout='compact'], [data-layout='short']) .convert-explain { font-size: .875rem; line-height: 1.5; }
+
+/* Upright phones: the page first, then full-width choices with the main one on top. */
+:root[data-layout='compact'] .convert-body { overflow: auto; }
+:root[data-layout='compact'] .convert-body > .convert-page { flex-basis: 52vh; padding-inline: 14px; }
+:root[data-layout='compact'] .convert-dialog .dlg-actions { flex-flow: column-reverse; gap: 8px; }
+:root[data-layout='compact'] dialog.app-dialog.dlg.convert-dialog .dlg-actions > :is(.secondary-button, .primary-button) { flex: none; width: 100%; }
+:root[data-layout='compact'] .convert-place { align-self: flex-start; order: 1; }
+
+/* Phones on their side have little height: the whole body scrolls, not a box inside it. */
+:root[data-layout='short'] dialog.app-dialog.dlg.convert-dialog { width: calc(100vw - 24px); max-width: none; max-height: calc(100vh - 16px); }
+:root[data-layout='short'] .convert-dialog .dlg-header { padding-block-start: 8px; }
+:root[data-layout='short'] .convert-dialog .dlg-actions { flex-wrap: nowrap; padding-block: 8px; }
+:root[data-layout='short'] .convert-body { display: block; overflow: auto; }
+:root[data-layout='short'] .convert-notes { max-height: none; }
+:root[data-layout='short'] .convert-body > * + * { margin-block-start: 8px; }
+:root[data-layout='short'] .convert-body > .convert-page { min-height: 0; overflow: visible; }

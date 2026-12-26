@@ -23,8 +23,8 @@
 
 <script lang="ts">
   import { layout } from '../lib/layout-policy.svelte';
-  import type { ViewMode } from '../lib/types';
-  import { VIEW_MODE_LABELS, viewModeTitle } from '../lib/view-labels';
+  import { screenRotation } from '../lib/screen-rotation.svelte';
+  import { DOCUMENT_VIEWS, type DocumentView } from '../lib/view-labels';
   import Icon from './Icon.svelte';
 
   type ToolbarAction = () => void;
@@ -36,6 +36,7 @@
     documentSubtitle = '',
     documentCount = 0,
     dirty = false,
+    saveState = '',
     canGoBack = false,
     canGoForward = false,
     paletteShortcut,
@@ -48,19 +49,22 @@
     editShortcut = 'Ctrl+E',
     onOpenSettings,
     onOpenMenu,
-    onToggleView,
-    viewMode = 'rendered',
     onOpenSwitcher,
     onSave,
+    view = 'read',
+    splitAllowed = true,
+    onViewChange = () => undefined,
   }: {
     workspaceName?: string;
     documentPath?: string;
     documentTitle?: string | undefined;
-    /** Phone app bar: one muted line under the title (folder, "Imported copy"). */
+    /** Phone app bar: one muted line under the title (folder, "Opened file"). */
     documentSubtitle?: string;
     /** Phone app bar: how many documents are open (the title opens the switcher when > 1). */
     documentCount?: number;
     dirty?: boolean;
+    /** "Saving…" or "Saved" while writing with automatic saving on. */
+    saveState?: string;
     canGoBack?: boolean;
     canGoForward?: boolean;
     paletteShortcut: string;
@@ -75,24 +79,33 @@
     onOpenSettings: ToolbarAction;
     /** Phone: the hamburger opens the app menu drawer. */
     onOpenMenu?: ToolbarAction;
-    /** Phone: one-tap Rendered <-> Raw toggle (hidden while editing and with no document). */
-    onToggleView?: ToolbarAction;
-    /** The view currently showing; the toggle's icon names the view a tap switches to. */
-    viewMode?: ViewMode;
     onOpenSwitcher?: ToolbarAction;
     onSave?: ToolbarAction;
+    /** Desktop: the one choice between reading, writing and the plain Markdown. */
+    view?: DocumentView;
+    splitAllowed?: boolean;
+    onViewChange?: (view: DocumentView) => void;
   } = $props();
 
   const phone = $derived(layout.sidebarsAreDrawers);
   const multiple = $derived(documentCount > 1);
-  const toRaw = $derived(viewMode === 'rendered');
-  const viewToggleLabel = $derived(`Switch to ${viewModeTitle(toRaw ? 'source' : 'rendered')}`);
-  const editLabel = $derived(editing ? 'Read — switch to reading view' : 'Edit — switch to visual editing');
+  const editLabel = $derived(editing ? 'Done writing' : 'Write on the page');
+  const views = $derived(DOCUMENT_VIEWS.filter((item) => item.id !== 'split' || splitAllowed));
+
+  function moveView(event: KeyboardEvent) {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const next = views[(views.findIndex((item) => item.id === view) + step + views.length) % views.length]!;
+    onViewChange(next.id);
+    document.getElementById(`view-${next.id}-tab`)?.focus();
+  }
   const crumbs = $derived(breadcrumbParts(workspaceName, documentPath, documentTitle));
 </script>
 
 {#if phone}
-  <!-- Phone app bar: [menu] [title / subtitle] [save] [search] [Rendered/Raw] [edit or done]. Everything else (Files, Back/Forward, Settings, Split, full screen) lives in the app menu drawer. -->
+  <!-- On its side this bar stands along the edge (mobile-rail.css).
+       Phone app bar: [menu] [title / subtitle] [save, only when nothing saves by itself] [search] [write or done]. Everything else lives in the app menu drawer. -->
   <header class="app-toolbar phone-toolbar">
     <button class="app-bar-button toolbar-menu" type="button" aria-label="Open menu" aria-haspopup="dialog" title="Menu" onclick={onOpenMenu}><Icon name="menu" size={24} /></button>
     {#if multiple}
@@ -106,7 +119,7 @@
     {:else}
       <div class="app-bar-title" title={documentPath}>
         <span class="app-bar-heading">
-          <span class="app-bar-name">{documentTitle ?? 'Markdown'}</span>{#if dirty}<span class="dirty-dot" role="img" aria-label="Unsaved changes"></span>{/if}
+          <span class="app-bar-name">{documentTitle ?? 'Deltos Slate'}</span>{#if dirty}<span class="dirty-dot" role="img" aria-label="Unsaved changes"></span>{/if}
         </span>
         {#if documentSubtitle || (!documentTitle && workspaceName !== 'No folder open')}<span class="app-bar-subtitle">{documentSubtitle || workspaceName}</span>{/if}
       </div>
@@ -114,12 +127,12 @@
     {#if hasActiveDocument && dirty && onSave}
       <button class="app-bar-button toolbar-save" type="button" aria-label="Save" title="Save" onclick={onSave}><Icon name="save" size={24} /></button>
     {/if}
-    <button class="app-bar-button command-trigger" type="button" aria-label="Search or command…" title="Search and commands" onclick={onOpenPalette}><Icon name="search" size={24} /></button>
-    {#if hasActiveDocument && !editing && onToggleView}
-      <button class="app-bar-button toolbar-view" type="button" aria-label={viewToggleLabel} title={VIEW_MODE_LABELS[toRaw ? 'source' : 'rendered']} onclick={onToggleView}><Icon name={toRaw ? 'source' : 'reader'} size={24} /></button>
-    {/if}
+    <button class="app-bar-button command-trigger" type="button" aria-label="Search…" title="Search documents and commands" onclick={onOpenPalette}><Icon name="search" size={24} /></button>
     {#if hasActiveDocument}
-      <button class="app-bar-button toolbar-edit" class:is-editing={editing} type="button" aria-label={editLabel} title={editing ? 'Done' : 'Edit'} onclick={onToggleEditing}><Icon name={editing ? 'check' : 'edit'} size={24} /></button>
+      <button class="app-bar-button toolbar-edit" class:is-editing={editing} type="button" aria-label={editLabel} title={editing ? 'Done' : 'Write'} onclick={onToggleEditing}><Icon name={editing ? 'check' : 'edit'} size={24} /></button>
+    {/if}
+    {#if layout.kind === 'short' && screenRotation.available}
+      <button class="app-bar-button toolbar-rotation" type="button" aria-label="Keep landscape" aria-pressed={screenRotation.mode !== 'auto'} title={screenRotation.mode === 'auto' ? 'Keep the screen in landscape' : 'Let the screen turn again'} onclick={() => void screenRotation.toggleLock(true)}><Icon name={screenRotation.mode === 'auto' ? 'screenAuto' : 'lock'} size={22} /></button>
     {/if}
   </header>
 {:else}
@@ -134,10 +147,17 @@
       {#if crumbs.file}
         <span class="crumb-current" aria-current="page">{crumbs.file}</span>
         {#if dirty}<span class="dirty-dot" role="img" aria-label="Unsaved changes"></span>{/if}
+        {#if saveState}<span class="save-state">{saveState}</span>{/if}
       {/if}
     </nav>
-    <button class="command-trigger" type="button" aria-label={`Search or command… ${paletteShortcut}`} title="Search files and run commands" onclick={onOpenPalette}><Icon name="search" size={16} /> <span class="command-label">Search or command…</span> <kbd>{paletteShortcut}</kbd></button>
-    <button class="toolbar-edit" type="button" disabled={!hasActiveDocument} aria-label={editLabel} aria-keyshortcuts="Control+E Meta+E" title={editing ? `Back to reading (${editShortcut})` : `Edit this document (${editShortcut})`} onclick={onToggleEditing}><Icon name={editing ? 'reader' : 'edit'} size={16} />{editing ? 'Read' : 'Edit'}</button>
+    <button class="command-trigger" type="button" aria-label={`Search… ${paletteShortcut}`} title="Search documents and commands" onclick={onOpenPalette}><Icon name="search" size={16} /> <span class="command-label">Search…</span> <kbd>{paletteShortcut}</kbd></button>
+    {#if hasActiveDocument}
+      <div class="view-switcher" role="tablist" aria-label="How to show the document">
+        {#each views as item (item.id)}
+          <button id={`view-${item.id}-tab`} type="button" role="tab" class:active={view === item.id} aria-selected={view === item.id} aria-controls="view-mode-panel" aria-keyshortcuts={item.id === 'read' || item.id === 'write' ? 'Control+E Meta+E' : undefined} tabindex={view === item.id ? 0 : -1} title={item.id === 'read' || item.id === 'write' ? `${item.hint} (${editShortcut})` : item.hint} onclick={() => onViewChange(item.id)} onkeydown={moveView}>{item.label}</button>
+        {/each}
+      </div>
+    {/if}
     <button class="icon-button" type="button" aria-label="Open settings" title="Settings" onclick={onOpenSettings}><Icon name="settings" size={18} /></button>
   </header>
 {/if}

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 
-describe('Markdown Desktop shell interactions', () => {
+describe('Deltos Slate shell interactions', () => {
   it.each([
     ['ContextMenu', false],
     ['F10', true],
@@ -13,11 +13,11 @@ describe('Markdown Desktop shell interactions', () => {
     settings.focus();
 
     await fireEvent.keyDown(settings, { key, shiftKey });
-    const menu = await screen.findByRole('menu', { name: 'Markdown Desktop actions' });
+    const menu = await screen.findByRole('menu', { name: 'Deltos Slate actions' });
     expect(screen.getByRole('menuitem', { name: 'Open file' })).toBeTruthy();
 
     await fireEvent.keyDown(menu, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('menu', { name: 'Markdown Desktop actions' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('menu', { name: 'Deltos Slate actions' })).toBeNull());
     expect(document.activeElement).toBe(settings);
   });
 
@@ -27,13 +27,13 @@ describe('Markdown Desktop shell interactions', () => {
     settings.focus();
 
     await fireEvent.keyDown(settings, { key: 'ContextMenu' });
-    await screen.findByRole('menu', { name: 'Markdown Desktop actions' });
+    await screen.findByRole('menu', { name: 'Deltos Slate actions' });
 
     await fireEvent.keyDown(document.body, { key: 'Escape', isComposing: true });
-    expect(screen.getByRole('menu', { name: 'Markdown Desktop actions' })).toBeTruthy();
+    expect(screen.getByRole('menu', { name: 'Deltos Slate actions' })).toBeTruthy();
 
     await fireEvent.keyDown(document.body, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('menu', { name: 'Markdown Desktop actions' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('menu', { name: 'Deltos Slate actions' })).toBeNull());
   });
 
   it('returns focus to the opener after closing the empty-state context menu', async () => {
@@ -43,16 +43,16 @@ describe('Markdown Desktop shell interactions', () => {
     settings.focus();
 
     await fireEvent.contextMenu(document.body, { clientX: 12, clientY: 12 });
-    const menu = await screen.findByRole('menu', { name: 'Markdown Desktop actions' });
+    const menu = await screen.findByRole('menu', { name: 'Deltos Slate actions' });
     expect(screen.getByRole('menuitem', { name: 'Open file' })).toBeTruthy();
 
     await fireEvent.keyDown(menu, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('menu', { name: 'Markdown Desktop actions' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('menu', { name: 'Deltos Slate actions' })).toBeNull());
     expect(document.activeElement).toBe(settings);
   });
 });
 
-describe('Markdown Desktop dialogs and commands', () => {
+describe('Deltos Slate dialogs and commands', () => {
   it('opens Settings in a native modal dialog and returns focus to the opener on Escape', async () => {
     render(App);
     const trigger = screen.getByRole('button', { name: 'Open settings' });
@@ -73,13 +73,15 @@ describe('Markdown Desktop dialogs and commands', () => {
     const trigger = screen.getByRole('button', { name: 'Open settings' });
     trigger.focus();
 
-    await fireEvent.keyDown(trigger, { key: 'k', ctrlKey: true });
+    await fireEvent.keyDown(trigger, { key: 'P', ctrlKey: true, shiftKey: true });
     const palette = await screen.findByRole('dialog', { name: 'Command palette' });
     expect(palette).toBeTruthy();
     await waitFor(() => expect(document.activeElement?.id).toBe('palette-input'));
-    for (const title of ['New Document', 'Open File', 'Save Document', 'Find in Document', 'Settings']) {
+    for (const title of ['New Document', 'Open File', 'Settings']) {
       expect(screen.getByRole('option', { name: new RegExp(`^${title}`) })).toBeTruthy();
     }
+    // Nothing is open, so nothing that needs a document is offered.
+    expect(screen.queryByRole('option', { name: /^(Save|Find)/ })).toBeNull();
 
     await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull());
@@ -92,13 +94,13 @@ describe('Markdown Desktop dialogs and commands', () => {
     await screen.findByRole('dialog', { name: 'Settings' });
 
     await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'k', ctrlKey: true });
-    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull();
   });
 
   it('does not run a shortcut whose modifiers differ from the registered accelerator', async () => {
     render(App);
     // Ctrl+Alt+K must not behave like Ctrl+K.
     await fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true, altKey: true });
-    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull();
   });
 });

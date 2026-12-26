@@ -24,6 +24,8 @@
   const closingTab = $derived(store.get(dialogs.closeTabId));
   const reloadingTab = $derived(store.get(dialogs.reloadTabId));
   const conflictTab = $derived(store.get(dialogs.conflict?.tabId));
+  /** "Discard all" asks once more on the button itself. */
+  let confirmDiscardAll = $state(false);
 </script>
 
 {#if dialogs.closeTabId}
@@ -59,7 +61,7 @@
 
 {#if dialogs.defaultApp}
   <Dialog id="default-app-dialog" class="dlg" labelledby="default-app-title" describedby="default-app-description" onClose={actions.cancelDefaultApp}>
-    <DialogHeader id="default-app-title" title="Make Markdown Desktop the default?" />
+    <DialogHeader id="default-app-title" title="Make Deltos Slate the default?" />
     <div class="dlg-body">
       <p id="default-app-description" class="dlg-text">Use it to open <strong>.md</strong>, <strong>.markdown</strong>, <strong>.mdown</strong>, and <strong>.mkdown</strong> files.</p>
       <p class="dlg-note">Windows opens Default Apps so you can approve each type there; apps cannot change that silently. On macOS and Linux, confirming here applies the handlers for this account.</p>
@@ -75,7 +77,7 @@
   <Dialog id="update-confirm-dialog" class="dlg dlg-wide" labelledby="update-confirm-title" describedby="update-confirm-description" onClose={() => updater.closeConfirm()}>
     <DialogHeader id="update-confirm-title" title={`Install ${formatVersionLabel(updater.pending.version)}?`} />
     <div class="dlg-body">
-      <p id="update-confirm-description" class="dlg-text">Download and install the signed update? Markdown Desktop will restart when installation finishes.</p>
+      <p id="update-confirm-description" class="dlg-text">Download and install the signed update? Deltos Slate will restart when installation finishes.</p>
       {#if updater.pending.body?.trim()}
         <div class="update-notes"><strong>Release notes</strong><p>{formatUpdateNotes(updater.pending.body)}</p></div>
       {/if}
@@ -95,7 +97,7 @@
   <Dialog id="update-dirty-dialog" class="dlg dlg-wide" labelledby="update-dirty-title" describedby="update-dirty-description" dismissible={!updater.installing} onClose={() => updater.closeDirtyWarning()}>
     <DialogHeader id="update-dirty-title" title="Save your edits before updating?" />
     <div class="dlg-body">
-      <p id="update-dirty-description" class="dlg-text">You have unsaved edits in {dirtyCount} document{dirtyCount === 1 ? '' : 's'}. Markdown Desktop will save recovery snapshots before installing {formatVersionLabel(updater.pending.version)}. You can restore them after the restart.</p>
+      <p id="update-dirty-description" class="dlg-text">You have unsaved edits in {dirtyCount} document{dirtyCount === 1 ? '' : 's'}. Deltos Slate will save recovery snapshots before installing {formatVersionLabel(updater.pending.version)}. You can restore them after the restart.</p>
       {#if updater.pending.body?.trim()}
         <div class="update-notes"><strong>Release notes</strong><p>{formatUpdateNotes(updater.pending.body)}</p></div>
       {/if}
@@ -110,8 +112,8 @@
 {#if dialogs.about}
   <Dialog id="about-dialog" class="dlg dlg-about" labelledby="about-title" onClose={actions.closeAbout}>
     <button class="about-close icon-button" type="button" aria-label="Close About" title="Close" data-autofocus onclick={actions.closeAbout}><Icon name="close" size={16} /></button>
-    <img class="about-logo" src="/markdown-desktop.png" alt="" aria-hidden="true" />
-    <h2 id="about-title" class="about-title">Markdown Desktop</h2>
+    <img class="about-logo" src="/deltos-slate.png" alt="" aria-hidden="true" />
+    <h2 id="about-title" class="about-title">Deltos Slate</h2>
     <p class="about-version">Version {appVersion}</p>
     <p class="about-copy">Read, edit, and save Markdown files.</p>
     <div class="about-update-row">
@@ -138,10 +140,10 @@
   <Dialog id="recovery-dialog" role="alertdialog" class="dlg dlg-wide recovery-modal" labelledby="recovery-title" describedby="recovery-description" dismissible={false}>
     <DialogHeader id="recovery-title" title="Recover unsaved edits" icon="recent" />
     <div class="dlg-body">
-      <p id="recovery-description" class="dlg-text">Markdown Desktop kept snapshots of edits that were not saved. Restore brings the selected one back; Discard deletes its snapshot.</p>
+      <p id="recovery-description" class="dlg-text">Deltos Slate kept snapshots of edits that were not saved. Restore brings the selected one back; Discard deletes its snapshot.</p>
       <div class="recovery-list">
         {#each dialogs.recoveryItems as item (item.documentId)}
-          <button type="button" class:active={dialogs.selectedRecoveryId === item.documentId} aria-pressed={dialogs.selectedRecoveryId === item.documentId} onclick={() => (dialogs.selectedRecoveryId = item.documentId)}>
+          <button type="button" class:active={dialogs.selectedRecoveryId === item.documentId} aria-pressed={dialogs.selectedRecoveryId === item.documentId} onclick={() => { dialogs.selectedRecoveryId = item.documentId; confirmDiscardAll = false; }}>
             <strong>{item.originalPath.split(/[\\/]/).at(-1)}</strong>
             <small>{item.preview}</small>
           </button>
@@ -149,6 +151,9 @@
       </div>
     </div>
     <div class="dlg-actions">
+      {#if dialogs.recoveryItems.length > 1}
+        <button class="secondary-button" class:danger-button={confirmDiscardAll} type="button" onclick={() => { if (confirmDiscardAll) actions.discardAllRecovery(); confirmDiscardAll = !confirmDiscardAll; }}>{confirmDiscardAll ? `Delete all ${dialogs.recoveryItems.length}?` : 'Discard all…'}</button>
+      {/if}
       <button class="secondary-button" type="button" onclick={actions.discardRecovery}>Discard</button>
       <button class="primary-button" type="button" data-autofocus onclick={actions.restoreRecovery}>Restore</button>
     </div>
@@ -157,12 +162,13 @@
 
 {#if dialogs.conflict}
   <Dialog id="conflict-dialog" role="alertdialog" class="dlg dlg-compare" labelledby="conflict-title" describedby="conflict-description" dismissible={false}>
-    <DialogHeader id="conflict-title" title="File changed on disk" icon="warning" tone="warning" />
+    <DialogHeader id="conflict-title" title="Changed in two places" icon="warning" tone="warning" />
     <div class="dlg-body">
-      <p id="conflict-description" class="dlg-text">This document changed in another application while you had unsaved edits. Nothing was overwritten.</p>
-      <div class="compare-grid"><div><span>Your version</span><pre>{conflictTab?.source}</pre></div><div><span>On disk</span><pre>{dialogs.conflict.diskSource}</pre></div></div>
+      <!-- Opens while someone is typing: focus rests on the text, so Enter or Space chooses nothing. -->
+      <p id="conflict-description" class="dlg-text" tabindex="-1" data-autofocus>Another app or device changed this document while you were writing. Choose which one to go on with; the other is kept under Earlier versions.</p>
+      <div class="compare-grid"><div><span>Your version</span><pre>{conflictTab?.source}</pre></div><div><span>The other version</span><pre>{dialogs.conflict.diskSource}</pre></div></div>
     </div>
-    <div class="dlg-actions"><button class="secondary-button" type="button" onclick={actions.keepMine}>Keep mine</button><button class="primary-button" type="button" data-autofocus onclick={actions.reloadFromConflict}>Reload disk version</button></div>
+    <div class="dlg-actions"><button class="secondary-button" type="button" onclick={actions.reloadFromConflict}>Use the other</button><button class="primary-button" type="button" onclick={actions.keepMine}>Use mine</button></div>
   </Dialog>
 {/if}
 

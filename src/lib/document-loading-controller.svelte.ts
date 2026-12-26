@@ -41,6 +41,10 @@ export class DocumentLoadingController {
   state = $state.raw<DocumentLoadingState | null>(null);
   #sequence = 0;
   #waiter: MountWaiter | undefined;
+  /** The document whose rendered page last reported ready. */
+  #mountedId: string | undefined;
+  /** The document already on screen when this load began: opening it again mounts nothing. */
+  #shownId: string | undefined;
   readonly #host: LoadingHost;
 
   constructor(host: LoadingHost) {
@@ -50,6 +54,8 @@ export class DocumentLoadingController {
   begin(title: string): number {
     this.#resolveWaiter();
     const generation = ++this.#sequence;
+    const activeId = this.#host.activeDocumentId();
+    this.#shownId = activeId === this.#mountedId ? activeId : undefined;
     this.state = openingDocumentLoading(generation, title);
     return generation;
   }
@@ -84,7 +90,7 @@ export class DocumentLoadingController {
   async finishCommit(generation: number): Promise<void> {
     if (this.state?.generation !== generation) return;
     const documentId = this.state.documentId;
-    const renderedReady = documentId && this.#host.renderedViewVisible()
+    const renderedReady = documentId && documentId !== this.#shownId && this.#host.renderedViewVisible()
       ? this.#waitForMount(generation, documentId)
       : Promise.resolve();
     await tick();
@@ -110,6 +116,7 @@ export class DocumentLoadingController {
 
   /** The rendered pane reported its source map ready. */
   renderedMapReady(): void {
+    this.#mountedId = this.#host.activeDocumentId();
     const waiter = this.#waiter;
     if (waiter
       && this.state?.generation === waiter.generation

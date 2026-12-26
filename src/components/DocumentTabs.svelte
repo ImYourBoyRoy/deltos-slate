@@ -84,7 +84,7 @@
 {#if tabs.length}
   <div class="document-tabs-bar">
     <div class="tabs-bar">
-      <div class="tab-strip" role="tablist" aria-label="Open documents" style="display: contents" bind:this={stripElement}>
+      <div class="tab-strip" role="tablist" aria-label="Open documents" bind:this={stripElement}>
         {#each tabs as tab (tab.id)}
           <div class:active={activeId === tab.id} class="document-tab" role="presentation">
             <button id={documentTabDomId(tab.id)} class="document-tab-main" type="button" role="tab" aria-selected={activeId === tab.id} aria-controls={activeId === tab.id ? panelId : undefined} tabindex={tabStopId === tab.id ? 0 : -1} title={tab.title} aria-label={tab.title + (tab.dirty ? ' (unsaved changes)' : '')} onclick={() => onSelect(tab.id)} onkeydown={handleKeydown}><span class="tab-title">{tab.title}</span><span class:dirty={tab.dirty} class="tab-state" aria-hidden="true">{tab.dirty ? '•' : ''}</span></button>

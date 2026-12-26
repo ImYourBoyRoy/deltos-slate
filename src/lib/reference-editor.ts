@@ -51,9 +51,12 @@ function cleanTitle(value: string): string {
 function lineRecords(source: string): Array<{ from: number; to: number; text: string }> {
   const records: Array<{ from: number; to: number; text: string }> = [];
   let from = 0;
+  // Each search goes on from the last hit: a file without CR is then searched for it once, not once a line.
+  let nextLf = source.indexOf('\n');
+  let nextCr = source.indexOf('\r');
   while (from <= source.length) {
-    const nextLf = source.indexOf('\n', from);
-    const nextCr = source.indexOf('\r', from);
+    if (nextLf >= 0 && nextLf < from) nextLf = source.indexOf('\n', from);
+    if (nextCr >= 0 && nextCr < from) nextCr = source.indexOf('\r', from);
     let newline = source.length;
     let newlineLength = 0;
     if (nextLf >= 0 && nextLf < newline) {

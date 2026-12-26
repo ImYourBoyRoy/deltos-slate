@@ -16,7 +16,7 @@ test('the host is the target without --target', () => {
     targetTriple: undefined,
     targetPlatform: 'win32',
     targetArchitecture: 'arm64',
-    binaryName: 'markdown-desktop.exe',
+    binaryName: 'deltos-slate.exe',
     platformDirectory: 'win32-arm64',
   });
 });
@@ -34,8 +34,8 @@ test('every release-matrix triple maps to its staging directory', () => {
   for (const [triple, directory] of Object.entries(expected)) {
     assert.equal(resolveTarget(['--target', triple], host).platformDirectory, directory, triple);
   }
-  assert.equal(resolveTarget(['--target', 'aarch64-pc-windows-msvc'], host).binaryName, 'markdown-desktop.exe');
-  assert.equal(resolveTarget(['--target', 'aarch64-apple-darwin'], host).binaryName, 'markdown-desktop');
+  assert.equal(resolveTarget(['--target', 'aarch64-pc-windows-msvc'], host).binaryName, 'deltos-slate.exe');
+  assert.equal(resolveTarget(['--target', 'aarch64-apple-darwin'], host).binaryName, 'deltos-slate');
 });
 
 test('unsupported platforms fail with the caller label', () => {

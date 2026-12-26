@@ -229,7 +229,10 @@ export function insertTable(source: string, selection: TextSelection, rows: numb
   const cells = Array.from({ length: cols }, () => ' ').join(' | ');
   const body = Array.from({ length: bodyRows }, () => `| ${cells} |`).join(lineEnding);
   const table = `${lineEnding}| ${header} |${lineEnding}| ${divider} |${lineEnding}${body}${lineEnding}`;
-  return splice(source, selection, table);
+  const result = splice(source, selection, table);
+  // The first heading is selected, so typing names it.
+  const from = selection.from + lineEnding.length + 2;
+  return { ...result, selection: { from, to: from + 'Column 1'.length } };
 }
 
 export function insertFence(source: string, selection: TextSelection, language: string, body?: string): EditResult {

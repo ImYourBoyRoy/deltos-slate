@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Only the person's own documents go into the phone's backup:
+     caches would pass the 25 MB limit, and then Android backs up nothing at all. -->
+<full-backup-content>
+    <include domain="root" path="My documents/" />
+</full-backup-content>

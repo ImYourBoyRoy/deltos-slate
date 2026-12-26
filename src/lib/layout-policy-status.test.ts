@@ -47,7 +47,9 @@ describe('watchStatusMessages', () => {
   it('does not treat state echoes as news', async () => {
     const { bar, message } = mountBar('Ready');
     const stop = watchStatusMessages(document, 1000);
-    message.textContent = 'Editing Markdown…';
+    message.textContent = '';
+    await flush();
+    message.textContent = 'Ready';
     await flush();
     expect(bar.hasAttribute('data-fresh')).toBe(false);
     message.textContent = 'Could not save: disk full';

@@ -39,10 +39,7 @@ export interface RenderedSelectionContext {
   onMapHover(mapId: string | null): void;
   onMapSelect(mapId: string | null, sourceSelection?: TextSelection): void;
   onOpenMedia(media: MediaPreview): void;
-  positionSourceReveal(target: HTMLElement | null): void;
-  positionTableToolbar(target: HTMLElement | null): void;
   scheduleMapTooltip(target: HTMLElement | null, immediate?: boolean): void;
-  activateVisualSpellcheck(element: HTMLElement): void;
 }
 
 export interface RenderedSelectionBridge {
@@ -90,46 +87,34 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
           context.scheduleMapTooltip(null);
           return;
         }
-        if (event.target instanceof Element && event.target.closest('.table-toolbar')) return;
         const target = mapTarget(event.target);
         const nextMapId = target?.dataset.mapId ?? null;
         if (nextMapId === lastPointerMapId) return;
         lastPointerMapId = nextMapId;
         context.onMapHover(target?.dataset.mapId ?? null);
-        context.positionSourceReveal(target);
-        context.positionTableToolbar(target);
         context.scheduleMapTooltip(target);
       };
       const handlePointerOut = (event: PointerEvent) => {
         const next = mapTarget(event.relatedTarget);
         const current = mapTarget(event.target);
-        if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.table-toolbar')) return;
         if (sourceRevealTarget(event.relatedTarget)?.dataset.mapId === current?.dataset.mapId) return;
         if (next?.dataset.mapId === current?.dataset.mapId) return;
         const nextMapId = next?.dataset.mapId ?? null;
         if (nextMapId === lastPointerMapId) return;
         lastPointerMapId = nextMapId;
         context.onMapHover(next?.dataset.mapId ?? null);
-        context.positionSourceReveal(next);
-        context.positionTableToolbar(next);
         context.scheduleMapTooltip(next);
       };
       const handleFocusIn = (event: FocusEvent) => {
-        if (event.target instanceof HTMLElement && event.target.isContentEditable) {
-          context.activateVisualSpellcheck(event.target);
-        }
         const target = mapTarget(event.target);
         if (target) {
-          context.positionTableToolbar(target);
           context.scheduleMapTooltip(target, true);
         }
       };
       const handleFocusOut = (event: FocusEvent) => {
         const next = mapTarget(event.relatedTarget);
         const current = mapTarget(event.target);
-        if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.table-toolbar')) return;
         if (next?.dataset.mapId === current?.dataset.mapId) return;
-        context.positionTableToolbar(next);
         context.scheduleMapTooltip(next, true);
       };
       type PointerGesture = {
@@ -139,21 +124,10 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
         moved: boolean;
       };
       let pointerGesture: PointerGesture | undefined;
-      let blockHandlePointerId: number | undefined;
       let suppressClickAfterPointerDrag = false;
       const pointerMoveThreshold = 4;
-      const handleBlockHandlePointerDown = (event: PointerEvent) => {
-        if (event.button !== 0 || event.isPrimary === false
-          || !(event.target instanceof Element)
-          || !event.target.closest('.block-drag-handle')) return;
-        // A grip drag belongs to block movement, not the rendered-text selection
-        // bridge. Remember it in capture phase because the button stops bubbling.
-        blockHandlePointerId = event.pointerId;
-        suppressClickAfterPointerDrag = false;
-      };
       const handlePointerDown = (event: PointerEvent) => {
         if (event.button !== 0 || event.isPrimary === false) return;
-        if (event.target instanceof Element && event.target.closest('.block-handle')) return;
         // A new pointer gesture owns the next click. This also clears the
         // suppression left by a drag whose platform WebView did not emit the
         // customary post-drag click.
@@ -166,7 +140,6 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
         };
       };
       const handlePointerMove = (event: PointerEvent) => {
-        if (blockHandlePointerId === event.pointerId) return;
         if (!pointerGesture || event.pointerId !== pointerGesture.pointerId) return;
         if (pointerGesture.moved) return;
         pointerGesture.moved = Math.hypot(
@@ -315,7 +288,16 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
           : null;
         const fallbackMapped = fallbackElement ? mappedObjectTarget(fallbackElement) : null;
         const fallbackKind = fallbackMapped?.dataset.mapKind ?? '';
-        if (fallbackMapped && exactInlineKinds.has(fallbackKind)) {
+        // A drag that began in the text and was released over a link is a text
+        // selection; only one that stays inside the link means the link itself.
+        const draggedIntoLink = Boolean(
+          fallbackMapped && (fallbackKind === 'link' || fallbackKind === 'html_link')
+          && selection && !selection.isCollapsed && selection.rangeCount
+          && selection.anchorNode && selection.focusNode
+          && host.contains(selection.anchorNode) && host.contains(selection.focusNode)
+          && !(fallbackMapped.contains(selection.anchorNode) && fallbackMapped.contains(selection.focusNode)),
+        );
+        if (fallbackMapped && exactInlineKinds.has(fallbackKind) && !draggedIntoLink) {
           if (selectMappedObject(fallbackElement!)) return;
         }
         const anchor = mappedElementForNode(selection?.anchorNode ?? null);
@@ -471,6 +453,17 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
           const visibleLength = blockOwner.textContent?.length ?? 0;
           if (visibleStart === 0 && visibleEnd === visibleLength && visibleLength > 0) {
             outgoingSelection = mappedSelection;
+          } else if (outgoingSelection && visibleStart !== null && visibleEnd !== null) {
+            // A link whose whole text is selected comes with its address,
+            // never as half of its Markdown.
+            for (const link of blockOwner.querySelectorAll<HTMLElement>('[data-map-kind="link"], [data-map-kind="html_link"]')) {
+              const linkStart = textOffsetWithin(blockOwner, link, 0);
+              const linkLength = link.textContent?.length ?? 0;
+              const span = context.selectionIndex().byMapId.get(link.dataset.mapId ?? '');
+              if (!span || linkStart === null || !linkLength) continue;
+              if (visibleStart > linkStart || visibleEnd < linkStart + linkLength) continue;
+              outgoingSelection = { from: Math.min(outgoingSelection.from, span.from), to: Math.max(outgoingSelection.to, span.to) };
+            }
           }
         }
         if (mappedSelection && (selection?.isCollapsed || isExactObjectSelectionKind(selectedKind))) {
@@ -534,15 +527,6 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
         }
       };
       const handlePointerUp = (event: PointerEvent) => {
-        if (blockHandlePointerId === event.pointerId) {
-          blockHandlePointerId = undefined;
-          pointerGesture = undefined;
-          return;
-        }
-        if (event.target instanceof Element && event.target.closest('.block-handle')) {
-          pointerGesture = undefined;
-          return;
-        }
         if (!pointerGesture || event.pointerId !== pointerGesture.pointerId) {
           if (!(event.target instanceof Node) || !host.contains(event.target)) return;
           scheduleVisualSelectionSync(event.target);
@@ -554,11 +538,9 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
         scheduleVisualSelectionSync(event.target);
       };
       const handlePointerCancel = (event: PointerEvent) => {
-        if (blockHandlePointerId === event.pointerId) blockHandlePointerId = undefined;
         if (pointerGesture?.pointerId === event.pointerId) pointerGesture = undefined;
       };
       const handleClick = (event: MouseEvent) => {
-        if (event.target instanceof Element && event.target.closest('.block-handle')) return;
         // Browsers dispatch a click after a text drag. The click is not a
         // second user intent: honoring it would replace the exact projected
         // range with the containing block (especially for cross-block drags).
@@ -578,7 +560,6 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
       host.addEventListener('pointerdown', noteHostInteraction, true);
       host.addEventListener('touchstart', noteHostInteraction, { capture: true, passive: true });
       host.addEventListener('keydown', noteHostInteraction, true);
-      host.addEventListener('pointerdown', handleBlockHandlePointerDown, true);
       host.addEventListener('pointerdown', handlePointerDown);
       host.addEventListener('pointerover', handlePointerOver);
       host.addEventListener('pointerout', handlePointerOut);
@@ -595,7 +576,6 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
         host.removeEventListener('pointerdown', noteHostInteraction, true);
         host.removeEventListener('touchstart', noteHostInteraction, true);
         host.removeEventListener('keydown', noteHostInteraction, true);
-        host.removeEventListener('pointerdown', handleBlockHandlePointerDown, true);
         host.removeEventListener('pointerdown', handlePointerDown);
         host.removeEventListener('pointerover', handlePointerOver);
         host.removeEventListener('pointerout', handlePointerOut);
@@ -608,7 +588,6 @@ export function createRenderedSelectionBridge(context: RenderedSelectionContext)
         host.removeEventListener('focusin', handleFocusIn);
         host.removeEventListener('focusout', handleFocusOut);
         document.removeEventListener('selectionchange', handleSelectionChange);
-        blockHandlePointerId = undefined;
         pointerGesture = undefined;
         visualSelectionSchedule?.();
         visualSelectionSchedule = undefined;

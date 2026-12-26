@@ -1,5 +1,9 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { Autosave } from './lib/autosave';
+  import { TOUR } from './lib/tour';
+  import VersionsDialog from './components/VersionsDialog.svelte';
   import { DocumentRecoveryController } from './lib/document-recovery-controller';
   import { layout } from './lib/layout-policy.svelte';
   import { editsOnOpenFor } from './lib/layout-policy';
@@ -13,14 +17,17 @@
   import DocumentTabs from './components/DocumentTabs.svelte';
   import DocumentSwitcherSheet from './components/DocumentSwitcherSheet.svelte';
   import AppMenuDrawer, { type AppMenuActions, type AppMenuState } from './components/AppMenuDrawer.svelte';
-  import { VIEW_MODE_LABELS } from './lib/view-labels';
+  import type { DocumentView } from './lib/view-labels';
   import OutlineSheet from './components/OutlineSheet.svelte';
   import { BackGuard, windowBackGuardHost } from './lib/back-guard';
+  import { sourceCaretForVisualText } from './lib/markdown-view-dom';
+  import { carryOffset, outermostBlockEnd, type InsertPlace, type PickedImage } from './lib/insert-place';
+  import { pressActionFor } from './lib/long-press';
   import { isAndroidWebview, setImmersive } from './lib/android-chrome';
   import RecentDocuments from './components/RecentDocuments.svelte';
   import ReaderShortcuts from './components/ReaderShortcuts.svelte';
   import QuickOpen from './components/QuickOpen.svelte';
-  import { buildQuickOpenItems, welcomeRecents, type QuickOpenItem } from './lib/library';
+  import { buildQuickOpenItems, libraryPathKey, welcomeRecents, workspaceFilePath, type QuickOpenItem } from './lib/library';
   import { library, reopenLastWorkspace } from './lib/library.svelte';
   import { armSilentResume } from './lib/reader-session';
   import ExternalLinkConfirm from './components/ExternalLinkConfirm.svelte';
@@ -28,13 +35,18 @@
   import WorkspaceSidebar from './components/WorkspaceSidebar.svelte';
   import InspectorSidebar from './components/InspectorSidebar.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
+  import FileMenu from './components/FileMenu.svelte';
+  import { screenRotation } from './lib/screen-rotation.svelte';
+  import { onBackButtonPress } from '@tauri-apps/api/app';
+  import { showKeyboard, takeQuickNote } from './lib/ipc';
+  import { exportSummary, FileActions, type ExportFormat, type ShareFormat } from './lib/file-actions.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import SettingsModal from './components/SettingsModal.svelte';
   import AppDialogs from './components/AppDialogs.svelte';
   import MediaPreview from './components/MediaPreview.svelte';
   import ReaderFullscreenBar from './components/ReaderFullscreenBar.svelte';
   import { analyzeMarkdownAsync, applyIssueFix, mergeFilesystemIssues, mergeLocalIssues } from './lib/document-diagnostics';
-  import { applyFormatting, type EditResult, type FormatAction, type TextSelection } from './lib/formatting';
+  import { applyFormatting, applyFormattingAt, type EditResult, type FormatAction, type TextSelection } from './lib/formatting';
   import { applyHeadingLevel, insertImage, markdownLineEnding, type InsertKind } from './lib/inserts';
   import { parseImageObject, updateImageObject } from './lib/image-editor';
   import { parseReferenceOccurrence } from './lib/reference-editor';
@@ -50,8 +62,12 @@
     openDocumentGrant,
     openWorkspaceDocument,
     openWorkspaceGrant,
+    openLibrary,
+    libraryTarget,
+    beginShare,
+    shareExported,
+    printPage,
     readDocument,
-    readImportGrant,
     pickImportPath,
     pickImagePath,
     pickMarkdownPath,
@@ -91,30 +107,33 @@
     refreshWorkspace,
     requestDefaultMarkdownApp,
     revealAsset,
+    exportTextpack,
+    pickExportPath,
+    writeTextExport,
     setWindowTitle,
+    keepVersion,
+    getRecentPreviews,
+    type DocumentPreview,
   } from './lib/ipc';
   import { windowTitleFor } from './lib/window-title';
-  import type { CompatibilityTarget, FileNode, Issue, LinkInfo, PathGrant, RenderedSource, SearchResult, SourceMap, ViewMode, WorkspaceInfo, MarkdownProfile } from './lib/types';
-  import { htmlToMarkdown, plainTextPaste } from './lib/clipboard';
+  import type { BundleReport, CompatibilityTarget, FileNode, Issue, LinkInfo, PathGrant, RenderedSource, SearchResult, SourceMap, ViewMode, WorkspaceInfo, MarkdownProfile } from './lib/types';
+  import { htmlToMarkdown } from './lib/clipboard';
+  import { importFile, openGoogleLink, type ImportHost } from './lib/convert';
   import { applySourceDocumentChanges, type SourceDocumentChange } from './lib/source-sync';
-  import { escapeHtml, isUntitledDocumentId, openWithFailureMessage } from './lib/app-utils';
+  import { isUntitledDocumentId, lineEndAt, originalSaveMessage, untitledFileName, type OriginalOutcome, openWithFailureMessage } from './lib/app-utils';
   import { renderedSelectionForSource, sourceSelectionMapResolution } from './lib/selection-bridge';
   import { buildSourceSelectionIndex, type SourceSelectionIndex } from './lib/source-selection-index';
   import { sourceContextTargetAtPosition, sourceMapIdAtPosition, type SourceContextTarget } from './lib/source-context';
-  import { mappedSpanForId, utf8ByteOffsetToUtf16 } from './lib/source-map';
+  import { mappedSpanForId, utf8ByteOffsetToUtf16, sourceSelectionForSpan } from './lib/source-map';
   import { spansOfKinds } from './lib/span-table';
-  import { applyMappedSourcePatch, applySourcePatches, isValidSourceRange } from './lib/source-patch';
-  import { applyVisualDraftPatch } from './lib/visual-draft';
+  import { applyMappedSourcePatch, applySourcePatches, isValidSourceRange, replaceExpectedText } from './lib/source-patch';
   import {
     mappingSourceFor,
-    nextDraftState,
     sourceMapIsCurrentFor,
-    type VisualDraftState,
   } from './lib/document-revision';
   import {
     applyTabSourceUpdate,
     tabDirtyAfterSourceChange,
-    visualDraftHistoryCommit,
   } from './lib/document-tab-revision';
   import {
     cacheRenderedSnapshot as cacheRenderedSnapshotInCache,
@@ -123,17 +142,14 @@
   } from './lib/rendered-snapshot-cache';
   import { editGfmTable, editGfmTableCell, tableSelectionContext, type TableEditAction } from './lib/table-edit';
   import { deleteMappedBlock, isMovableRootBlockKind, mappedBlockMoveTargets, moveMappedBlock, type BlockMovePosition } from './lib/block-move';
-  import { EMPTY_VISUAL_MAP_ID, markdownForSimpleVisualBlock, type SimpleVisualBlockKind } from './lib/visual-edit';
-  import { detailsSummaryPatch } from './lib/details-edit';
   import { fencedCodeBody } from './lib/fence';
   import { insertSlashCommand, slashCommandAvailable, slashCommandInsertKind, type SlashCommand } from './lib/slash';
   import { diagramInsertAvailable, diagramInsertUnavailableMessage } from './lib/markdown-profile';
   import { appendSourceHistory, boundSourceHistory, type SourceHistoryEntry } from './lib/source-history';
-  import type { VisualStructurePatch } from './lib/visual-structure';
   import { persistRecentDocumentPaths, readAssetFolderSetting, readCompatibilityTarget, readEditingEnabledSetting, readRecentDocumentPaths } from './lib/app-settings';
   import { compatibilityStatus, issuesForCompatibilityTarget } from './lib/compatibility';
   import { PROJECT_GITHUB_URL } from './lib/project-links';
-  import { normalizeRecentDocumentPaths, recentDocumentSummary, rememberRecentDocument, removeRecentDocumentPath } from './lib/recent-documents';
+  import { isPrivateImportPath, normalizeRecentDocumentPaths, recentDocumentName, recentDocumentSummary, relocateRecentDocuments, rememberRecentDocument, removeRecentDocumentPath } from './lib/recent-documents';
   import { contextCopyText } from './lib/context-copy';
   import { planAssetDrop } from './lib/asset-drop';
   import type { MediaPreview as MediaPreviewData } from './lib/media-preview';
@@ -144,6 +160,7 @@
   import { formatVersionLabel, getAppVersion } from './lib/updater';
   import {
     asOpenTab,
+    type Tab as DocumentTab,
     currentPatchHash,
     mappedSelectionFor,
     type AssetDropEvent,
@@ -155,20 +172,15 @@
   } from './lib/app-shell';
   import { createCommandRegistry, type AppCommand, type CommandInvocation } from './lib/command-registry';
   import {
-    blurVisualEditor,
     clampMenuPosition,
     contextMenuElement,
     focusElementById,
-    hasPendingVisualEdit as hasPendingVisualEditIn,
     headingElements,
     mappedElementAtPoint,
     mappedElementById,
     mappedElementFor,
-    pendingVisualEditor,
     renderedPaneElement,
     sourcePaneElement,
-    visualEditorFor,
-    visualEditorIsComposing,
   } from './lib/app-dom';
   import { createSplitScrollLink } from './lib/split-scroll-link';
   import { splitLink } from './lib/split-link.svelte';
@@ -221,7 +233,7 @@
   let scanDepth = $derived(settings.scanDepth);
   let editing = $derived(settings.editing);
   let mode = $derived(view.mode);
-  let sourceVisible = $derived(view.sourceVisible);
+  let writing = $derived(view.writing);
   let sourceEditorMounted = $derived(view.sourceEditorMounted);
   let renderedViewVisible = $derived(view.renderedViewVisible);
   let sourceViewVisible = $derived(view.sourceViewVisible);
@@ -264,12 +276,9 @@
   // History actions replace the rendered DOM immediately. Normal typing does
   // not change this token, so the expensive view remount remains out of the
   // keystroke path.
-  let visualResetToken = $state(0);
   let previewError = $state<string | undefined>();
   let EditorRibbon = $state<typeof import('./components/EditorRibbon.svelte').default>();
   let ribbonLoading = false;
-  let incrementalCommitMapId = $state<string | undefined>();
-  let incrementalCommitSourceRange = $state<TextSelection | undefined>();
   let insertDialogRequest = $state<{ kind: InsertKind; token: number } | null>(null);
   let insertDialogToken = 0;
   // Workspace scans and searches can outlive the UI action that started them.
@@ -291,7 +300,7 @@
   const MAX_RENDERED_SNAPSHOTS_PER_TAB = 6;
   const MAX_RENDERED_SNAPSHOT_HTML_CHARS = 8 * 1024 * 1024;
   const externalChangeGenerations = new Map<string, number>();
-  const pendingSaves = new Map<string, Promise<void>>();
+  const pendingSaves = new Map<string, Promise<boolean>>();
   const pendingSaveAs = new Map<string, Promise<void>>();
   const recoveryController = new DocumentRecoveryController({
     read: (id) => store.get(id),
@@ -299,6 +308,30 @@
     clear: (id) => isTauri ? clearNativeRecovery(id) : Promise.resolve(),
     onError: (error) => { dialogs.recoveryError = `Recovery snapshot failed: ${invokeErrorMessage(error)}`; },
   });
+  /** This document saves itself: it has a place on disk and nothing stands in the way. */
+  function savesItself(tab: DocumentTab): boolean {
+    return isTauri && settings.autosave && !isUntitledDocumentId(tab.id) && !autosaveHeld.has(tab.id) && dialogs.conflict?.tabId !== tab.id;
+  }
+
+  const autosaveHeld = new SvelteSet<string>();
+  const autosave = new Autosave({
+    ready: (id) => {
+      const tab = store.get(id);
+      return Boolean(tab?.dirty && savesItself(tab));
+    },
+    save: async (id) => {
+      const saved = await saveTab(id, true);
+      if (!saved) autosaveHeld.add(id);
+      return saved;
+    },
+  });
+  /** Unsaved work the user has to know about. */
+  const needsSaving = (tab: DocumentTab): boolean => tab.dirty && !savesItself(tab);
+
+  function flushAutosave(): Promise<void> {
+    return autosave.flushAll(store.tabs.map((tab) => tab.id));
+  }
+
   function clearRecovery(id: string) {
     return recoveryController.clear(id).catch((error) => {
       dialogs.recoveryError = `Could not clear recovery: ${invokeErrorMessage(error)}`;
@@ -315,7 +348,6 @@
     showAbout: () => { dialogs.about = true; },
     hideAbout: () => { dialogs.about = false; },
     dirtyTabIds: () => store.tabs.filter((tab) => tab.dirty).map((tab) => tab.id),
-    flushPendingVisualEdit: () => flushPendingVisualEdit(),
     settleSaves: async () => { await Promise.all([...pendingSaves.values(), ...pendingSaveAs.values()]); },
     nextTick: () => tick(),
     drainRecovery: (tabIds) => recoveryController.drain(tabIds),
@@ -326,25 +358,23 @@
   const opener = new DocumentOpener({
     tabs: store,
     loading,
-    flushPendingVisualEdit: () => flushPendingVisualEdit(),
     setStatus: (message) => { status.message = message; },
     clearPaneSelection: () => shell.clear(),
     cacheSnapshot: (tabId, source, rendered) => cacheRenderedSnapshot(tabId, source, rendered),
     beforeCommit: (_document, { enterEditing }) => {
       // Decide read/edit before the document becomes active so Back never sees a phantom edit layer.
       if (!enterEditing && !editsOnOpenFor(layout.kind, settings.openIn)) settings.editing = false;
-      // The welcome state opens both sidebars for the first document the user
-      // picks; documents reached from an already open workspace leave them be.
-      if (enterEditing && showWelcome && !active && !layout.sidebarsAreDrawers) {
-        leftCollapsed = false;
-        rightCollapsed = false;
-      }
     },
     afterCommit: (document, { enterEditing, track }) => {
       showWelcome = false;
       // Reader-first: documents open to the rendered reader unless Settings says "Editing view"
       // (and the window is roomy); a new document asks for editing explicitly.
-      if (enterEditing) settings.editing = true;
+      if (enterEditing) {
+        settings.editing = true;
+        // A new document is there to be written in: the caret waits after its title, or at the top.
+        const title = /^#+ [^\r\n]*/.exec(document.source)?.[0].length ?? 0;
+        shell.caretRequest = { from: title, to: title };
+      }
       else if (!editsOnOpenFor(layout.kind, settings.openIn)) settings.editing = false;
       else settings.editing = true;
       if (track) {
@@ -366,9 +396,9 @@
 
   async function requestShutdown() {
     if (dialogs.shutdownConfirm || dialogs.shutdownBusy || updater.installing) return;
-    if (!flushPendingVisualEdit()) return;
     await tick();
     dialogs.shutdownError = undefined;
+    await flushAutosave();
     if (store.tabs.some((tab) => tab.dirty) || pendingSaves.size || pendingSaveAs.size) {
       dialogs.shutdownConfirm = true;
     } else { await finishShutdown('recover'); }
@@ -411,13 +441,8 @@
     getActiveId: () => store.activeId,
     getProfile: () => settings.profile,
     getCompatibilityTarget: () => settings.compatibilityTarget,
-    getIncrementalCommit: () => ({ mapId: incrementalCommitMapId, sourceRange: incrementalCommitSourceRange }),
     renderSource,
     cacheSnapshot: cacheRenderedSnapshot,
-    setIncrementalCommit: (mapId, sourceRange) => {
-      incrementalCommitMapId = mapId;
-      incrementalCommitSourceRange = sourceRange;
-    },
     scheduleFilesystemLintRefresh,
     scheduleRecoverySnapshot,
     setStatusMessage: (message) => {
@@ -427,20 +452,10 @@
   });
 
   async function retryPreview() {
-    if (!active || !flushPendingVisualEdit()) return;
+    if (!active) return;
     const id = active.id;
     previewError = undefined;
     await renderController.rerender(id, active.source, markdownProfile);
-    if (store.activeId === id) visualResetToken += 1;
-  }
-
-  function consumeIncrementalCommit(mapId: string): void {
-    // A newer visual edit may already have queued another token by the time
-    // an older enhancement finishes. Clear only the token that this DOM
-    // commit actually consumed so the newer edit cannot lose its mapping.
-    if (incrementalCommitMapId !== mapId) return;
-    incrementalCommitMapId = undefined;
-    incrementalCommitSourceRange = undefined;
   }
 
   function handleRenderedMapReady(): void {
@@ -500,7 +515,6 @@
   // large document is being rendered in the worker and mounted in chunks.
   let renderedViewBusy = $derived(Boolean(
     active
-      && !active.draft
       && (active.source !== active.renderedSource || active.sourceMap.version !== 1),
   ));
   let activeIssues = $derived.by(() => {
@@ -624,64 +638,59 @@
     const textEditingTarget = target?.closest('input, textarea, select, [contenteditable="true"], .cm-editor');
     const dialogTarget = target?.closest('[role="dialog"], [role="alertdialog"]');
     return Boolean(active && !dialogTarget
-      && (visualEditorFor(target) || target?.closest('.cm-editor') || (!textEditingTarget && (editing || mode !== 'source'))));
+      && (target?.closest('.cm-editor') || (!textEditingTarget && (editing || mode !== 'source'))));
   }
 
-  function runHistoryShortcut(event: KeyboardEvent, direction: 'undo' | 'redo') {
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    const visualEditor = visualEditorFor(target);
-    if (visualEditorIsComposing(visualEditor)) {
-      status.message = `Finish the current text composition before ${direction === 'undo' ? 'undoing' : 'redoing'}`;
-      return;
-    }
-    const pendingVisualEdit = Boolean(visualEditor && flushFocusedVisualEdit(target));
-    const applyHistoryAction = () => {
-      completeVisualDraft();
-      if (direction === 'redo') redoVisualChange();
-      else undoVisualChange();
-    };
-    if (pendingVisualEdit) requestAnimationFrame(applyHistoryAction);
-    else applyHistoryAction();
+  function runHistoryShortcut(_event: KeyboardEvent, direction: 'undo' | 'redo') {
+    if (direction === 'redo') redoSourceChange();
+    else undoSourceChange();
   }
 
   const commands: AppCommand[] = [
     { id: 'new-document', title: 'New Document', menu: true, palette: true, shortcut: 'Mod+N', run: () => newDocument() },
+    { id: 'new-from-template', title: 'New from Template…', menu: true, palette: true, shortcut: 'Mod+Shift+N', run: () => newFromTemplate() },
+    { id: 'quick-note', title: 'Quick Note', menu: true, palette: true, shortcut: 'Mod+Shift+M', run: () => void quickNote() },
+    { id: 'library', title: 'Library', menu: true, palette: true, shortcut: 'Mod+Shift+L', run: () => void showLibrary() },
     { id: 'open-file', title: 'Open File', menu: true, palette: true, shortcut: 'Mod+O', run: () => openFile() },
     { id: 'open-recent', title: 'Open Recent', menu: true, palette: true, run: () => openRecentDialog() },
-    { id: 'open-folder', title: 'Open Folder', menu: true, palette: true, run: () => openFolder() },
-    { id: 'quick-open', title: 'Quick Open', menu: true, palette: true, shortcut: 'Mod+P', run: () => { quickOpenOpen = true; } },
+    { id: 'open-folder', title: 'Open Folder', menu: true, palette: true, when: () => !phoneShell, run: () => openFolder() },
+    { id: 'open-cloud', title: 'Open from Cloud Storage…', menu: true, palette: true, when: () => !phoneShell, run: () => fileActions.openCloud() },
+    { id: 'quick-open', title: 'Search Documents and Commands', menu: true, shortcut: ['Mod+K', 'Mod+P'], run: () => { quickOpenOpen = true; } },
     { id: 'show-files', title: 'Show Files', palette: true, run: () => revealFiles() },
     { id: 'pin-document', title: 'Pin or Unpin Current Document', palette: true, when: () => Boolean(active?.meta.path), run: () => void togglePinCurrentDocument() },
-    { id: 'toggle-editing', title: 'Edit or Read', palette: true, shortcut: 'Mod+E', when: () => Boolean(active), run: () => toggleEditing() },
-    { id: 'toggle-left', title: 'Toggle Left Sidebar', menu: true, palette: true, run: () => { setLeftCollapsed(!leftCollapsed); } },
-    { id: 'toggle-right', title: 'Toggle Right Sidebar', menu: true, palette: true, run: () => { setRightCollapsed(!rightCollapsed); } },
-    { id: 'mode-rendered', title: 'Rendered View', menu: true, palette: true, run: () => { setViewMode('rendered'); } },
-    { id: 'mode-source', title: 'Raw View', menu: true, palette: true, run: () => { setViewMode('source'); } },
-    { id: 'mode-split', title: 'Split View', menu: true, palette: true, run: () => { setViewMode('split'); } },
-    { id: 'focus-reader', title: 'Focus Reader', palette: true, shortcut: 'F11', run: () => toggleReaderFullscreen() },
-    { id: 'save', title: 'Save Document', menu: true, palette: true, shortcut: 'Mod+S', run: () => saveActive() },
-    { id: 'save-as', title: 'Save As…', menu: true, palette: true, shortcut: 'Mod+Shift+S', run: () => saveActiveAs() },
-    { id: 'reload', title: 'Reload from Disk', menu: true, palette: true, run: () => requestReloadActive() },
-    { id: 'find', title: 'Find in Document', palette: true, shortcut: 'Mod+F', run: () => openFind() },
+    { id: 'toggle-editing', title: 'Write or Read', palette: true, shortcut: 'Mod+E', when: () => Boolean(active), run: () => toggleEditing() },
+    { id: 'toggle-left', title: 'Show or Hide Files', menu: true, palette: true, when: () => !phoneShell, run: () => { setLeftCollapsed(!leftCollapsed); } },
+    { id: 'toggle-right', title: 'Show or Hide Outline', menu: true, palette: true, when: () => !phoneShell, run: () => { setRightCollapsed(!rightCollapsed); } },
+    { id: 'mode-rendered', title: 'Read', menu: true, palette: true, when: () => Boolean(active), run: () => { setDocumentView('read'); } },
+    { id: 'mode-source', title: 'Raw Markdown', menu: true, palette: true, when: () => Boolean(active), run: () => { setViewMode('source'); } },
+    { id: 'mode-split', title: 'Split View', menu: true, palette: true, when: () => Boolean(active) && layout.splitAllowed, run: () => { setViewMode('split'); } },
+    { id: 'focus-reader', title: 'Full Screen', palette: true, shortcut: 'F11', when: () => Boolean(active), run: () => toggleReaderFullscreen() },
+    { id: 'save', title: 'Save Document', menu: true, palette: true, shortcut: 'Mod+S', when: () => Boolean(active), run: () => saveActive() },
+    { id: 'save-as', title: 'Save As…', menu: true, palette: true, shortcut: 'Mod+Shift+S', when: () => Boolean(active), run: () => saveActiveAs() },
+    { id: 'export', title: 'Export for Offline Use…', menu: true, palette: true, shortcut: 'Mod+Shift+E', when: () => Boolean(active), run: () => openExport() },
+    { id: 'reload', title: 'Reload from Disk', menu: true, palette: true, when: () => Boolean(active), run: () => requestReloadActive() },
+    { id: 'find', title: 'Find in Document', palette: true, shortcut: 'Mod+F', when: () => Boolean(active), run: () => openFind() },
     { id: 'collapse-sections', title: 'Collapse All Sections', palette: true, when: () => reader.canFold && !editing, run: () => reader.collapseAll() },
     { id: 'expand-sections', title: 'Expand All Sections', palette: true, when: () => reader.canFold && !editing, run: () => reader.expandAll() },
-    { id: 'reader-shortcuts', title: 'Keyboard Shortcuts', palette: true, run: () => { reader.shortcutsOpen = true; } },
-    { id: 'check-links', title: 'Check Links', menu: true, palette: true, run: () => revealIssues('all') },
+    { id: 'reader-shortcuts', title: 'Keyboard Shortcuts', palette: true, when: () => !phoneShell, run: () => { reader.shortcutsOpen = true; } },
+    { id: 'check-links', title: 'Check Links', menu: true, palette: true, when: () => Boolean(active), run: () => revealIssues('all') },
     { id: 'settings', title: 'Settings', menu: true, palette: true, run: () => { dialogs.settings = true; } },
     { id: 'check-for-updates', title: 'Check for updates', menu: true, palette: true, run: () => updater.check({ manual: true }) },
-    { id: 'import-html', title: 'Import HTML', palette: true, run: () => importDocument('html') },
-    { id: 'import-docx', title: 'Import DOCX', palette: true, run: () => importDocument('docx') },
-    { id: 'insert-mermaid', title: 'Insert Mermaid Diagram', palette: true, run: () => insertBlock('mermaid') },
-    { id: 'insert-graphviz', title: 'Insert Graphviz Diagram', palette: true, run: () => insertBlock('dot') },
-    { id: 'insert-math', title: 'Insert Math Block', palette: true, run: () => insertBlock('math') },
+    { id: 'import-html', title: 'Import a Web Page (HTML)', palette: true, when: () => isTauri, run: () => importDocument('html') },
+    { id: 'import-docx', title: 'Import a Word Document', palette: true, when: () => isTauri, run: () => importDocument('docx') },
+    { id: 'backup', title: 'Backup and Sync…', menu: true, palette: true, when: () => isTauri, run: () => void showBackup() },
+    { id: 'open-google-link', title: 'Open a Google Docs Link…', menu: true, palette: true, when: () => isTauri, run: () => openGoogleLink(importHost) },
+    { id: 'insert-mermaid', title: 'Insert Diagram', palette: true, when: () => Boolean(active), run: () => insertBlock('mermaid') },
+    { id: 'insert-graphviz', title: 'Insert Graphviz Diagram', palette: true, when: () => Boolean(active), run: () => insertBlock('dot') },
+    { id: 'insert-math', title: 'Insert Formula', palette: true, when: () => Boolean(active), run: () => insertBlock('math') },
     // Menu and keyboard only.
-    { id: 'command-palette', title: 'Command Palette', menu: true, shortcut: ['Mod+K', 'Mod+Shift+P'], run: () => openPalette() },
+    { id: 'command-palette', title: 'Command Palette', menu: true, shortcut: 'Mod+Shift+P', run: () => openPalette() },
     { id: 'back', title: 'Back', menu: true, shortcut: 'Alt+ArrowLeft', run: () => goBack() },
     { id: 'forward', title: 'Forward', menu: true, shortcut: 'Alt+ArrowRight', run: () => goForward() },
     { id: 'go-heading', title: 'Go to Heading', menu: true, run: () => revealInspect('outline') },
-    { id: 'reindex', title: 'Rescan Workspace', menu: true, run: () => { if (workspace) void changeScanDepth(scanDepth); } },
-    { id: 'about', title: 'About Markdown Desktop', menu: true, run: () => { dialogs.about = true; } },
-    { id: 'print', title: 'Print', menu: true, run: () => window.print() },
+    { id: 'reindex', title: 'Refresh Files', menu: true, run: () => { if (workspace) void changeScanDepth(scanDepth); } },
+    { id: 'about', title: 'About Deltos Slate', menu: true, run: () => { dialogs.about = true; } },
+    { id: 'print', title: 'Print', menu: true, run: () => void printDocument() },
     { id: 'copy', title: 'Copy', menu: true, run: () => copySelection() },
     // Clipboard commands that act on the focused control have no async
     // Clipboard API equivalent that preserves the native selection semantics.
@@ -698,7 +707,9 @@
       when: ({ source, event }) => source !== 'keyboard' || (event !== undefined && sourceHistoryContext(event)),
       run: ({ source, event }) => (source === 'keyboard' && event ? runHistoryShortcut(event, 'redo') : redoFromMenu()),
     },
-    { id: 'toggle-source-drawer', title: 'Toggle Source Drawer', shortcut: 'Mod+Alt+S', run: () => toggleSourceDrawer() },
+    { id: 'toggle-split', title: 'Split View On or Off', shortcut: 'Mod+Alt+S', when: () => Boolean(active) && layout.splitAllowed, run: () => { setViewMode(mode === 'split' ? 'rendered' : 'split'); } },
+    { id: 'versions', title: 'Earlier Versions…', palette: true, when: () => hasVersions, run: () => showVersions() },
+    { id: 'tour', title: 'See What a Document Can Do', palette: true, run: () => newDocument(TOUR) },
     {
       id: 'find-next', title: 'Find Next', shortcut: ['F3', 'Shift+F3'],
       run: ({ event }: CommandInvocation) => (find.show ? moveFindMatch(event?.shiftKey ? -1 : 1) : openFind()),
@@ -712,11 +723,8 @@
   // The reader's single-key shortcuts call back into the shell for these two.
   reader.handlers = { find: () => openFind(), outline: () => revealInspect('outline') };
   $effect(() => { reader.keysEnabled = settings.readerKeys; });
-  const platformOpenShortcut = registry.shortcutLabel('open-file', isMac);
-  const platformQuickOpenShortcut = registry.shortcutLabel('quick-open', isMac);
   const platformEditShortcut = registry.shortcutLabel('toggle-editing', isMac);
-  const platformPaletteShortcut = registry.shortcutLabel('command-palette', isMac, 0);
-  const platformCommandsShortcut = registry.shortcutLabel('command-palette', isMac, 1);
+  const platformPaletteShortcut = registry.shortcutLabel('quick-open', isMac, 0);
   let filteredPaletteCommands = $derived(registry.paletteEntries(paletteQuery, isMac));
 
   // Preference changes persist from the settings store's own setters. What is
@@ -783,6 +791,16 @@
   onMount(() => {
     const cleanup: (() => void)[] = [];
     let disposed = false;
+    if (isTauri) {
+      // After the start is over, so that it costs nothing and is not talked over.
+      const backups = setTimeout(() => {
+        void import('./lib/places')
+          .then(async ({ attentionText, placesIpc }) => attentionText((await placesIpc.list()).places, Date.now()))
+          .then((text) => { if (text && !disposed) status.message = text; })
+          .catch(() => undefined);
+      }, 5000);
+      cleanup.push(() => clearTimeout(backups));
+    }
     const handleMountProgress = (event: Event) => {
       const progress = (event as CustomEvent<MountProgress>).detail;
       if (progress.mountedBlocks > 0 && !progress.complete) loading.renderedFirstReveal();
@@ -817,7 +835,9 @@
             workspace = { ...workspace, indexing: event.indexing };
             backlinksVersion += 1;
             if (!event.indexing) {
-              status.message = event.ok ? 'Workspace index ready' : 'Workspace index unavailable; live search remains available';
+              if (!event.ok) status.message = 'Search may be slower than usual';
+              // On a phone this is background housekeeping, not news.
+              else if (!workspace.library) status.message = 'Search is ready';
             }
           }),
           registerAppEvent<string>('open-with-failed', (message) => { status.message = openWithFailureMessage(message); }),
@@ -826,6 +846,15 @@
           }),
           registerAppEvent<WorkspaceInfo>('workspace-refreshed', (info) => {
             if (workspace?.id === info.id) workspace = { ...info, indexing: workspace.indexing };
+          }),
+          registerAppEvent<{ documentId: string; outcome: OriginalOutcome }>('original-saved', ({ documentId, outcome }) => {
+            const message = originalSaveMessage(outcome, store.get(documentId)?.meta.fileName);
+            // After "Saved", which reports the copy on this device.
+            window.setTimeout(() => { status.message = message; }, 0);
+          }),
+          registerAppEvent<BundleReport>('textpack-saved', (report) => {
+            // Save As already reported success; say what the bundle could not hold.
+            if (report.skipped.length) window.setTimeout(() => { status.message = exportSummary(report); }, 0);
           }),
           registerAppEvent<string>('menu-action', (action) => void handleMenuAction(action)),
           registerAppEvent<null>('shutdown-request', () => void requestShutdown()),
@@ -869,16 +898,19 @@
         dialogs.recoveryItems = items;
         dialogs.selectedRecoveryId = items[0]?.documentId;
       },
-      onNativeUnavailable: () => { status.message = 'Native bridge unavailable'; },
+      onNativeUnavailable: () => { status.message = 'This works in the installed app only'; },
       scheduleUpdateCheck: () => updater.scheduleAutomaticCheck(),
-    }).finally(finishStartup);
+    }).finally(() => { finishStartup(); void loadLibrary().then(takeAskedNote); });
+    window.addEventListener('deltos-new-note', takeAskedNote);
     return () => {
+      window.removeEventListener('deltos-new-note', takeAskedNote);
       disposed = true;
       opener.cancelPending();
       updater.dispose();
       loading.dispose();
       metrics.dispose();
       status.dispose();
+      autosave.dispose();
       recoveryController.dispose();
       renderController.dispose();
       filesystemLintTimers.forEach((timer) => window.clearTimeout(timer));
@@ -919,10 +951,8 @@
         await new Promise((resolve) => window.setTimeout(resolve, 200));
       },
       getStatusMessage: () => status.message,
-      flushPendingVisualEdit,
-      commitVisualDraft: completeVisualDraft,
-      undoVisualChange,
-      redoVisualChange,
+      undoSourceChange,
+      redoSourceChange,
       saveActive: async () => { await saveActive(); },
       reloadTab,
       openFind: async (query) => {
@@ -935,7 +965,6 @@
         await tick();
       },
       getRenderedPane: renderedPaneElement,
-      applyVisualDraftEdit,
       getEditorSelection: () => shell.editor,
       selectSourceRange: (from, to) => updateSelection(from, to),
     });
@@ -956,50 +985,209 @@
       try {
         if (grant.kind === 'document') await openDocumentPath(grant.token);
         else if (grant.kind === 'workspace') await openWorkspacePath(grant.token);
+        else if (grant.kind === 'import') void importFile(grant.token, importHost);
       } catch (error) {
         status.message = String(error);
       }
     }
   }
 
-  async function openFile() {
+  async function openFile(location?: string) {
     if (!isTauri) {
-      status.message = 'File dialogs are available in the desktop build';
+      status.message = 'This works in the installed app only';
       return;
     }
     // A refused pick (a non-Markdown file on a phone) rejects with the reason; say so instead of
     // leaving an unhandled rejection and a picker that closes with no explanation.
     let selected: Awaited<ReturnType<typeof pickMarkdownPath>>;
     try {
-      selected = await pickMarkdownPath();
+      selected = await pickMarkdownPath(location);
     } catch (error) {
       status.message = invokeErrorMessage(error);
       return;
     }
-    if (selected) await openDocumentPath(selected.token);
+    if (selected) await openStartupPaths([selected]);
   }
 
-  async function newDocument() {
+  /** An open document nobody has written in yet is used before another one is made. */
+  function writeOnBlank(): boolean {
+    const blank = store.tabs.find((tab) => !tab.source.trim() && /^Untitled( \d+)?\./u.test(tab.meta.fileName ?? ''));
+    if (!blank) return false;
+    selectTab(blank.id);
+    setDocumentView('write');
+    shell.caretRequest = { from: 0, to: 0 };
+    return true;
+  }
+
+  async function newDocument(source?: string) {
     if (!isTauri) {
-      status.message = 'New documents are available in the desktop build';
+      status.message = 'This works in the installed app only';
       return;
     }
+    // On the phone a new document is a real file in My documents from the start, so it saves itself.
+    if (phoneShell && !source && writeOnBlank()) return;
+    if (phoneShell && workspace?.library && await fileActions.createNow(source ?? '', settings.newDocumentType)) return;
     await opener.open({
       loadingTitle: 'Creating document…',
-      load: () => createUntitledDocument(markdownProfile, compatibilityTarget),
+      load: () => createUntitledDocument(markdownProfile, compatibilityTarget, source),
       errorPrefix: 'Could not create document',
-      status: { during: 'Creating document…', after: 'Untitled document' },
+      status: { during: 'Creating document…', after: STATUS_READY },
       enterEditing: true,
       track: false,
     });
   }
 
-  async function openFolder() {
+  /** The workspace's own tree decides where a new document goes; without one it stays untitled. */
+  function newFromTemplate(folder = '') {
+    fileActions.open({ kind: 'new', folder });
+  }
+
+  const revealLabel = isMac ? 'Show in Finder' : /Win/i.test(navigator.platform) ? 'Show in Explorer' : 'Show in folder';
+
+  // ---- The library: every document of the open folder, in one place.
+  let libraryOpen = $state(false);
+  let LibraryScreen = $state.raw<typeof import('./components/LibraryScreen.svelte').default>();
+  /** The library shows a folder whole, however deep the file tree was set to look. */
+  let wholeWorkspace = $state(false);
+
+  /** The open folder, or the app's own documents when there is none. */
+  async function ensureWorkspace(): Promise<boolean> {
+    if (workspace) return true;
     if (!isTauri) {
-      status.message = 'Folder dialogs are available in the desktop build';
+      status.message = 'This works in the installed app only';
+      return false;
+    }
+    try {
+      const info = await openLibrary(true);
+      if (info && !workspace) {
+        if (phoneShell) workspace = info;
+        else adoptWorkspace(info);
+      }
+    } catch (error) {
+      status.message = `Your documents could not be listed: ${invokeErrorMessage(error)}`;
+    }
+    return Boolean(workspace);
+  }
+
+  async function showLibrary() {
+    if (!(await ensureWorkspace())) return;
+    if (layout.sidebarsAreDrawers) closeDrawers();
+    LibraryScreen ??= (await import('./components/LibraryScreen.svelte')).default;
+    if (phoneShell) finishEditing();
+    else if (active) void nameWhenSaved(active.id);
+    libraryOpen = true;
+    if (workspace && !workspace.library && (workspace.scanDepth ?? 0) < 12) {
+      wholeWorkspace = true;
+      void changeScanDepth(scanDepth);
+    }
+  }
+
+  async function showBackup() {
+    dialogs.settings = true;
+    await tick();
+    document.getElementById('places-heading')?.scrollIntoView({ block: 'start' });
+    focusElementById('places-heading');
+  }
+
+  /** Straight to an empty page in Notes; it names itself after its first line. */
+  async function quickNote() {
+    libraryOpen = false;
+    if (layout.sidebarsAreDrawers) closeDrawers();
+    if (!(await ensureWorkspace()) || writeOnBlank()) return;
+    if (active) await nameWhenSaved(active.id);
+    await fileActions.createNow('', settings.newDocumentType, 'Notes');
+  }
+
+  /** "New note" on the phone's app icon: asked for at the start, or while the app is open. */
+  async function takeAskedNote() {
+    if (!(isTauri && screenRotation.available && await takeQuickNote().catch(() => false))) return;
+    await quickNote();
+    // Nobody has touched the page yet, so Android does not show the keyboard by itself.
+    for (let turn = 0; turn < 20; turn += 1) {
+      const field = document.activeElement;
+      if (field instanceof HTMLElement && field.isContentEditable) { await showKeyboard().catch(() => undefined); return; }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
+  const fileActions = new FileActions({
+    workspace: () => workspace,
+    settle: () => autosave.flushAll(store.tabs.map((tab) => tab.id)),
+    openFiles: () => store.tabs.map((tab) => ({
+      id: tab.id,
+      path: tab.meta.path,
+      title: tab.title,
+      dirty: tab.dirty,
+    })),
+    notify: (message) => { status.message = message; },
+    rescan: () => changeScanDepth(scanDepth),
+    openRelative: async (relativePath) => {
+      libraryOpen = false;
+      const target = workspace;
+      if (!target) return;
+      await opener.open({
+        loadingTitle: 'Opening document…',
+        load: () => openWorkspaceDocument(target.id, relativePath, markdownProfile, compatibilityTarget),
+        errorPrefix: 'Could not open document',
+        isStale: () => workspace?.id !== target.id,
+        enterEditing: true,
+      });
+    },
+    openUntitled: (source) => newDocument(source),
+    followMove: followMovedDocument,
+    closeFile: completeCloseTab,
+    relocateRecent: (from, to) => {
+      recentDocuments = relocateRecentDocuments(recentDocuments, from, to);
+      persistRecentDocumentPaths(recentDocuments);
+    },
+    movePin: async (from, relativePath) => {
+      const target = workspace;
+      if (!target || !library.isPinned(from)) return;
+      await library.setPinned(from, false);
+      await library.setWorkspacePinned(target, relativePath, true);
+    },
+    exportDocument: exportActiveDocument,
+    shareDocument: shareActiveDocument,
+  });
+
+  /** A moved document gets a new id; whoever was busy with the old one looks here. */
+  const movedIds = new Map<string, string>();
+
+  /** Point an open tab at the new location of its file. Moving is refused while it has unsaved edits. */
+  async function followMovedDocument(id: string, relativePath: string) {
+    const target = workspace;
+    const previous = store.get(id);
+    if (!target || !previous) return;
+    const document = await openWorkspaceDocument(target.id, relativePath, markdownProfile, compatibilityTarget);
+    const wasActive = store.activeId === id;
+    releaseTabRuntimeState(id);
+    store.renameInHistory(id, document.id);
+    store.replace(id, asOpenTab(document));
+    if (wasActive) {
+      shell.clear();
+      store.activeId = document.id;
+    }
+    cacheRenderedSnapshot(document.id, document.source, document);
+    removeRecentDocument(previous.meta.path);
+    rememberOpenedDocument(document.meta.path);
+    if (document.id !== id) {
+      movedIds.set(id, document.id);
+      void clearRecovery(id);
+      void closeDocument(id);
+    }
+  }
+
+  function openFromCloud(kind: 'file' | 'folder', location: string) {
+    fileActions.close();
+    void (kind === 'file' ? openFile(location) : openFolder(location));
+  }
+
+  async function openFolder(location?: string) {
+    if (!isTauri) {
+      status.message = 'This works in the installed app only';
       return;
     }
-    const selected = await pickWorkspacePath();
+    const selected = await pickWorkspacePath(location);
     if (selected) await openWorkspacePath(selected.token);
   }
 
@@ -1010,7 +1198,7 @@
       loadingGeneration: existingLoadingGeneration,
       load: () => openDocumentGrant(token, markdownProfile, compatibilityTarget),
       errorPrefix: 'Could not open document',
-      status: { during: 'Opening document…', after: 'Rendered from the current source' },
+      status: { during: 'Opening document…', after: STATUS_READY },
       enterEditing: editsOnOpenFor(layout.kind, settings.openIn),
     });
   }
@@ -1058,7 +1246,7 @@
     if (!recentDocuments.length) return;
     recentDocuments = [];
     persistRecentDocumentPaths([]);
-    status.message = 'Recent file history cleared';
+    status.message = 'Recent documents cleared';
   }
 
   async function togglePinCurrentDocument() {
@@ -1081,18 +1269,17 @@
 
   async function openRecent(path: string) {
     if (!isTauri) {
-      status.message = 'Recent files are available in the desktop build';
+      status.message = 'This works in the installed app only';
       return;
     }
     if (!recentDocuments.includes(path) && !library.isPinned(path)) return;
-    if (!flushPendingVisualEdit()) return;
     openingRecentPath = path;
     const loadingGeneration = loading.begin('Opening recent document…');
     try {
       const grant = await issueRecentDocumentGrant(path);
       if (!grant) {
         removeRecentDocument(path);
-        status.message = 'That recent Markdown file is no longer available';
+        status.message = 'That file has moved or been deleted';
         return;
       }
       await openDocumentPath(grant.token, loadingGeneration);
@@ -1107,12 +1294,11 @@
 
   async function openWorkspacePath(token: string) {
     if (!isTauri) return;
-    if (!flushPendingVisualEdit()) return;
     const operation = ++workspaceOperationGeneration;
     const requestedDepth = scanDepth;
     searchGeneration += 1;
     searchResults = [];
-    status.message = `Scanning workspace to depth ${requestedDepth}…`;
+    status.message = 'Looking for documents…';
     workspaceLoading = true;
     treeScanning = true;
     try {
@@ -1120,7 +1306,7 @@
       if (operation !== workspaceOperationGeneration) return;
       adoptWorkspace(nextWorkspace);
     } catch (error) {
-      if (operation === workspaceOperationGeneration) status.message = `Could not open workspace: ${invokeErrorMessage(error)}`;
+      if (operation === workspaceOperationGeneration) status.message = `Could not open the folder: ${invokeErrorMessage(error)}`;
     } finally {
       if (operation === workspaceOperationGeneration) {
         workspaceLoading = false;
@@ -1136,6 +1322,7 @@
       rightCollapsed = false;
     }
     workspace = nextWorkspace;
+    wholeWorkspace = false;
     showWelcome = false;
     applyWorkspaceScanStatus(nextWorkspace);
   }
@@ -1147,9 +1334,9 @@
    * file all yield no grant); anything the reader opened meanwhile wins.
    */
   async function resumeRememberedDocument(): Promise<boolean> {
-    if (!isTauri || workspace || active) return false;
+    if (!isTauri || (workspace && !workspace.library) || active) return false;
     const grant = await resumeLastDocumentGrant();
-    if (!grant || grant.kind !== 'document' || workspace || active) return false;
+    if (!grant || grant.kind !== 'document' || (workspace && !workspace.library) || active) return false;
     const loadingGeneration = loading.begin('Reopening your last document…');
     try {
       armSilentResume();
@@ -1201,35 +1388,87 @@
   }
 
   function applyWorkspaceScanStatus(nextWorkspace: WorkspaceInfo) {
-    const warningCount = nextWorkspace.warnings.length;
-    const warningNote = warningCount
-      ? `; ${warningCount} folder${warningCount === 1 ? '' : 's'} skipped`
-      : '';
-    status.message = nextWorkspace.indexedFiles
-      ? `${nextWorkspace.indexedFiles} Markdown files at depth ${nextWorkspace.scanDepth}${warningNote}`
-      : `No Markdown files at depth ${nextWorkspace.scanDepth}${warningNote}`;
+    const count = nextWorkspace.indexedFiles;
+    const skipped = nextWorkspace.warnings.length;
+    status.message = `${count ? `${count} document${count === 1 ? '' : 's'}` : 'No documents'} in ${nextWorkspace.name}${skipped ? `; ${skipped} folder${skipped === 1 ? '' : 's'} could not be read` : ''}`;
   }
 
   async function changeScanDepth(next: number) {
-    const requestedDepth = settings.setScanDepth(next);
     const requestedWorkspace = workspace;
+    // The phone's own documents are always shown whole.
+    const quiet = Boolean(requestedWorkspace?.library);
+    const requestedDepth = quiet || wholeWorkspace ? 12 : settings.setScanDepth(next);
     if (!requestedWorkspace || !isTauri) return;
     const operation = ++workspaceOperationGeneration;
     searchGeneration += 1;
     searchResults = [];
     treeScanning = true;
-    status.message = `Rescanning to depth ${requestedDepth}…`;
+    if (!quiet) status.message = 'Looking for documents…';
     try {
       const nextWorkspace = await refreshWorkspace(requestedWorkspace.id, requestedDepth);
       if (operation !== workspaceOperationGeneration || workspace?.id !== requestedWorkspace.id) return;
       workspace = nextWorkspace;
       // A rescan is also the documented way to retry failed backlinks.
       backlinksVersion += 1;
-      applyWorkspaceScanStatus(nextWorkspace);
+      if (!quiet) applyWorkspaceScanStatus(nextWorkspace);
     } catch (error) {
-      if (operation === workspaceOperationGeneration) status.message = `Could not rescan workspace: ${invokeErrorMessage(error)}`;
+      if (operation === workspaceOperationGeneration) status.message = `Could not refresh the files: ${invokeErrorMessage(error)}`;
     } finally {
       if (operation === workspaceOperationGeneration) treeScanning = false;
+    }
+  }
+
+  /** Phones: the app's own documents are its workspace, loaded behind whatever is on screen. */
+  async function loadLibrary() {
+    if (!isTauri || !layout.sidebarsAreDrawers || workspace) return;
+    try {
+      const info = await openLibrary(false);
+      if (info && !workspace) workspace = info;
+    } catch (error) {
+      status.message = `Your documents could not be listed: ${invokeErrorMessage(error)}`;
+    }
+  }
+
+  /** Phones: a copy of the open document, images included, among the app's own documents. */
+  async function keepInLibrary() {
+    const id = active?.id;
+    if (!id || !workspace?.library) return;
+    try {
+      const target = await libraryTarget(`${exportName(id)}.slate`);
+      const tab = store.get(id);
+      if (!tab) return;
+      const report = await exportTextpack(id, target.token, tab.source, true, markdownProfile);
+      await changeScanDepth(scanDepth);
+      const opened = workspace;
+      if (!opened) return;
+      await opener.open({
+        loadingTitle: 'Opening document…',
+        load: () => openWorkspaceDocument(opened.id, target.relativePath, markdownProfile, compatibilityTarget),
+        errorPrefix: 'Could not open the copy',
+        enterEditing: false,
+      });
+      const left = report.skipped.length;
+      status.message = `Kept as ${target.relativePath}${left ? `; ${left} image${left === 1 ? '' : 's'} not included` : ''}`;
+    } catch (error) {
+      status.message = `Could not keep a copy: ${invokeErrorMessage(error)}`;
+    }
+  }
+
+  async function printDocument() {
+    const id = active?.id;
+    if (!id) return;
+    const tab = store.get(id);
+    if (!tab) return;
+    status.message = 'Preparing to print…';
+    try {
+      const { html } = await standaloneHtml(tab, remoteImagesEnabled, true);
+      const { showPrintPage } = await import('./lib/print-page');
+      showPrintPage(html, isAndroidWebview());
+      status.message = STATUS_READY;
+      if (isAndroidWebview()) await printPage(exportName(id));
+      else window.print();
+    } catch (error) {
+      status.message = `Could not print: ${invokeErrorMessage(error)}`;
     }
   }
 
@@ -1255,11 +1494,15 @@
   const phoneShell = $derived(layout.sidebarsAreDrawers);
   // The native window title names the active document (and marks unsaved edits) on desktop windows.
   $effect(() => {
-    if (!phoneShell) void setWindowTitle(windowTitleFor(active?.title, active?.dirty ?? false));
+    if (!phoneShell) void setWindowTitle(windowTitleFor(active?.title, active ? needsSaving(active) : false));
   });
+  /** Tabs as the bars show them: a dot only for work that will not save itself. */
+  const shownTabs = $derived(store.tabs.map((tab) => ({ id: tab.id, title: tab.title, path: tab.meta.path, dirty: needsSaving(tab) })));
+  /** The open document is one of the phone's own, not a file from somewhere else. */
+  const inLibrary = $derived(Boolean(workspace?.library) && libraryPathKey(active?.meta.path ?? '').startsWith(`${libraryPathKey(workspace?.displayPath ?? '')}/`));
   const activeSubtitle = $derived.by(() => {
     if (!active) return workspace?.name ?? '';
-    const place = workspace ? workspace.name : recentDocumentSummary(active.meta.path).detail;
+    const place = workspace && (!workspace.library || inLibrary) ? workspace.name : recentDocumentSummary(active.meta.path).detail;
     // One quiet line: reading progress first ("42% · 3 min left"), then where the file lives.
     return [reader.summary, place].filter(Boolean).join(' · ');
   });
@@ -1292,7 +1535,7 @@
       documentSwitcherOpen = false;
     }
   });
-  const anyOverlayOpen = $derived(phoneShell && (!leftCollapsed || !rightCollapsed || dialogs.stack.depth > 0 || dialogs.palette));
+  const anyOverlayOpen = $derived(phoneShell && (!leftCollapsed || !rightCollapsed || dialogs.stack.depth > 0 || dialogs.palette || contextMenu !== null));
   // System Back peels one layer per press on a phone: the topmost overlay, then edit mode
   // (back to the reader), then the app itself.
   const backLayerOpen = $derived(anyOverlayOpen || (phoneShell && Boolean(active) && (editing || readerFullscreen)));
@@ -1301,6 +1544,8 @@
     () => {
       // The command palette is not a stack dialog: it sits above everything, so Back closes it first.
       if (dialogs.palette) { closePalette(); return; }
+      if (contextMenu) { contextMenu = null; return; }
+      if (fileActions.menu) { fileActions.menu = null; return; }
       if (dialogs.stack.closeTop()) return;
       if (layout.sidebarsAreDrawers && (!leftCollapsed || !rightCollapsed)) closeDrawers();
       else if (readerFullscreen) exitReaderFullscreen();
@@ -1310,46 +1555,57 @@
   );
   $effect(() => { backGuard?.sync(backLayerOpen); });
   $effect(() => () => backGuard?.dispose());
+  // Android leaves out history entries a page made before it was first touched, so right after "New
+  // note" on the app icon Back would leave the app. While a layer is open, ask to be told instead.
+  $effect(() => {
+    if (!isTauri || !screenRotation.available || !backLayerOpen) return;
+    const listening = onBackButtonPress(() => backGuard?.press());
+    listening.catch(() => undefined);
+    return () => { void listening.then((listener) => listener.unregister()).catch(() => undefined); };
+  });
   function openAppMenu() {
     documentSwitcherOpen = false;
     appMenuOpen = true;
   }
-  /** The app bar's one-tap view toggle: Rendered -> Raw, anything else -> Rendered. Split is chosen from the app menu. */
-  function toggleRawView() {
-    if (!active || editing) return;
-    setViewMode(effectiveViewMode === 'rendered' ? 'source' : 'rendered');
-  }
+  /** Earlier versions are kept for documents on disk only. */
+  const hasVersions = $derived(isTauri && Boolean(active) && !isUntitledDocumentId(active?.id ?? ''));
   const appMenuActions: AppMenuActions = {
     save: () => void saveActive(),
     find: () => openFind(),
     copySource: () => void copyRendered(),
-    exportHtml: () => void exportHtml(),
+    exportDocument: () => openExport(),
     exportCopy: () => void saveActiveAs(),
+    share: () => fileActions.open({ kind: 'share' }),
+    print: () => void printDocument(),
+    keepCopy: () => void keepInLibrary(),
     toggleReader: toggleReaderFullscreen,
     revealCompatibility: () => revealIssues('compatibility'),
-    toggleSource: toggleSourceDrawer,
     refreshPreview: () => void retryPreview(),
-    setView: (next) => { setViewMode(next); },
+    setView: (next) => { setDocumentView(next); },
     toggleSplitLink: () => splitLink.toggle(),
     installUpdate: () => updater.promptInstall(),
     back: goBack,
     forward: goForward,
     showDocuments: () => { documentSwitcherOpen = true; },
-    showFiles: revealFiles,
+    showFiles: () => { if (workspace?.library) void showLibrary(); else revealFiles(); },
+    openGoogleLink: () => void openGoogleLink(importHost),
     showOutline: () => { outlineSheetOpen = true; },
     showInspect: () => revealInspect('links'),
-    quickOpen: () => { quickOpenOpen = true; },
+    showVersions: () => showVersions(),
     openFile: () => void openFile(),
+    newDocument: () => void newDocument(),
+    newFromTemplate: () => newFromTemplate(),
     showRecent: () => void openRecentDialog(),
     openSettings: () => { dialogs.settings = true; },
   };
   const appMenuState = $derived<AppMenuState>({
     hasDocument: Boolean(active),
-    dirty: active?.dirty ?? false,
+    dirty: Boolean(active && needsSaving(active)),
+    hasVersions,
+    canKeep: Boolean(workspace?.library && active) && !inLibrary,
     editing,
     readerFocus: readerFullscreen,
-    sourceVisible: sourceViewVisible,
-    viewMode: effectiveViewMode,
+    view: view.choice,
     splitAllowed: layout.splitAllowed,
     splitLink: splitLink.enabled,
     updateLabel: updater.checkState === 'available' && updater.pending ? `Update ${formatVersionLabel(updater.pending.version)}` : '',
@@ -1358,7 +1614,7 @@
     documentCount: store.tabs.length,
     headingCount: active?.headings.length ?? 0,
     compatibilityLabel: compatibilitySummary.label,
-    lines: metrics.value?.lines ?? 1,
+    words: metrics.value?.words ?? 0,
     characters: metrics.value?.characters ?? 0,
     version: formatVersionLabel(appVersion),
   });
@@ -1407,15 +1663,14 @@
       if (externalChangeGenerations.get(documentId) !== generation) return;
       const tab = store.tabs.find((item) => item.id === documentId);
       if (!tab || inspection.currentRevision === tab.revision) return;
-      const pendingVisualEdit = hasPendingVisualEdit(documentId);
-      if (tab.dirty || pendingVisualEdit) {
+      if (tab.dirty) {
         dialogs.conflict = {
           tabId: tab.id,
           diskSource: inspection.diskSource,
           currentRevision: inspection.currentRevision,
           diskMeta: inspection.diskMeta,
         };
-        status.message = 'File changed on disk — your unsaved edits are protected';
+        status.message = 'This file was changed by another app. Your edits are safe.';
       } else {
         // reloadTab resolves the same tab by ID and therefore cannot reload
         // another document if the active tab changed during the inspection.
@@ -1424,6 +1679,12 @@
     } catch (error) {
       status.message = invokeErrorMessage(error);
     }
+  }
+
+  /** A document chosen in the library: opened to read, with the file tree's behaviour. */
+  function openLibraryDocument(relativePath: string) {
+    const name = relativePath.slice(relativePath.lastIndexOf('/') + 1);
+    return openTreeNode({ id: relativePath, name, relativePath, isDirectory: false, children: [] });
   }
 
   async function openTreeNode(node: FileNode) {
@@ -1497,8 +1758,6 @@
     externalChangeGenerations.delete(tabId);
     renderedSnapshots.delete(tabId);
     if (store.activeId === tabId) {
-      incrementalCommitMapId = undefined;
-      incrementalCommitSourceRange = undefined;
     }
   }
 
@@ -1556,7 +1815,6 @@
     options?: {
       render?: 'immediate' | 'debounced' | 'none';
       preserveRenderedMap?: boolean;
-      draft?: VisualDraftState | null;
       skipFilesystemLint?: boolean;
     },
   ) {
@@ -1585,6 +1843,7 @@
     });
     clearSourceRenderTimer(tabId);
     scheduleRecoverySnapshot(tabId, source);
+    autosave.schedule(tabId);
     if (options?.render === 'none') {
       performanceCount('source-change.render-suppressed');
       // Visual drafts deliberately wait to rerender until the block loses
@@ -1633,7 +1892,7 @@
     }
     const resolution = sourceSelectionMapResolution(mapped, from, to, activeSourceSelectionIndex);
     shell.selectedMapId = resolution?.mapId;
-    if (resolution?.fallback && from !== to) status.message = 'Selected containing Markdown block';
+    if (resolution?.fallback && from !== to) status.message = '';
   }
 
   function updateSourceHover(from: number | null, to: number | null) {
@@ -1670,47 +1929,58 @@
       ? renderedSelectionForSource(active, activeSourceSelectionIndex, mapId, sourceSelection)
       : sourceSelection;
     shell.selectedVisual = resolvedSelection;
+    shell.caretMoves += 1;
     shell.sourceActive = false;
     if (resolvedSelection) {
       shell.editor = resolvedSelection;
     }
   }
 
-  function handleSlashCommand(mapId: string, command: SlashCommand, requestedSelection?: TextSelection) {
-    if (!active) return;
-    if (!slashCommandAvailable(command, markdownProfile)) {
-      status.message = `/${command.replaceAll('-', ' ')} is unavailable in the ${markdownProfile} profile`;
-      return;
-    }
-    if (!sourceMapIsCurrentFor(active)) {
-      status.message = 'Preview is still refreshing; wait before inserting a slash command';
-      return;
-    }
-    const selection = requestedSelection
-      && isValidSourceRange(active.source, requestedSelection.from, requestedSelection.to)
-      ? requestedSelection
-      : mapId === EMPTY_VISUAL_MAP_ID
-        ? { from: active.source.length, to: active.source.length }
-        : mappedSelectionFor(active, mapId);
-    if (!selection) {
-      status.message = 'This visual block is stale; refresh it before inserting';
-      return;
-    }
-    shell.selectedMapId = mapId;
-    shell.selectedVisual = selection;
-    shell.editor = selection;
-    const dialogKind = slashCommandInsertKind(command);
-    if (dialogKind) {
-      requestInsertDialog(dialogKind);
-      return;
-    }
-    const result = insertSlashCommand(active.source, selection, command);
-    if (!result) return;
-    recordSourceChange(active.id, active.source, result.source, selection, result.selection);
-    shell.editor = result.selection;
-    shell.selectedVisual = result.selection;
-    void updateSource(result.source, true);
-    status.message = `Inserted ${command.replaceAll('-', ' ')}`;
+
+  /**
+   * Where an insert goes when the rendered page has a caret but no selected text. The caret
+   * selects its whole block for the formatting tools, which an insert must not replace.
+   */
+  function visualInsertPlace(): InsertPlace | null {
+    void shell.caretMoves;
+    if (!active || !writing) return null;
+    const { from, to } = shell.editor;
+    if (from !== to) return null;
+    const { source, sourceMap, renderedSource } = active;
+    return {
+      source,
+      caret: from,
+      exact: true,
+      get blockEnd() {
+        const at = carryOffset(source, renderedSource, from);
+        return Math.max(from, carryOffset(renderedSource, source, outermostBlockEnd(renderedSource, sourceMap, { from: at, to: at })));
+      },
+    };
+  }
+
+  /** Let the user choose a picture and copy it into the document's assets. */
+  async function pickDocumentImage(): Promise<PickedImage | null> {
+    const tab = active;
+    if (!tab) return null;
+    if (isUntitledDocumentId(tab.id)) throw new Error('Save the document first, so the picture has a place to go.');
+    const folder = assetFolder;
+    const grant = await pickImagePath();
+    if (!grant) return null;
+    const staged = await copySelectedImage(tab.id, grant.token, folder);
+    const used = () => store.get(tab.id)?.source.includes(staged.relativePath.split('/').at(-1) ?? staged.relativePath);
+    return {
+      path: staged.relativePath,
+      name: recentDocumentName(staged.relativePath).replace(/\.[^.]+$/, '').replaceAll(/[-_]+/g, ' ').trim(),
+      settle: async () => {
+        await tick();
+        if (!used()) { await discardStagedAsset(tab.id, staged.cleanupToken); return; }
+        await commitStagedAsset(tab.id, staged.cleanupToken);
+        // An opened .md goes back to its own place without its pictures.
+        status.message = isPrivateImportPath(tab.meta.path) && !/\.(?:slate|textpack)$/i.test(tab.meta.path)
+          ? 'Picture added on this device. Share or export as Slate to send it with the text.'
+          : 'Picture added';
+      },
+    };
   }
 
   function requestInsertDialog(kind: InsertKind) {
@@ -1721,7 +1991,7 @@
   function handleSourceSlashCommand(command: SlashCommand, selection: TextSelection) {
     if (!active || selection.from < 0 || selection.to < selection.from || selection.to > active.source.length) return;
     if (!slashCommandAvailable(command, markdownProfile)) {
-      status.message = `/${command.replaceAll('-', ' ')} is unavailable in the ${markdownProfile} profile`;
+      status.message = `/${command.replaceAll('-', ' ')} does not work in the ${markdownProfile} format`;
       return;
     }
     const typedCommand = active.source.slice(selection.from, selection.to);
@@ -1729,17 +1999,18 @@
 
     const dialogKind = slashCommandInsertKind(command);
     if (dialogKind) {
-      const cleared = applyVisualDraftPatch(active.source, selection, typedCommand, '');
+      const cleared = replaceExpectedText(active.source, selection, typedCommand, '');
       if (!cleared) {
-        status.message = 'The source changed before the slash command could be applied';
+        status.message = 'The document changed. Try again.';
         return;
       }
       recordSourceChange(active.id, active.source, cleared.source, selection, cleared.selection);
       shell.editor = cleared.selection;
       shell.selectedVisual = undefined;
+      shell.caretRequest = { ...cleared.selection };
       void updateSource(cleared.source, true);
       requestInsertDialog(dialogKind);
-      status.message = 'Choose the details for this Markdown insert';
+      status.message = '';
       return;
     }
 
@@ -1748,22 +2019,31 @@
     recordSourceChange(active.id, active.source, result.source, selection, result.selection);
     shell.editor = result.selection;
     shell.selectedVisual = undefined;
+    shell.caretRequest = { ...result.selection };
     void updateSource(result.source, true);
     status.message = `Inserted ${command.replaceAll('-', ' ')}`;
   }
+
+  // Typing on the writing page does not move the selection "again" once the text has been mapped, so
+  // the tools for the block around the caret are refreshed when the map catches up.
+  $effect(() => {
+    if (!writing || !active || active.renderedSource !== active.source || active.sourceMap.version !== 1) return;
+    void active.sourceMap;
+    untrack(() => updateSelection(shell.editor.from, shell.editor.to));
+  });
 
   function revealMapInSource(mapId: string) {
     if (!active) return;
     const selection = mappedSelectionFor(active, mapId);
     if (!selection) {
-      status.message = 'This source mapping is stale; refresh the preview before editing';
+      status.message = 'One moment, the page is still updating';
       return;
     }
     if (!setViewMode('split')) return;
     shell.selectedMapId = mapId;
     shell.editor = selection;
     shell.selectedVisual = selection;
-    status.message = 'Selected the block in the Markdown source editor';
+    status.message = '';
   }
 
   function revealIssue(issue: Issue) {
@@ -1775,7 +2055,7 @@
         shell.editor = { from, to };
         shell.selectedVisual = { from, to };
         shell.sourceActive = true;
-        status.message = 'Selected the exact issue range in the Markdown source editor';
+        status.message = '';
         return;
       }
     }
@@ -1789,12 +2069,12 @@
   function fixIssue(issue: Issue) {
     if (!active || !issue.fix) return;
     if (!editing) {
-      status.message = 'Enable editing before applying a Markdown fix';
+      status.message = 'Switch to Write to apply this fix';
       return;
     }
     const result = applyIssueFix(active.source, issue, active.sourceMap.sourceHash);
     if (!result) {
-      status.message = 'This diagnostic is stale; wait for the preview to refresh and try again';
+      status.message = 'One moment, the page is still updating';
       return;
     }
     const beforeSelection = { from: issue.fix.from, to: issue.fix.to };
@@ -1812,20 +2092,82 @@
       finishEditing();
       return;
     }
-    settings.setEditingPreference(true);
-    if (mode === 'source') setViewMode('split');
-    else if (sourceVisible) view.apply({ sourceEditorMounted: true });
-    status.message = 'Visual editing enabled';
+    // The pencil on a phone's Raw view edits the plain Markdown there; everywhere else it writes on the page.
+    if (phoneShell && mode === 'source') settings.setEditingPreference(true);
+    else setDocumentView('write');
   }
 
-  /** Finish visual editing after flushing any focused contentEditable block. */
+  /** The place at the top of whatever shows the document now, to keep it across a switch. */
+  function readingPlace(): number | null {
+    return renderedViewVisible ? renderedTopSourceOffset(sourceSpanLookup) : rawTopSourceOffset();
+  }
+
+  /** Read, write, raw or split: the one switch for how the document is shown. */
+  function setDocumentView(next: DocumentView): boolean {
+    if (next === view.choice) return true;
+    if (next === 'source' || next === 'split') return setViewMode(next);
+    const place = active ? readingPlace() : null;
+    settings.setEditingPreference(next === 'write');
+    view.setMode('rendered');
+    shell.clearMapped();
+    if (place !== null) {
+      if (next === 'write') revealRawSourceOffset(place);
+      else revealRenderedSourceOffset(sourceSpanLookup, place);
+    }
+    // Typing works at once. A phone would cover half the page with its keyboard, so there a tap places the caret.
+    if (next === 'write' && active && (!phoneShell || !active.source.trim())) {
+      const at = lineEndAt(active.source, place ?? 0);
+      shell.caretRequest = { from: at, to: at };
+    }
+    return true;
+  }
+
+  // Turning a phone takes the place of the document along: Split becomes one surface and back.
+  let wasCompact = layout.compact;
+  $effect.pre(() => {
+    const compact = layout.compact;
+    untrack(() => {
+      if (compact === wasCompact) return;
+      wasCompact = compact;
+      if (!active || view.mode !== 'split') return;
+      // The surfaces on the page are still the ones from before the turn.
+      const place = renderedTopSourceOffset(sourceSpanLookup) ?? rawTopSourceOffset();
+      if (place === null) return;
+      void tick().then(() => {
+        if (view.renderedViewVisible) revealRenderedSourceOffset(sourceSpanLookup, place);
+        if (view.writing || view.sourceViewVisible) revealRawSourceOffset(place);
+      });
+    });
+  });
+
+  function showVersions() {
+    if (hasVersions && active) dialogs.versionsTabId = active.id;
+  }
+
+  async function restoreVersion(tabId: string, source: string) {
+    const tab = store.get(tabId);
+    if (!tab || tab.source === source) return;
+    await keepVersion(tabId, tab.source);
+    // One ordinary edit: Undo brings the current text back too.
+    if (store.activeId === tabId) await applySourceEdit(() => ({ source, selection: { from: 0, to: 0 } }));
+    status.message = 'Restored the earlier version';
+  }
+
   function finishEditing() {
     if (!editing) return;
-    if (!flushPendingVisualEdit()) return;
-    settings.setEditingPreference(false);
-    setViewMode('rendered');
-    shell.clearMapped();
-    status.message = 'Reading view restored';
+    setDocumentView('read');
+    status.message = '';
+    if (active) void nameWhenSaved(active.id);
+  }
+
+  /** Writing is done: save, and let a new document on the phone take its title as its name. Returns the id it has now. */
+  async function nameWhenSaved(id: string): Promise<string> {
+    await autosave.flush(id);
+    const tab = store.get(id);
+    if (tab && !tab.dirty) await fileActions.nameAfterText(id, tab.source);
+    const now = movedIds.get(id) ?? id;
+    movedIds.delete(id);
+    return now;
   }
 
   function setViewMode(next: ViewMode): boolean {
@@ -1833,16 +2175,13 @@
     // contentEditable block. Commit its source-range patch before changing
     // the view, while allowing no-op clicks to leave the active caret alone.
     if (!layout.splitAllowed && next === 'split') next = 'source';
-    if (next !== mode && !flushPendingVisualEdit()) return false;
-    // Phones switch between whole-screen Rendered and Raw views: keep the reader's place (as a source
-    // offset) instead of restarting at the top of the other view.
-    const carry = phoneShell && active && ((mode === 'rendered' && next === 'source') || (mode === 'source' && next === 'rendered'))
-      ? { from: mode, offset: mode === 'rendered' ? renderedTopSourceOffset(sourceSpanLookup) : rawTopSourceOffset() }
-      : null;
+    // Keep the reader's place (as a source offset) instead of restarting at the top of the other view.
+    const place = active && next !== mode ? readingPlace() : null;
     view.setMode(next);
-    if (carry?.offset !== null && carry?.offset !== undefined) {
-      if (carry.from === 'rendered') revealRawSourceOffset(carry.offset);
-      else revealRenderedSourceOffset(sourceSpanLookup, carry.offset);
+    if (place !== null) {
+      // Both panes in Split: one that has just been made would pull the other to the top with it.
+      if (next !== 'rendered' || view.writing) revealRawSourceOffset(place);
+      if (next === 'split' || (next !== 'source' && !view.writing)) revealRenderedSourceOffset(sourceSpanLookup, place);
     }
     return true;
   }
@@ -1867,21 +2206,8 @@
   /** The phone app bar's Menu button: focus target when a header chip does not exist there. */
   const PHONE_MENU_TRIGGER = '.app-toolbar .toolbar-menu';
 
-  function toggleSourceDrawer() {
-    if (!active) return;
-    if (mode !== 'rendered') {
-      if (!setViewMode('rendered')) return;
-      void tick().then(() => focusElementById('toggle-source-drawer', PHONE_MENU_TRIGGER));
-      return;
-    }
-    const wasVisible = sourceVisible;
-    view.apply({ sourceEditorMounted: true, sourceVisible: !wasVisible });
-    if (wasVisible) void tick().then(() => focusElementById('toggle-source-drawer', PHONE_MENU_TRIGGER));
-  }
-
   function enterReaderFullscreen() {
     if (!active || readerFullscreen) return;
-    if (!flushPendingVisualEdit()) return;
     // A phone's full screen is for reading only: finish editing first (exiting returns to Read).
     if (phoneShell && editing) finishEditing();
     readerFullscreenReturnState = view.snapshot();
@@ -1928,244 +2254,36 @@
     mediaPreview = null;
   }
 
-  /**
-   * Apply the current visual keystroke as a guarded source-range patch. The
-   * rendered DOM intentionally remains mounted until the edit leaves the
-   * block, while CodeMirror receives the authoritative source immediately.
-   */
-  function applyVisualDraftEdit(
-    mapId: string,
-    selection: TextSelection,
-    expectedMarkdown: string,
-    replacementMarkdown: string,
-  ): TextSelection | null {
-    if (!active) return null;
-    const applied = applyVisualDraftPatch(active.source, selection, expectedMarkdown, replacementMarkdown);
-    if (!applied) {
-      status.message = 'The visual edit became stale; refresh the rendered preview before continuing';
-      return null;
-    }
-    shell.editor = applied.selection;
-    if (mapId !== EMPTY_VISUAL_MAP_ID) {
-      shell.selectedMapId = mapId;
-      shell.selectedVisual = applied.selection;
-    }
-    const historyAnchor = active.draft
-      ? undefined
-      : { source: active.source, selection };
-    updateSource(applied.source, true, active.id, {
-      render: 'none',
-      preserveRenderedMap: true,
-      draft: nextDraftState(mapId, selection, replacementMarkdown, active.draft, historyAnchor),
-    });
-    status.message = 'Editing Markdown…';
-    return applied.selection;
-  }
-
-  /** Start one render after a visual draft leaves its contenteditable block. */
-  function completeVisualDraft() {
-    // A compositionend/input event can call this callback in the same turn as
-    // applyVisualDraftEdit(). Read the authoritative tab collection instead
-    // of the derived `active` value so a just-applied draft is never lost to a
-    // stale derived snapshot. This is especially important for large
-    // documents, where the following render is intentionally asynchronous.
-    const tab = store.activeId ? store.tabs.find((item) => item.id === store.activeId) : undefined;
-    if (!tab?.draft) return;
-    const historyCommit = visualDraftHistoryCommit(tab.draft, tab.source, shell.editor);
-    if (historyCommit) {
-      recordSourceChange(
-        tab.id,
-        historyCommit.before,
-        historyCommit.after,
-        historyCommit.beforeSelection,
-        historyCommit.afterSelection,
-        historyCommit.group,
-      );
-    }
-    incrementalCommitMapId = tab.draft?.mapId ?? undefined;
-    incrementalCommitSourceRange = tab.draft?.currentRange;
-    updateSource(tab.source, true, tab.id, {
-      render: 'immediate',
-      skipFilesystemLint: true,
-    });
-  }
-
-  function commitVisualBlock(mapId: string, text: string, replacementMarkdown?: string): boolean {
-    if (!active) return false;
-    if (mapId === EMPTY_VISUAL_MAP_ID) {
-      const replacement = replacementMarkdown ?? markdownForSimpleVisualBlock('paragraph', '', text);
-      const applied = applyVisualDraftPatch(active.source, { from: 0, to: 0 }, '', replacement);
-      if (!applied) {
-        status.message = 'The empty document became stale; no visual edit was applied';
-        return false;
-      }
-      recordSourceChange(active.id, active.source, applied.source, shell.editor, applied.selection);
-      shell.editor = applied.selection;
-      shell.selectedVisual = undefined;
-      void updateSource(applied.source, true);
-      shell.selectedVisual = applied.selection;
-      status.message = 'Started the Markdown document without reserializing it';
-      return true;
-    }
-    const span = mappedSpanForId(active.sourceMap, mapId);
-    if (span?.kind === 'table_cell') {
-      const selection = mappedSelectionFor(active, mapId);
-      if (!selection) {
-        status.message = 'This table cell became stale; no visual edit was applied';
-        return false;
-      }
-      const replacement = editGfmTableCell(active.source, selection, text);
-      if (!replacement) {
-        status.message = 'This cell contains Markdown syntax and remains source-editable';
-        return false;
-      }
-      recordSourceChange(active.id, active.source, replacement.source, shell.editor, replacement.selection);
-      shell.editor = replacement.selection;
-      void updateSource(replacement.source, true);
-      shell.selectedVisual = replacement.selection;
-      status.message = 'Updated the table cell without reserializing the table';
-      return true;
-    }
-    if (span?.kind === 'code_block') {
-      if (span.attrs.fenced !== true || !replacementMarkdown) {
-        status.message = 'This code block remains source-editable because its fence is not safe to edit visually';
-        return false;
-      }
-      const selection = mappedSelectionFor(active, mapId);
-      if (!selection) {
-        status.message = 'This code block became stale; no visual edit was applied';
-        return false;
-      }
-      const hash = currentPatchHash(active);
-      if (!hash) {
-        status.message = 'The code edit became stale; refresh the rendered preview before continuing';
-        return false;
-      }
-      const applied = applyMappedSourcePatch(active.source, hash, active.sourceMap, mapId, replacementMarkdown);
-      if (!applied) {
-        status.message = 'The code edit became stale; no source was changed';
-        return false;
-      }
-      recordSourceChange(active.id, active.source, applied.source, shell.editor, applied.selection);
-      shell.editor = applied.selection;
-      void updateSource(applied.source, true);
-      shell.selectedVisual = applied.selection;
-      status.message = 'Updated the code block without rewriting the surrounding Markdown';
-      return true;
-    }
-    if (!span || !['heading', 'paragraph', 'list_item', 'task_item'].includes(span.kind)) return false;
-    const selection = mappedSelectionFor(active, mapId);
-    if (!selection) {
-      status.message = 'This visual block is stale; refresh it before editing';
-      return false;
-    }
-     const replacement = replacementMarkdown ?? markdownForSimpleVisualBlock(
-       span.kind as SimpleVisualBlockKind,
-      active.source.slice(selection.from, selection.to),
-      text,
-      Number(span.attrs.level),
-    );
-    const hash = currentPatchHash(active);
-    if (!hash) {
-      status.message = 'The visual edit became stale; refresh the rendered preview before continuing';
-      return false;
-    }
-    const applied = applyMappedSourcePatch(active.source, hash, active.sourceMap, mapId, replacement);
-    if (!applied) {
-      status.message = 'The visual edit became stale; no source was changed';
-      return false;
-    }
-    recordSourceChange(active.id, active.source, applied.source, shell.editor, applied.selection);
-    shell.editor = applied.selection;
-    void updateSource(applied.source, true);
-    shell.selectedVisual = applied.selection;
-    status.message = 'Updated the visual block without reserializing the document';
-    return true;
-  }
-
-  function commitVisualStructureEdit(patch: VisualStructurePatch): boolean {
-    if (!active) return false;
-    const before = active.source;
-    const expected = before.slice(patch.from, patch.to);
-    const applied = applyVisualDraftPatch(
-      before,
-      { from: patch.from, to: patch.to },
-      expected,
-      patch.replacement,
-    );
-    if (!applied || !isValidSourceRange(applied.source, patch.selection.from, patch.selection.to)) {
-      status.message = 'The visual structure edit became stale; no source was changed';
-      return false;
-    }
-    recordSourceChange(active.id, before, applied.source, shell.editor, patch.selection);
-    shell.editor = patch.selection;
-    shell.selectedVisual = patch.selection;
-    void updateSource(applied.source, true);
-    status.message = 'Updated Markdown structure without rewriting the document';
-    return true;
-  }
-
-  function handleVisualFormat(mapId: string, selection: TextSelection, action: FormatAction): boolean {
-    if (!active) return false;
+  /** Ctrl+B and the like in the editor: the selection, the word at the caret, or what is typed next. */
+  function formatEditorSelection(action: FormatAction): void {
+    if (!active) return;
     if (action === 'underline' && markdownProfile === 'commonmarkStrict') {
-      status.message = 'Underline is unavailable in the CommonMark Strict profile';
-      return false;
+      status.message = 'Underline does not exist in CommonMark Strict';
+      return;
     }
-    shell.selectedMapId = mapId;
-    shell.selectedVisual = selection;
-    shell.editor = selection;
-    if (action === 'link') {
-      requestInsertDialog('link');
-      return true;
+    const { from, to } = shell.editor;
+    const marker = action === 'bold' ? '**' : action === 'italic' ? '*' : '';
+    const nothingHere = from === to && marker && applyFormattingAt(active.source, from, action).source === active.source;
+    const atClosingMarker = from === to && marker && active.source.startsWith(marker, from) && /\S/.test(active.source[from - 1] ?? '');
+    if (nothingHere || atClosingMarker) {
+      // Nothing to format yet: type between the markers, and press again to step out of them.
+      if (active.source.startsWith(marker, from)) { shell.editor = { from: from + marker.length, to: from + marker.length }; shell.caretRequest = { ...shell.editor }; return; }
+      void applySourceEdit((current) => ({ source: `${current.slice(0, from)}${marker}${marker}${current.slice(from)}`, selection: { from: from + marker.length, to: from + marker.length } }), false, true);
+      return;
     }
-    void applySourceEdit((current) => {
-      const result = applyFormatting(current, selection, action);
-      return result;
-    }, true);
-    return true;
-  }
-
-  function commitDetailsSummary(mapId: string, text: string): boolean {
-    if (!active) return false;
-    const selection = mappedSelectionFor(active, mapId);
-    if (!selection) {
-      status.message = 'This details block is stale; refresh it before editing';
-      return false;
-    }
-    const patch = detailsSummaryPatch(active.source, selection, text);
-    if (!patch) {
-      status.message = 'This summary contains markup and remains source-editable';
-      return false;
-    }
-    const applied = applyVisualDraftPatch(
-      active.source,
-      { from: patch.from, to: patch.to },
-      active.source.slice(patch.from, patch.to),
-      patch.replacement,
-    );
-    if (!applied) {
-      status.message = 'The details edit became stale; no source was changed';
-      return false;
-    }
-    recordSourceChange(active.id, active.source, applied.source, shell.editor, applied.selection);
-    shell.editor = applied.selection;
-    shell.selectedMapId = mapId;
-    shell.selectedVisual = applied.selection;
-    void updateSource(applied.source, true);
-    status.message = 'Updated the details summary without rewriting its body';
-    return true;
+    void applySourceEdit((current) => (from === to ? applyFormattingAt(current, from, action) : applyFormatting(current, { from, to }, action)), false, true);
   }
 
   function moveBlock(movingMapId: string, targetMapId: string, position: BlockMovePosition): boolean {
     if (!active) return false;
     if (!sourceMapIsCurrentFor(active)) {
-      status.message = 'Preview is still refreshing; wait before moving this block';
+      status.message = 'One moment, the page is still updating';
       return false;
     }
     const before = active.source;
     const result = moveMappedBlock(before, active.sourceMap, movingMapId, targetMapId, position, activeSourceSelectionIndex);
     if (!result) {
-      status.message = 'This block cannot move across unmapped Markdown content';
+      status.message = 'This part cannot be moved further';
       return false;
     }
     recordSourceChange(active.id, before, result.source, shell.editor, result.selection);
@@ -2173,20 +2291,20 @@
     shell.selectedMapId = movingMapId;
     shell.selectedVisual = result.selection;
     void updateSource(result.source, true);
-    status.message = `Moved block ${position} the target without rewriting other content`;
+    status.message = 'Block moved';
     return true;
   }
 
   function deleteBlock(mapId: string): boolean {
     if (!active) return false;
     if (!sourceMapIsCurrentFor(active)) {
-      status.message = 'Preview is still refreshing; wait before deleting this block';
+      status.message = 'One moment, the page is still updating';
       return false;
     }
     const before = active.source;
     const result = deleteMappedBlock(before, active.sourceMap, mapId, activeSourceSelectionIndex);
     if (!result) {
-      status.message = 'This block cannot be deleted across unmapped Markdown content';
+      status.message = 'This part cannot be deleted here. Use Raw.';
       return false;
     }
     recordSourceChange(active.id, before, result.source, shell.editor, result.selection);
@@ -2195,7 +2313,7 @@
     shell.selectedVisual = undefined;
     shell.sourceActive = true;
     void updateSource(result.source, true);
-    status.message = 'Deleted the Markdown block; undo is available';
+    status.message = 'Deleted. Undo brings it back.';
     return true;
   }
 
@@ -2220,13 +2338,12 @@
     boundSourceHistory([sourceHistory, sourceRedoHistory]);
   }
 
-  function undoVisualChange() {
+  function undoSourceChange() {
     if (!active) return;
-    if (!flushPendingVisualEdit()) return;
     const history = sourceHistory.get(active.id) ?? [];
     const entry = history.at(-1);
     if (!entry || entry.after !== active.source) {
-      status.message = 'No visual edit is available to undo';
+      status.message = 'Nothing to undo';
       return;
     }
     history.pop();
@@ -2235,20 +2352,20 @@
     redo.push(entry);
     sourceRedoHistory.set(active.id, redo);
     shell.editor = entry.beforeSelection;
+    if (!renderedViewVisible) shell.caretRequest = { ...entry.beforeSelection };
     shell.selectedVisual = undefined;
     shell.sourceActive = true;
     const restored = restoreRenderedSnapshot(active.id, renderedSnapshotFor(active.id, entry.before));
     updateSource(entry.before, true, active.id, { render: restored ? 'none' : 'debounced', preserveRenderedMap: restored });
-    status.message = 'Undid the last Markdown edit';
+    status.message = 'Undone';
   }
 
-  function redoVisualChange() {
+  function redoSourceChange() {
     if (!active) return;
-    if (!flushPendingVisualEdit()) return;
     const redo = sourceRedoHistory.get(active.id) ?? [];
     const entry = redo.at(-1);
     if (!entry || entry.before !== active.source) {
-      status.message = 'No visual edit is available to redo';
+      status.message = 'Nothing to redo';
       return;
     }
     redo.pop();
@@ -2257,43 +2374,12 @@
     history.push(entry);
     sourceHistory.set(active.id, history);
     shell.editor = entry.afterSelection;
+    if (!renderedViewVisible) shell.caretRequest = { ...entry.afterSelection };
     shell.selectedVisual = undefined;
     shell.sourceActive = true;
     const restored = restoreRenderedSnapshot(active.id, renderedSnapshotFor(active.id, entry.after));
     updateSource(entry.after, true, active.id, { render: restored ? 'none' : 'debounced', preserveRenderedMap: restored });
-    status.message = 'Redid the last Markdown edit';
-  }
-
-  /** Commit a focused visual block before a keyboard or toolbar action reads source. */
-  function flushFocusedVisualEdit(focusTarget?: HTMLElement | null): boolean {
-    const focused = focusTarget ?? document.activeElement;
-    if (!(focused instanceof HTMLElement)) return false;
-    const editor = visualEditorFor(focused);
-    if (!editor || !renderedPaneElement()?.contains(editor)) return false;
-    if (visualEditorIsComposing(editor)) {
-      status.message = 'Finish the current text composition before leaving visual editing';
-      return false;
-    }
-    editor.blur();
-    return true;
-  }
-
-  /**
-   * Commit any visual block that would otherwise be destroyed by navigation.
-   * Normally a pointer action blurs the block first, but tab switches,
-   * workspace navigation, and native dialogs can race that browser event.
-   * Never force a blur through an active IME composition: the user must finish
-   * the composition so its text remains source-authoritative.
-   */
-  function flushPendingVisualEdit(): boolean {
-    const pending = pendingVisualEditor();
-    if (!pending) return true;
-    if (visualEditorIsComposing(pending)) {
-      status.message = 'Finish the current text composition before navigating';
-      return false;
-    }
-    blurVisualEditor(pending);
-    return true;
+    status.message = 'Redone';
   }
 
   function nextRenderGeneration(tabId: string) {
@@ -2302,7 +2388,6 @@
 
   function openFind() {
     if (!active) return;
-    if (!flushPendingVisualEdit()) return;
     const selected = shell.editor.from !== shell.editor.to
       ? active.source.slice(shell.editor.from, shell.editor.to)
       : undefined;
@@ -2342,12 +2427,15 @@
     if (!active) return;
     const nextSource = applySourceDocumentChanges(active.source, changes);
     if (nextSource === null) {
-      status.message = 'The source editor became stale; refresh it before continuing';
+      status.message = 'The document changed. Try again.';
       return;
     }
     if (nextSource === active.source) return;
     const tab = active;
-    recordSourceChange(tab.id, tab.source, nextSource, shell.editor, shell.editor, 'source-typing');
+    const last = changes.at(-1)!;
+    const shift = changes.slice(0, -1).reduce((sum, change) => sum + change.insert.length - (change.to - change.from), 0);
+    const caret = last.from + shift + last.insert.length;
+    recordSourceChange(tab.id, tab.source, nextSource, shell.editor, { from: caret, to: caret }, 'source-typing');
     updateSource(nextSource, true, tab.id, { render: 'debounced' });
   }
 
@@ -2371,7 +2459,7 @@
     }));
     const applied = applySourcePatches(tab.source, 'find-replace', patches);
     if (!applied) {
-      status.message = 'The Find results are stale; refresh the document before replacing';
+      status.message = 'The document changed. Search again before replacing.';
       return;
     }
     const replacementSelection = applied.selections[0] ?? { from: 0, to: 0 };
@@ -2417,7 +2505,7 @@
       );
       if (!applied) {
         await discardStagedAsset(pasteTabId, staged.cleanupToken).catch(() => undefined);
-        status.message = 'The source changed before the pasted image could be linked';
+        status.message = 'The document changed. Paste the picture again.';
         return;
       }
       await commitStagedAsset(pasteTabId, staged.cleanupToken);
@@ -2429,49 +2517,19 @@
       : '';
     if (html) {
       event.preventDefault();
-      replaceSelectionInTab(
-        pasteTabId,
-        pasteSource,
-        pasteSelection,
-        await htmlToMarkdown(html, markdownLineEnding(pasteSource), event.clipboardData.getData('text/plain')),
-      );
-      status.message = 'Rich clipboard content converted to clean Markdown';
-    } else if (event.clipboardData.types.includes('text/plain')) {
-      event.preventDefault();
-      replaceSelectionInTab(
-        pasteTabId,
-        pasteSource,
-        pasteSelection,
-        plainTextPaste(event.clipboardData.getData('text/plain')),
-      );
+      const plain = event.clipboardData.getData('text/plain');
+      const converted = await htmlToMarkdown(html, markdownLineEnding(pasteSource), plain);
+      // Words pasted into a sentence keep the space they were copied with.
+      const lead = /^[ \u00a0]/.test(plain) ? ' ' : '';
+      const trail = /[ \u00a0]$/.test(plain) ? ' ' : '';
+      const now = store.get(pasteTabId);
+      if (!now) return;
+      // Typed on while it was being converted: it goes where the caret is now.
+      const same = now.source === pasteSource;
+      if (!same && store.activeId !== pasteTabId) return;
+      if (replaceSelectionInTab(pasteTabId, now.source, same ? pasteSelection : { ...shell.editor }, `${lead}${converted}${trail}`)) status.message = 'Pasted with its formatting';
     }
-  }
-
-  async function handleVisualPaste(
-    mapId: string,
-    selection: TextSelection | null,
-    html: string,
-    plainText: string,
-  ) {
-    const pasteTab = active;
-    if (!pasteTab) return;
-    const pasteTabId = pasteTab.id;
-    const pasteSource = pasteTab.source;
-    const pasteSelection = mapId === EMPTY_VISUAL_MAP_ID ? { from: 0, to: 0 } : selection;
-    if (!pasteSelection) {
-      status.message = 'This visual position cannot be mapped safely; use the source drawer for this paste';
-      return;
-    }
-
-    const converted = await htmlToMarkdown(html, markdownLineEnding(pasteSource), plainText);
-    const insert = converted.trim() || plainTextPaste(plainText).trim();
-    if (!insert) {
-      status.message = 'The clipboard did not contain transferable Markdown content';
-      return;
-    }
-    if (replaceSelectionInTab(pasteTabId, pasteSource, pasteSelection, insert)) {
-      status.message = 'Rich clipboard content converted to clean Markdown';
-    }
+    // Plain text is the editor's own business.
   }
 
   function droppedImageAlt(path: string): string {
@@ -2515,7 +2573,7 @@
       const info = await inspectDroppedImage(tabId, imageGrant.token, dropAssetFolder);
       if (info.alreadyInAssetFolder) {
         dialogs.assetDrop = { tabId, baseSource, assetFolder: dropAssetFolder, insertion, grant: imageGrant, info };
-        status.message = `${info.name} is already inside the asset folder; choose link or copy`;
+        status.message = `${info.name} is already in the pictures folder. Choose link or copy.`;
         return;
       }
       await finishNativeAssetDrop({ tabId, baseSource, assetFolder: dropAssetFolder, insertion, grant: imageGrant, info }, 'copy');
@@ -2590,7 +2648,7 @@
   async function consolidateReferencedImages() {
     if (!active) return;
     if (!isTauri) {
-      status.message = 'Asset consolidation is available in the desktop build';
+      status.message = 'This works in the installed app only';
       return;
     }
     if (consolidatingAssets) return;
@@ -2599,7 +2657,7 @@
     const consolidationAssetFolder = assetFolder;
     const consolidationSelection = { ...shell.editor };
     consolidatingAssets = true;
-    status.message = 'Checking local image references…';
+    status.message = 'Checking pictures…';
     try {
       const result = await consolidateImages(tabId, baseSource, markdownProfile, consolidationAssetFolder);
       const current = store.tabs.find((tab) => tab.id === tabId);
@@ -2621,7 +2679,7 @@
         ? `Image consolidation: ${parts.join(', ')}`
         : 'All local image references already use the asset folder';
     } catch (error) {
-      status.message = `Could not consolidate images: ${invokeErrorMessage(error)}`;
+      status.message = `Could not gather the pictures: ${invokeErrorMessage(error)}`;
     } finally {
       consolidatingAssets = false;
     }
@@ -2635,22 +2693,26 @@
   ): boolean {
     const tab = store.tabs.find((item) => item.id === tabId);
     if (!tab || tab.source !== baseSource) {
-      status.message = 'The document changed before the edit could be linked';
+      status.message = 'The document changed. Try again.';
       return false;
     }
     const before = tab.source;
-    const applied = applyVisualDraftPatch(
+    const applied = replaceExpectedText(
       before,
       selection,
       before.slice(selection.from, selection.to),
       insert,
     );
     if (!applied) {
-      status.message = 'The current source selection is stale or unsafe; refresh before inserting';
+      status.message = 'The document changed. Try again.';
       return false;
     }
     recordSourceChange(tabId, before, applied.source, selection, applied.selection);
-    if (store.activeId === tabId) shell.editor = applied.selection;
+    if (store.activeId === tabId) {
+      // The caret goes after what was put in; left selected, the next letter would replace it.
+      shell.editor = { from: applied.selection.to, to: applied.selection.to };
+      shell.caretRequest = { ...shell.editor };
+    }
     void updateSource(applied.source, true, tabId);
     return true;
   }
@@ -2676,30 +2738,22 @@
     replaceSelection(blocks[kind]);
   }
 
+  /** What opening a document of another app (src/lib/convert) needs from this shell. */
+  const importHost: ImportHost = {
+    stack: dialogs.stack,
+    get profile() { return markdownProfile; },
+    get compatibilityTarget() { return compatibilityTarget; },
+    get allowRemoteImages() { return remoteImagesEnabled; },
+    get phone() { return phoneShell; },
+    setStatus: (message) => { status.message = message; },
+    openSaved: (grant) => openDocumentPath(grant.token),
+    openUnsaved: (title, load) => opener.open({ loadingTitle: title, load, errorPrefix: 'Could not open document', status: { after: STATUS_READY }, track: false }),
+  };
+
   async function importDocument(kind: 'html' | 'docx') {
-    const importTab = active;
-    if (!isTauri || !importTab) {
-      status.message = 'Open a Markdown document before importing content';
-      return;
-    }
-    const importTabId = importTab.id;
-    const importSource = importTab.source;
-    const importSelection = { ...shell.editor };
+    if (!isTauri) { status.message = 'This works in the installed app only'; return; }
     const selected = await pickImportPath(kind);
-    if (!selected) return;
-    const bytes = await readImportGrant(selected.token);
-    if (kind === 'html') {
-      const text = new TextDecoder().decode(new Uint8Array(bytes));
-      const applied = replaceSelectionInTab(importTabId, importSource, importSelection, await htmlToMarkdown(text, markdownLineEnding(importTab.source)));
-      if (applied) status.message = 'HTML imported as sanitized Markdown';
-    } else {
-      const mammoth = await import('mammoth');
-      const result = await mammoth.convertToHtml({ arrayBuffer: new Uint8Array(bytes).buffer });
-      const applied = replaceSelectionInTab(importTabId, importSource, importSelection, await htmlToMarkdown(result.value, markdownLineEnding(importTab.source)));
-      if (applied) {
-        status.message = result.messages.length ? `DOCX imported with ${result.messages.length} adjustments` : 'DOCX imported as semantic Markdown';
-      }
-    }
+    if (selected) await importFile(selected.token, importHost);
   }
 
   async function validateReferenceSelection(source: string, selection: TextSelection): Promise<boolean> {
@@ -2709,7 +2763,7 @@
     return validateReferenceEdit(source, { occurrenceFrom: byteOffset(selection.from), occurrenceTo: byteOffset(selection.to), definitionFrom: byteOffset(reference.definition.from), definitionTo: byteOffset(reference.definition.to), label: reference.definition.label });
   }
 
-  async function applySourceEdit(patch: (source: string) => EditResult, preserveVisualSelection = false) {
+  async function applySourceEdit(patch: (source: string) => EditResult, preserveVisualSelection = false, keepCaret = false) {
     if (!active) return;
     const tabId = active.id;
     const before = active.source;
@@ -2718,49 +2772,61 @@
     if (reference && isTauri) {
       try {
         if (!await validateReferenceSelection(before, shell.editor)) {
-          status.message = 'The shared reference could not be verified. Edit its definition in Raw view.';
+          status.message = 'This link can only be changed in Raw';
           return;
         }
       } catch (error) { status.message = invokeErrorMessage(error); return; }
-      if (active?.id !== tabId || active.source !== before) { status.message = 'Edit cancelled because the document changed during validation'; return; }
+      if (active?.id !== tabId || active.source !== before) { status.message = 'The document changed. Try again.'; return; }
     }
     // The returned selection belongs to the edited source, not the pre-edit
     // source. Insertions at the end commonly place the caret beyond the old
     // length; validating against `before` would incorrectly reject them.
     if (!isValidSourceRange(result.source, result.selection.from, result.selection.to)) {
-      status.message = 'The edit returned an unsafe source selection and was not applied';
+      status.message = 'That change could not be made here';
       return;
     }
+    if (result.source === before) { status.message = 'Select the text to format, or place the caret in a word'; return; }
     recordSourceChange(active.id, before, result.source, shell.editor, result.selection);
+    if (keepCaret || writing) shell.caretRequest = { ...result.selection };
     void updateSource(result.source, true);
     shell.editor = result.selection;
     if (preserveVisualSelection) shell.selectedVisual = result.selection;
-    status.message = 'Updated Markdown source without reserializing the document';
+    status.message = '';
   }
 
   function saveActive(): Promise<void> {
     const id = store.activeId;
     if (!id) return Promise.resolve();
+    autosave.forget(id);
+    return saveTab(id).then((saved) => {
+      if (!saved) return;
+      autosave.resume(id);
+      autosaveHeld.delete(id);
+    });
+  }
+
+  /** Resolves true when the text reached the disk. `quiet` saves say nothing unless they fail. */
+  function saveTab(id: string, quiet = false): Promise<boolean> {
     const existing = pendingSaves.get(id);
     if (existing) return existing;
-    const pending = performSaveActive(id).finally(() => pendingSaves.delete(id));
+    const pending = performSave(id, quiet).finally(() => pendingSaves.delete(id));
     pendingSaves.set(id, pending);
     return pending;
   }
 
-  async function performSaveActive(id: string) {
-    if (!flushPendingVisualEdit()) return;
-    // contentEditable blur invokes the source-range callback synchronously,
-    // but allow Svelte to publish the updated tab before taking the save
-    // snapshot. This prevents Ctrl+S from saving stale DOM-only text.
+  async function performSave(id: string, quiet: boolean): Promise<boolean> {
+    // Let the last keystroke reach the tab before taking the text to save.
     await tick();
     const tab = store.tabs.find((entry) => entry.id === id);
-    if (!tab) return;
-    if (!tab.dirty) { status.message = 'No changes to save'; return; }
-    if (!isTauri) return;
+    if (!tab) return false;
+    if (!tab.dirty) {
+      if (!quiet) status.message = 'Everything is saved';
+      return true;
+    }
+    if (!isTauri) return false;
     if (isUntitledDocumentId(tab.id)) {
       await saveActiveAs(tab.id);
-      return;
+      return false;
     }
     const tabId = tab.id;
     const sourceAtSave = tab.source;
@@ -2782,15 +2848,17 @@
         }
         : item));
       if (stillAtSavedSource) void clearRecovery(tabId);
-      status.message = 'Saved atomically';
+      if (!quiet) status.message = 'Saved';
+      return true;
     } catch (error) {
       const parsed = parseInvokeError(error);
       if (parsed.kind === 'Conflict') {
         dialogs.conflict = { tabId, diskSource: parsed.detail.diskSource, currentRevision: parsed.detail.currentRevision, diskMeta: parsed.detail.diskMeta };
-        status.message = 'Save paused to prevent a lost update';
+        status.message = 'Not saved: the file was changed by another app';
       } else {
-        status.message = parsed.kind === 'Message' ? parsed.detail : 'Save paused to prevent a lost update';
+        status.message = parsed.kind === 'Message' ? parsed.detail : 'Not saved: the file was changed by another app';
       }
+      return false;
     }
   }
 
@@ -2806,11 +2874,10 @@
   async function performSaveActiveAs(id: string) {
     const tab = store.tabs.find((item) => item.id === id);
     if (!tab) return;
-    if (!isTauri) { status.message = 'Save As is available in the desktop build'; return; }
-    if (id === store.activeId && !flushPendingVisualEdit()) return;
+    if (!isTauri) { status.message = 'This works in the installed app only'; return; }
     const tabId = tab.id;
     try {
-      const selected = await pickSavePath(isUntitledDocumentId(tab.id) ? 'Untitled.md' : (tab.meta.fileName || `${tab.title}.md`));
+      const selected = await pickSavePath(isUntitledDocumentId(tab.id) ? `${untitledFileName(tab.title)}.${settings.newDocumentType}` : (tab.meta.fileName || `${tab.title}.md`));
       if (!selected) return;
       // The native picker and Save As IPC are both await points. Resolve the
       // source again after the picker so a tab switch or edit cannot cause an
@@ -2830,7 +2897,7 @@
         cacheRenderedSnapshot(document.id, document.source, document);
         store.tabs = [...store.tabs, asOpenTab(document)];
         rememberOpenedDocument(document.meta.path);
-        status.message = 'Saved a new Markdown file after the original tab closed';
+        status.message = 'Saved';
         return;
       }
       if (latestAfterSave.source !== sourceAtSave) {
@@ -2843,7 +2910,7 @@
             ? { ...item, meta: document.meta, revision: document.revision, savedSource: sourceAtSave, dirty: true }
             : item);
           rememberOpenedDocument(document.meta.path);
-          status.message = 'Saved the earlier snapshot; newer edits remain in the original tab';
+          status.message = 'Saved. What you typed since is still here.';
           return;
         }
         // The new file is still a valid user-requested snapshot, but the
@@ -2853,7 +2920,7 @@
         cacheRenderedSnapshot(document.id, document.source, document);
         store.tabs = [...store.tabs, asOpenTab(document)];
         rememberOpenedDocument(document.meta.path);
-        status.message = 'Saved a snapshot as a new Markdown file; newer edits remain in the original tab';
+        status.message = 'Saved as a new file. What you typed since is still here.';
         return;
       }
       const previousTabId = tabId;
@@ -2866,7 +2933,7 @@
       rememberOpenedDocument(document.meta.path);
       void clearRecovery(previousTabId);
       if (document.id !== previousTabId) void closeDocument(previousTabId);
-      status.message = 'Saved as a new Markdown file';
+      status.message = 'Saved as a new file';
     } catch (error) {
       status.message = invokeErrorMessage(error);
     }
@@ -2904,10 +2971,10 @@
       recoveryController.cancelTimer(tabId);
       store.replace(tabId, asOpenTab(fresh));
       void clearRecovery(tabId);
-      status.message = 'Reloaded the disk version';
+      status.message = 'Reloaded from disk';
       await loading.finishCommit(loadingGeneration);
     } catch (error) {
-      status.message = `Could not reload the disk version: ${invokeErrorMessage(error)}`;
+      status.message = `Could not reload the file: ${invokeErrorMessage(error)}`;
     } finally {
       loading.finish(loadingGeneration);
     }
@@ -2927,15 +2994,19 @@
     if (!resolution || !isTauri) return;
     const generation = externalChangeGenerations.get(resolution.tabId);
     try {
+      await keepVersion(resolution.tabId, resolution.diskSource);
       const adopted = await adoptDiskRevision(resolution.tabId);
       if (!isCurrentConflict(resolution)
         || (generation !== undefined && externalChangeGenerations.get(resolution.tabId) !== generation)) {
-        status.message = 'Conflict resolution cancelled because a newer disk change was detected';
+        status.message = 'The file changed again. Compare once more.';
         return;
       }
       store.update(resolution.tabId, (tab) => ({ ...tab, revision: adopted.revision, meta: { ...adopted.meta, profile: markdownProfile } }));
       dialogs.conflict = null;
-      status.message = 'Kept your in-memory edits; save again after reviewing the disk change';
+      autosaveHeld.delete(resolution.tabId);
+      autosave.resume(resolution.tabId);
+      autosave.schedule(resolution.tabId);
+      status.message = 'Kept your version. The other one is under Earlier versions.';
     } catch (error) {
       status.message = invokeErrorMessage(error);
     }
@@ -2944,9 +3015,12 @@
   async function reloadFromConflict() {
     const resolution = dialogs.conflict;
     if (!resolution) return;
+    // What the user wrote is kept as an earlier version, so neither choice loses anything.
+    const mine = store.get(resolution.tabId)?.source;
+    if (mine !== undefined) await keepVersion(resolution.tabId, mine).catch(() => undefined);
     await reloadFromDisk(resolution.tabId, {
-      loadingTitle: 'Reloading disk version…',
-      cancelMessage: 'Reload cancelled because newer edits were made while resolving the conflict',
+      loadingTitle: 'Opening the other version…',
+      cancelMessage: 'You kept typing, so your version stays',
       stillValid: () => isCurrentConflict(resolution),
       onCommit: () => { dialogs.conflict = null; },
     });
@@ -2955,18 +3029,17 @@
   function requestReloadActive() {
     const tab = active;
     if (!tab) {
-      status.message = 'Open a Markdown document before reloading';
+      status.message = 'Open a document first';
       return;
     }
     if (!isTauri) {
-      status.message = 'Reload from disk is available in the desktop application';
+      status.message = 'This works in the installed app only';
       return;
     }
     if (isUntitledDocumentId(tab.id)) {
-      status.message = 'Untitled documents are not on disk yet; use Save As first';
+      status.message = 'Save this document first';
       return;
     }
-    if (!flushPendingVisualEdit()) return;
     if (tab.dirty) {
       dialogs.reloadTabId = tab.id;
       return;
@@ -2988,15 +3061,19 @@
   }
 
   function closeTab(id: string) {
-    const tab = store.get(id);
-    if (tab?.dirty || hasPendingVisualEdit(id)) {
-      dialogs.closeTabId = id;
-      return;
-    }
-    void completeCloseTab(id);
+    void closeTabWhenSaved(id);
+  }
+
+  async function closeTabWhenSaved(openId: string) {
+    const id = await nameWhenSaved(openId);
+    if (store.get(id)?.dirty) dialogs.closeTabId = id;
+    else await completeCloseTab(id);
   }
 
   async function completeCloseTab(id: string) {
+    autosave.forget(id);
+    autosave.resume(id);
+    autosaveHeld.delete(id);
     try {
       await recoveryController.clear(id);
       if (isTauri) await closeDocument(id);
@@ -3028,7 +3105,6 @@
   }
 
   function selectTab(id: string) {
-    if (store.activeId && store.activeId !== id && !flushPendingVisualEdit()) return;
     if (store.activeId !== id) shell.clear();
     store.activate(id);
     showWelcome = false;
@@ -3036,14 +3112,12 @@
 
   function goBack() {
     if (!store.canGoBack) return;
-    if (!flushPendingVisualEdit()) return;
     shell.clear();
     store.goBack();
   }
 
   function goForward() {
     if (!store.canGoForward) return;
-    if (!flushPendingVisualEdit()) return;
     shell.clear();
     store.goForward();
   }
@@ -3064,7 +3138,7 @@
         if (operation !== searchGeneration || workspace?.id !== requestedWorkspace.id || searchQuery.trim() !== query) return;
         searchResults = results;
       } catch (error) {
-        if (operation === searchGeneration) status.message = `Workspace search failed: ${invokeErrorMessage(error)}`;
+        if (operation === searchGeneration) status.message = `Search did not work: ${invokeErrorMessage(error)}`;
       }
     }, 220);
   }
@@ -3083,8 +3157,9 @@
         const lines = Array.from(currentSource.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g));
         const lineIndex = Math.max(0, Math.min(result.line - 1, lines.length - 1));
         const from = lines[lineIndex]?.index ?? 0;
-        view.setMode('split');
+        setDocumentView('read');
         shell.editor = { from, to: from + (lines[lineIndex]?.[0].replace(/[\r\n]+$/, '').length ?? 0) };
+        revealRenderedSourceOffset(sourceSpanLookup, from);
       },
     });
   }
@@ -3114,19 +3189,19 @@
 
   function focusLink(link: LinkInfo) {
     if (!active || !link.mapId) {
-      status.message = 'This link is not source-mapped yet';
+      status.message = 'One moment, the page is still updating';
       return;
     }
     const selection = mappedSelectionFor(active, link.mapId);
     if (!selection) {
-      status.message = 'This link mapping is stale; refresh the preview before selecting it';
+      status.message = 'One moment, the page is still updating';
       return;
     }
     if (!setViewMode('split')) return;
     shell.selectedMapId = link.mapId;
     shell.selectedVisual = selection;
     shell.editor = selection;
-    status.message = 'Selected the link in the rendered preview and source editor';
+    status.message = '';
   }
 
   async function scrollToHeading(fragment: string, expectedTabId?: string) {
@@ -3165,31 +3240,73 @@
       : 'Clipboard access was unavailable';
   }
 
-  async function exportHtml() {
+  function openExport(format: ExportFormat = 'slate') {
     if (!active) return;
-    const blob = new Blob([`<!doctype html><meta charset="utf-8"><title>${escapeHtml(active.title)}</title>${active.html}`], { type: 'text/html' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `${active.title}.html`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 0);
-    status.message = 'Exported a sanitized HTML view';
+    if (!isTauri) { status.message = 'This works in the installed app only'; return; }
+    fileActions.open({ kind: 'export', format });
   }
 
-  function hasPendingVisualEdit(tabId: string): boolean {
-    return tabId === store.activeId && hasPendingVisualEditIn();
+  /** Writes the open document, including unsaved edits, to a file that needs nothing else. */
+  async function exportActiveDocument(format: ExportFormat, includeRemote: boolean): Promise<BundleReport | null> {
+    const id = active?.id;
+    if (!id) return null;
+    const selected = await pickExportPath(`${exportName(id)}.${format}`, format);
+    // The dialog is an await point: export what the document holds now.
+    const tab = store.get(id);
+    if (!selected || !tab) return null;
+    return writeExport(tab, selected.token, format, includeRemote);
+  }
+
+  async function shareActiveDocument(format: ShareFormat, includeRemote: boolean): Promise<BundleReport | null> {
+    const tab = active;
+    if (!tab) return null;
+    const { token } = await beginShare(`${exportName(tab.id)}.${format}`);
+    const report = await writeExport(store.get(tab.id) ?? tab, token, format, includeRemote);
+    await shareExported();
+    return report;
+  }
+
+  /** The document's file name without its extension, or its title before it has one. */
+  function exportName(id: string): string {
+    const tab = store.get(id);
+    return (isUntitledDocumentId(id) ? tab?.title : tab?.meta.fileName.replace(/\.[^.]+$/u, '')) || 'Document';
+  }
+
+  async function writeExport(tab: { id: string; title: string; source: string }, token: string, format: ExportFormat | ShareFormat, includeRemote: boolean): Promise<BundleReport> {
+    const id = tab.id;
+    if (format === 'md') {
+      await writeTextExport(token, tab.source);
+      return { embedded: 0, skipped: [] };
+    }
+    if (format !== 'html') return exportTextpack(id, token, tab.source, includeRemote, markdownProfile);
+    const { html, report } = await standaloneHtml(tab, includeRemote);
+    await writeTextExport(token, html);
+    return report;
+  }
+
+  /** The document as one page that needs nothing else. `paper` ignores the theme. */
+  async function standaloneHtml(tab: { id: string; title: string; source: string }, includeRemote: boolean, paper = false) {
+    const rendered = await renderSource(tab.source, markdownProfile, tab.id, compatibilityTarget, { skipFilesystemLint: true });
+    const { buildStandaloneHtml } = await import('./lib/html-export');
+    return buildStandaloneHtml({
+      documentId: tab.id,
+      title: tab.title,
+      html: rendered.html,
+      headingSlugs: rendered.headings.map((heading) => heading.slug),
+      profile: markdownProfile,
+      includeRemote,
+      paper,
+    });
   }
 
   function undoFromMenu() {
     if (!active) return;
-    if (!flushPendingVisualEdit()) return;
-    void tick().then(undoVisualChange);
+    void tick().then(undoSourceChange);
   }
 
   function redoFromMenu() {
     if (!active) return;
-    if (!flushPendingVisualEdit()) return;
-    void tick().then(redoVisualChange);
+    void tick().then(redoSourceChange);
   }
 
   function handleMenuAction(action: string) {
@@ -3299,7 +3416,7 @@
 
   function promptDefaultMarkdownApp() {
     if (!isTauri) {
-      status.message = 'Default-app setup is available in the desktop build';
+      status.message = 'This works in the installed app only';
       return;
     }
     dialogs.defaultApp = true;
@@ -3332,7 +3449,10 @@
   }
 
   function handleContextMenu(event: MouseEvent) {
+    const action = pressActionFor(event, isAndroidWebview());
+    if (action === 'system') return;
     event.preventDefault();
+    if (action === 'nothing') return;
     const target = event.target instanceof Element
       ? event.target.closest<HTMLElement>('[data-map-id]')
       : null;
@@ -3347,6 +3467,7 @@
         mapId,
       }
       : undefined;
+    if (action === 'target-menu' && !contextTarget) return;
     openContextMenu(event.clientX, event.clientY, mapId, contextTarget);
   }
 
@@ -3418,7 +3539,7 @@
     const target = mapId ? mappedElementById(renderedPaneElement(), mapId) : null;
     const text = target?.textContent?.trim();
     if (!text) {
-      status.message = 'There is no rendered text to copy for this object';
+      status.message = 'There is no text to copy here';
       contextMenu = null;
       return;
     }
@@ -3430,7 +3551,7 @@
     if (!active || !contextMenu?.mapId) return null;
     const selection = mappedSelectionFor(active, contextMenu.mapId);
     if (!selection) {
-      status.message = 'This Markdown object is stale; refresh the preview before editing';
+      status.message = 'One moment, the page is still updating';
       contextMenu = null;
       return null;
     }
@@ -3452,7 +3573,7 @@
     const raw = active.source.slice(selection.from, selection.to);
     const body = fencedCodeBody(raw);
     if (body === null) {
-      status.message = 'This code block does not have a safely extractable fence';
+      status.message = 'This code block can only be copied in Raw';
       contextMenu = null;
       return;
     }
@@ -3493,7 +3614,7 @@
     const headingIndex = headingSpans.findIndex((span) => span.mapId === contextSpan?.mapId);
     const slug = headingIndex >= 0 ? active.headings[headingIndex]?.slug : undefined;
     if (!slug) {
-      status.message = 'This heading link is unavailable until the preview refreshes';
+      status.message = 'One moment, the page is still updating';
       contextMenu = null;
       return;
     }
@@ -3511,18 +3632,18 @@
     const documentId = active?.id;
     contextMenu = null;
     if (!documentId || typeof target !== 'string' || !target.trim()) {
-      status.message = 'This image has no local asset to reveal';
+      status.message = 'This picture is not a file on this device';
       return;
     }
     if (!isTauri) {
-      status.message = 'Reveal asset is available in the desktop application';
+      status.message = 'This works in the installed app only';
       return;
     }
     try {
       await revealAsset(documentId, target);
-      status.message = 'Asset revealed in the file manager';
+      status.message = 'Shown in the file manager';
     } catch (error) {
-      status.message = `Could not reveal asset: ${invokeErrorMessage(error)}`;
+      status.message = `Could not show the file: ${invokeErrorMessage(error)}`;
     }
   }
 
@@ -3539,7 +3660,7 @@
     const replacementAssetFolder = assetFolder;
     contextMenu = null;
     if (!isTauri) {
-      status.message = 'Replace image is available in the desktop application';
+      status.message = 'This works in the installed app only';
       return;
     }
     try {
@@ -3568,7 +3689,7 @@
       const parsedImage = parseImageObject(current.source, currentSelection, { kind: currentSpan.kind });
       if (!await validateReferenceSelection(current.source, currentSelection)) {
         await discardStagedAsset(tabId, staged.cleanupToken);
-        status.message = 'The shared image definition could not be verified; use Raw view';
+        status.message = 'This picture can only be changed in Raw';
         return;
       }
       if (store.tabs.find((tab) => tab.id === tabId)?.source !== current.source) { await discardStagedAsset(tabId, staged.cleanupToken); return; }
@@ -3589,7 +3710,7 @@
       );
       if (result.source === current.source) {
         await discardStagedAsset(tabId, staged.cleanupToken).catch(() => undefined);
-        status.message = `Copied ${relativePath}, but the image syntax could not be patched safely`;
+        status.message = `Copied ${relativePath}, but this picture can only be changed in Raw`;
         return;
       }
       recordSourceChange(tabId, current.source, result.source, currentSelection, result.selection);
@@ -3615,14 +3736,14 @@
     if (!selectContextSpan()) return;
     ribbonFocusTab = 'Block';
     contextMenu = null;
-    status.message = 'Block properties are ready in the Block ribbon';
+    status.message = '';
   }
 
   function contextEditBlock() {
     if (!selectContextSpan()) return;
     ribbonFocusTab = 'Block';
     contextMenu = null;
-    status.message = 'Block properties are ready in the Block ribbon';
+    status.message = '';
   }
 
   function contextDeleteBlock() {
@@ -3660,7 +3781,7 @@
       ? tableSelectionContext(active.source, active.sourceMap, mapId, activeSourceSelectionIndex)
       : selectedTableContext;
     if (!active || !context) {
-      status.message = 'Select a GFM table before using table tools';
+      status.message = 'Put the cursor in a table first';
       return;
     }
     const result = editGfmTable(active.source, context.tableSelection, action, {
@@ -3668,7 +3789,7 @@
       columnIndex: context.columnIndex,
     });
     if (!result) {
-      status.message = 'This table is not a safely editable GFM pipe table';
+      status.message = 'This table can only be edited in Raw';
       return;
     }
     void applySourceEdit(() => result);
@@ -3680,14 +3801,14 @@
     const raw = active.source.slice(selection.from, selection.to);
     const labelEnd = raw.indexOf('](');
     if (!raw.startsWith('[') || labelEnd <= 0) {
-      status.message = 'This link syntax cannot be safely unlinked';
+      status.message = 'This link can only be removed in Raw';
       contextMenu = null;
       return;
     }
     const label = raw.slice(1, labelEnd);
-    const applied = applyVisualDraftPatch(active.source, selection, raw, label);
+    const applied = replaceExpectedText(active.source, selection, raw, label);
     if (!applied) {
-      status.message = 'This link became stale before it could be unlinked';
+      status.message = 'The document changed. Try again.';
       contextMenu = null;
       return;
     }
@@ -3695,7 +3816,7 @@
     shell.editor = applied.selection;
     shell.selectedVisual = applied.selection;
     void updateSource(applied.source, true);
-    status.message = 'Unlinked the Markdown destination without rewriting the document';
+    status.message = 'Link removed';
     contextMenu = null;
   }
 
@@ -3703,8 +3824,8 @@
     const recoveryId = dialogs.selectedRecoveryId;
     if (!recoveryId || !isTauri) return;
     const alreadyOpen = store.get(recoveryId);
-    if (alreadyOpen?.dirty || hasPendingVisualEdit(recoveryId)) {
-      status.message = 'Save or close the current edits before restoring this snapshot';
+    if (alreadyOpen?.dirty) {
+      status.message = 'Save or close what you are editing first';
       return;
     }
     try {
@@ -3724,6 +3845,17 @@
     } catch (error) {
       status.message = invokeErrorMessage(error);
     }
+  }
+
+  async function discardAllRecovery() {
+    if (!isTauri) return;
+    try {
+      for (const { documentId } of [...dialogs.recoveryItems]) {
+        await discardRecovery(documentId);
+        dialogs.recoveryItems = dialogs.recoveryItems.filter((item) => item.documentId !== documentId);
+      }
+    } catch (error) { dialogs.recoveryError = invokeErrorMessage(error); }
+    dialogs.selectedRecoveryId = dialogs.recoveryItems[0]?.documentId;
   }
 
   async function discardSelectedRecovery() {
@@ -3759,12 +3891,42 @@
   // are unchanged.
   // ---------------------------------------------------------------------------
   const headingSlugs = $derived(active?.headings.map((heading) => heading.slug) ?? []);
+  /** Markdown to HTML for one drawn piece of the writing page, remembered while it stays the same. */
+  const drawnFragments = new Map<string, Promise<string>>();
+  function renderFragment(markdown: string): Promise<string> {
+    const id = active?.id;
+    const definitions = /\]\[|\[\]/.test(markdown)
+      ? (active?.source.match(/^ {0,3}\[[^\]^][^\]]*\]:.*$/gm) ?? []).join('\n') : '';
+    const text = definitions ? `${markdown}\n\n${definitions}` : markdown;
+    const key = `${id}\n${markdownProfile}\n${text}`;
+    const known = drawnFragments.get(key);
+    if (known) return known;
+    const drawn = renderSource(text, markdownProfile, undefined, 'none', { skipFilesystemLint: true }).then((result) => result.html);
+    drawnFragments.set(key, drawn);
+    drawn.catch(() => drawnFragments.delete(key));
+    if (drawnFragments.size > 400) drawnFragments.delete(drawnFragments.keys().next().value!);
+    return drawn;
+  }
+  // Titles and first words for the home screen, read again whenever it comes into view.
+  let recentPreviews = $state.raw<DocumentPreview[]>([]);
+  $effect(() => {
+    if (!isTauri || (active && !showWelcome) || !recentDocuments.length) return;
+    void getRecentPreviews().then((found) => { if (Array.isArray(found)) recentPreviews = found; }, () => undefined);
+  });
+
   const surfaceModel: DocumentSurfaceModel = {
     get showWelcome() { return showWelcome; },
     get recentDocuments() { return welcomeRecents(recentDocuments, library.pinned); },
-    shortcuts: { open: platformOpenShortcut, quickOpen: platformQuickOpenShortcut, commands: platformCommandsShortcut },
+    get recentPreviews() { return recentPreviews; },
     find,
     get editing() { return editing; },
+    get writing() { return writing; },
+    fragments: {
+      get documentId() { return active?.id ?? ''; },
+      get profile() { return markdownProfile; },
+      get allowRemoteImages() { return remoteImagesEnabled; },
+      render: renderFragment,
+    },
     get sourceViewVisible() { return sourceViewVisible; },
     get splitViewVisible() { return splitViewVisible; },
     get effectiveViewMode() { return effectiveViewMode; },
@@ -3785,11 +3947,9 @@
     get headingSlugs() { return headingSlugs; },
     get hoveredMapIds() { return hoveredMapIds; },
     get selectedMapIds() { return selectedMapIds; },
-    get renderResetToken() { return visualResetToken; },
-    get incrementalCommitMapId() { return incrementalCommitMapId; },
-    get incrementalCommitSourceRange() { return incrementalCommitSourceRange; },
     get hoveredSourceSelection() { return hoveredSourceSelection; },
     get externalSourceSelection() { return externalSourceSelection; },
+    get caretRequest() { return shell.caretRequest; },
     get renderedMirrorSelection() { return renderedMirrorSelection; },
     get mirrorSourceSelection() { return mirrorSourceSelection; },
     get sourceSelectionActive() { return shell.sourceActive; },
@@ -3798,13 +3958,19 @@
   };
   const surfaceActions: DocumentSurfaceActions = {
     openFile: () => void openFile(),
+    newDocument: () => void newDocument(),
+    openTour: () => void newDocument(TOUR),
+    get showVersions() { return hasVersions ? showVersions : undefined; },
     openFolder: () => void openFolder(),
+    openCloud: () => void fileActions.openCloud(),
+    get openLibrary() { return isTauri || workspace ? () => void showLibrary() : undefined; },
+    get quickNote() { return isTauri || workspace ? () => void quickNote() : undefined; },
+    libraryName: () => (!workspace || workspace.library ? 'My documents' : 'Library'),
     openRecent: (path) => void openRecent(path),
     retryPreview: () => void retryPreview(),
     copySource: () => void copyRendered(),
-    exportHtml: () => void exportHtml(),
+    exportDocument: () => openExport(),
     revealCompatibilityIssues: () => revealIssues('compatibility'),
-    toggleSource: toggleSourceDrawer,
     toggleReaderFullscreen,
     findKeydown: handleFindKeydown,
     findQuery: updateFindQuery,
@@ -3814,21 +3980,9 @@
     findClose: closeFind,
     findReplace: () => replaceFindMatches(false),
     findReplaceAll: () => replaceFindMatches(true),
-    incrementalCommitConsumed: consumeIncrementalCommit,
     mapReady: handleRenderedMapReady,
     mapHover: updateVisualHover,
     mapSelect: updateVisualSelection,
-    blockEdit: commitVisualBlock,
-    visualDraftEdit: applyVisualDraftEdit,
-    visualDraftCommit: completeVisualDraft,
-    visualStructureEdit: commitVisualStructureEdit,
-    visualPaste: (mapId, selection, html, plainText) => void handleVisualPaste(mapId, selection, html, plainText),
-    visualEditRejected: (message) => { status.message = message; },
-    detailsSummaryEdit: commitDetailsSummary,
-    tableEdit: applyTableEdit,
-    blockMove: (movingMapId, targetMapId, position) => { moveBlock(movingMapId, targetMapId, position); },
-    blockDelete: (mapId) => { deleteBlock(mapId); },
-    slashCommand: handleSlashCommand,
     revealSource: revealMapInSource,
     openLink: openLinkTarget,
     openMedia: openMediaPreview,
@@ -3838,6 +3992,8 @@
     sourceSelection: updateSelection,
     sourcePaste: (event) => void handleEditorPaste(event),
     sourceSlashCommand: handleSourceSlashCommand,
+    sourceFormat: formatEditorSelection,
+    editorReady: () => { void revealFindMatch(); },
   };
   const dialogActions: AppDialogActions = {
     cancelCloseTab: () => { dialogs.closeTabId = undefined; },
@@ -3853,6 +4009,7 @@
     reloadFromConflict: () => void reloadFromConflict(),
     restoreRecovery: () => void restoreSelectedRecovery(),
     discardRecovery: () => void discardSelectedRecovery(),
+    discardAllRecovery: () => void discardAllRecovery(),
     retryRecovery: () => void retryRecovery(),
     dismissRecoveryError: () => { dialogs.recoveryError = undefined; },
     cancelShutdown: () => { dialogs.shutdownConfirm = false; },
@@ -3863,7 +4020,8 @@
   };
 </script>
 
-<svelte:window onkeydown={handleKeydown} oncontextmenu={handleContextMenu} onpointerdown={handleShellClick} />
+<svelte:document onvisibilitychange={() => { if (document.hidden) void flushAutosave(); }} />
+<svelte:window onblur={() => void flushAutosave()} onkeydown={handleKeydown} oncontextmenu={handleContextMenu} onpointerdown={handleShellClick} />
 
 <div class="app-shell" class:reader-fullscreen={readerFullscreen} aria-busy={workspaceLoading || dialogs.shutdownBusy} inert={dialogs.blocking || updater.installing || dialogs.legacyOverlayOpen}>
   <AppToolbar
@@ -3872,7 +4030,8 @@
     documentTitle={active?.title}
     documentSubtitle={activeSubtitle}
     documentCount={store.tabs.length}
-    dirty={active?.dirty ?? false}
+    dirty={active ? needsSaving(active) : false}
+    saveState={!active || view.choice === 'read' || !savesItself(active) ? '' : active.dirty ? 'Saving…' : 'Saved'}
     canGoBack={store.canGoBack}
     canGoForward={store.canGoForward}
     paletteShortcut={platformPaletteShortcut}
@@ -3881,11 +4040,12 @@
     hasActiveDocument={Boolean(active)}
     onBack={goBack}
     onForward={goForward}
-    onOpenPalette={openPalette}
+    onOpenPalette={() => { quickOpenOpen = true; }}
     onToggleEditing={toggleEditing}
     onOpenSettings={() => (dialogs.settings = true)}
-    viewMode={effectiveViewMode}
-    onToggleView={toggleRawView}
+    view={view.choice}
+    splitAllowed={layout.splitAllowed}
+    onViewChange={setDocumentView}
     onOpenMenu={openAppMenu}
     onOpenSwitcher={() => { documentSwitcherOpen = true; }}
     onSave={() => void saveActive()}
@@ -3901,7 +4061,7 @@
 
   {#if !phoneShell}
     <DocumentTabs
-      tabs={store.tabs}
+      tabs={shownTabs}
       activeId={store.activeId}
       onSelect={selectTab}
       onClose={closeTab}
@@ -3926,17 +4086,18 @@
       tableBodyRowCount={selectedTableBodyRowCount}
       tableColumnCount={selectedTableColumnCount}
       insertRequest={insertDialogRequest}
+      insertPlace={visualInsertPlace}
+      onPickImage={isTauri ? pickDocumentImage : undefined}
       editing={editing}
-      dirty={active.dirty}
+      dirty={needsSaving(active)}
+      savesItself={savesItself(active)}
       onUndo={undoFromMenu}
       onRedo={redoFromMenu}
-      onApply={applySourceEdit}
+      onApply={(patch, options) => applySourceEdit(patch, false, options?.keepCaret)}
       onTableEdit={applyTableEdit}
       onSave={saveActive}
-      onDoneEditing={finishEditing}
       onFind={openFind}
       onIssues={() => revealIssues('all')}
-      onToggleSource={toggleSourceDrawer}
       blockMoveUpTarget={selectedBlockMoveUpTarget}
       blockMoveDownTarget={selectedBlockMoveDownTarget}
       onMoveBlockUp={() => moveSelectedBlock('up')}
@@ -3979,10 +4140,15 @@
       onPanelChange={(panel) => (leftPanel = panel)}
       onTablistKeydown={handleTablistKeydown}
       onCollapse={() => (leftCollapsed = true)}
-      onDepthChange={(depth) => void changeScanDepth(depth)}
+      onDepthChange={(depth) => { wholeWorkspace = false; void changeScanDepth(depth); }}
+      onShowLibrary={() => void showLibrary()}
       onRefresh={() => { if (workspace) void changeScanDepth(scanDepth); }}
       onOpenTreeNode={openTreeNode}
-      onOpenFolder={openFolder}
+      onOpenFolder={() => void openFolder()}
+      onFileMenu={(node, x, y) => { contextMenu = null; fileActions.menu = { node, x, y }; }}
+      onRenameFile={(node) => fileActions.open({ kind: 'rename', node })}
+      onTrashFile={(node) => fileActions.open({ kind: 'trash', node })}
+      onNewFile={() => newFromTemplate()}
       onSearch={handleSearch}
       onOpenSearchResult={openSearchResult}
       recentDocuments={recentDocuments}
@@ -4032,13 +4198,6 @@
 
   <footer class="bottom-bar" class:no-document={!active} class:slim={phoneShell} class:quiet={status.ready} class:toasting={!phoneShell && toastShown}>
     {#if !phoneShell}
-    <div class="view-switcher" role="tablist" aria-label="View mode">
-      {#each (['rendered', 'source', 'split'] as const).map((tabMode) => [tabMode, VIEW_MODE_LABELS[tabMode]] as const) as [tabMode, tabLabel] (tabMode)}
-        {#if tabMode !== 'split' || layout.splitAllowed}
-        <button id={`view-${tabMode}-tab`} class:active={effectiveViewMode === tabMode} type="button" role="tab" aria-selected={effectiveViewMode === tabMode} aria-controls={active ? 'view-mode-panel' : undefined} tabindex={effectiveViewMode === tabMode ? 0 : -1} disabled={!active} onclick={() => setViewMode(tabMode)} onkeydown={handleTablistKeydown}>{tabLabel}</button>
-        {/if}
-      {/each}
-    </div>
     {#if effectiveViewMode === 'split'}
       <button id="split-link-toggle" class="split-link-toggle" type="button" aria-pressed={splitLink.enabled} title={splitLink.enabled ? 'Link scrolling is on: both panes scroll together' : 'Link scrolling is off: the panes scroll separately'} onclick={() => splitLink.toggle()}><Icon name="link" size={14} /><span>Link scrolling</span></button>
     {/if}
@@ -4052,13 +4211,7 @@
           Update {formatVersionLabel(updater.pending.version)}
         </button>
       {/if}
-      <span class="status-version" title="Installed version">{formatVersionLabel(appVersion)}</span>
-      {#if active}
-        <span class="status-meta" title="Source lines">{metrics.value?.lines ?? 1} lines</span>
-        <span class="status-meta" title="Unicode characters, including line breaks">{metrics.value?.characters ?? 0} chars</span>
-      {:else}
-        <span class="status-meta">Markdown Desktop</span>
-      {/if}
+      {#if active && metrics.value}<span class="status-meta">{metrics.value.words.toLocaleString()} {metrics.value.words === 1 ? 'word' : 'words'}</span>{/if}
     </div>
   </footer>
 </div>
@@ -4076,7 +4229,7 @@
 {/if}
 {#if documentSwitcherOpen}
   <DocumentSwitcherSheet
-    tabs={store.tabs}
+    tabs={shownTabs}
     activeId={store.activeId}
     onSelect={selectTab}
     onCloseDocument={closeTab}
@@ -4103,6 +4256,7 @@
   contextSpan={contextSpan}
   contextTarget={contextMenu?.target ?? null}
   hasActiveDocument={Boolean(active)}
+  sheet={layout.kind !== 'regular' && isAndroidWebview()}
   onKeydown={handleContextMenuKeydown}
   onCopyContextContent={copyContextContent}
   onCopyContextMarkdown={copyContextMarkdown}
@@ -4130,6 +4284,19 @@
 {#if mediaPreview}
   <MediaPreview media={mediaPreview} onClose={closeMediaPreview} />
 {/if}
+{#if libraryOpen && LibraryScreen && workspace}
+  <LibraryScreen
+    {workspace}
+    actions={fileActions}
+    noteType={settings.newDocumentType}
+    {revealLabel}
+    onOpen={(relativePath) => void openLibraryDocument(relativePath)}
+    onNotice={(message) => { status.message = message; }}
+    onOpenFolder={phoneShell ? undefined : () => void openFolder()}
+    onBackup={() => void showBackup()}
+    onClose={() => { libraryOpen = false; }}
+  />
+{/if}
 {#if dialogs.recent}
   <RecentDocuments
     paths={recentDocuments}
@@ -4146,7 +4313,10 @@
     items={buildQuickOpenItems({ pinned: library.pinned, recent: recentDocuments, workspace })}
     onOpen={(item) => void openQuickOpenItem(item)}
     onClose={() => { quickOpenOpen = false; }}
-    onMissing={() => { status.message = 'That pinned file is no longer available. Remove its pin from Recent.'; }}
+    commands={(query) => registry.paletteEntries(query, isMac)}
+    findText={workspace ? (query) => (workspace ? searchWorkspace(workspace.id, query) : Promise.resolve([])) : undefined}
+    onOpenText={(result) => { quickOpenOpen = false; void openSearchResult(result); }}
+    onMissing={() => { status.message = 'That file has moved or been deleted. Remove its pin from Recent.'; }}
   />
 {/if}
 {#if reader.shortcutsOpen}
@@ -4171,6 +4341,11 @@
   />
 {/if}
 
+{#if dialogs.versionsTabId && active?.id === dialogs.versionsTabId}
+  {@const tabId = dialogs.versionsTabId}
+  <VersionsDialog documentId={tabId} title={active.title} fragments={surfaceModel.fragments} onRestore={(source) => restoreVersion(tabId, source)} onClose={() => { dialogs.versionsTabId = undefined; }} />
+{/if}
+
 {#if dialogs.settings}
   <SettingsModal
     hasActiveDocument={Boolean(active)}
@@ -4185,3 +4360,26 @@
 {/if}
 
 <AppDialogs {updater} {appVersion} actions={dialogActions} />
+{#if fileActions.menu && !libraryOpen}
+  {#key fileActions.menu}
+    <FileMenu
+      node={fileActions.menu.node}
+      x={fileActions.menu.x}
+      y={fileActions.menu.y}
+      actions={fileActions}
+      {revealLabel}
+      pinned={Boolean(workspace) && library.isPinned(workspaceFilePath(workspace?.displayPath ?? '', fileActions.menu.node.relativePath))}
+      onOpen={openTreeNode}
+      onTogglePin={(node) => { if (workspace) void library.setWorkspacePinned(workspace, node.relativePath, !library.isPinned(workspaceFilePath(workspace.displayPath, node.relativePath))); }}
+    />
+  {/key}
+{/if}
+{#if fileActions.dialog}
+  {#await import('./components/FileDialogs.svelte') then { default: FileDialogs }}
+    {#if fileActions.dialog}
+      {#key fileActions.dialog.kind}
+        <FileDialogs dialog={fileActions.dialog} actions={fileActions} {workspace} onOpenFrom={openFromCloud} />
+      {/key}
+    {/if}
+  {/await}
+{/if}

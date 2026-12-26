@@ -139,6 +139,9 @@ pub struct WorkspaceInfo {
     pub scan_depth: u32,
     pub truncated: bool,
     pub warnings: Vec<WorkspaceWarning>,
+    /// The phone's own documents (`mobile_library.rs`): the only folder a phone opens.
+    #[serde(default)]
+    pub library: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

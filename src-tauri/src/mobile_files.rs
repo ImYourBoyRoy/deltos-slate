@@ -1,4 +1,4 @@
-//! Storage adapter for Android and iOS (v1: IMPORT, then explicit Save / Export).
+//! Storage adapter for Android and iOS: work on a private copy, keep the original in step.
 //!
 //! The mobile pickers do not return filesystem paths. Android hands back a
 //! `content://` URI (a transient grant that only a `ContentResolver` can open)
@@ -12,15 +12,18 @@
 //!   readers, and copied to a private working copy at
 //!   `<app_local_data_dir>/imports/<random-id>/<sanitised original name>`.
 //!   The caller then continues exactly like the desktop path with that private
-//!   path. For a Markdown document the private copy *is* the document: Save
-//!   writes it atomically in place with the normal conflict/recovery logic.
+//!   path. Save writes the private copy atomically with the normal
+//!   conflict/recovery logic, and then [`spawn_write_back`] updates the
+//!   original (on this device or in a cloud provider such as Google Drive).
+//!   The original is only replaced while it still holds what was last read or
+//!   written here ([`write_back`]); otherwise the reader is told. Opening the
+//!   copy again first picks up a newer original ([`spawn_refresh`]).
 //! * **Save As / Export**: the save dialog returns a URI for a freshly created
 //!   (empty) document. `pick_save_path` stages a private target path and
 //!   remembers the URI for it; `save_document_as` writes the encoded bytes to
 //!   the URI *and* to the private target, then opens the private target. So
 //!   after Save As the tab points at the private copy named like the exported
-//!   file, and ordinary Save updates only that copy; Save As again exports a
-//!   new snapshot. This keeps every command signature and IPC shape unchanged.
+//!   file, and the exported file is its original from then on.
 //!
 //! * **Open with / Share to**: Android delivers `ACTION_VIEW` / `ACTION_SEND`
 //!   intents. `mobile_intents.rs` receives the content URIs (or shared text) and
@@ -55,6 +58,8 @@ use uuid::Uuid;
 
 /// Directory (under the app-local data dir) that holds private working copies.
 pub(crate) const IMPORTS_DIR: &str = "imports";
+/// A picked TextPack is read into memory once, on a phone.
+const MAX_PACK_IMPORT_BYTES: u64 = 96 * 1024 * 1024;
 /// Private copies untouched for this long and not in Recent are removed.
 pub(crate) const STALE_IMPORT_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_STEM_CHARS: usize = 100;
@@ -87,7 +92,7 @@ pub(crate) enum ImportKind {
 impl ImportKind {
     pub(crate) fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::Markdown => &["md", "markdown", "mdown", "mkdown"],
+            Self::Markdown => &["md", "markdown", "mdown", "mkdown", "slate", "textpack"],
             Self::Html => &["html", "htm"],
             Self::Docx => &["docx"],
             Self::Image => &["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"],
@@ -100,6 +105,18 @@ impl ImportKind {
             Self::Html => "HTML",
             Self::Docx => "Word (.docx)",
             Self::Image => "image",
+        }
+    }
+
+    /// Read limit for one selection. A TextPack also carries images.
+    #[cfg_attr(desktop, allow(dead_code))]
+    pub(crate) fn max_bytes_for(self, display: Option<&str>) -> u64 {
+        if self == Self::Markdown
+            && display.is_some_and(|name| crate::textpack::is_pack(Path::new(name)))
+        {
+            MAX_PACK_IMPORT_BYTES
+        } else {
+            self.max_bytes()
         }
     }
 
@@ -323,8 +340,7 @@ pub(crate) fn resolve_name(
 }
 
 /// User-facing refusal for a picked document that is not Markdown.
-pub(crate) const ONLY_MARKDOWN_MESSAGE: &str =
-    "Only Markdown files (.md, .markdown, .mdown, .mkdown) can be opened.";
+pub(crate) const ONLY_MARKDOWN_MESSAGE: &str = "Only Slate documents (.slate, .textpack) and Markdown files (.md, .markdown, .mdown, .mkdown) can be opened.";
 
 /// Strict check of a *provider display name* for the Android Markdown picker.
 ///
@@ -607,6 +623,85 @@ fn write_source_record(dir: &Path, key: &str, sha256: &str) {
     let _ = fs::write(dir.join(SOURCE_RECORD), format!("{key}\n{sha256}\n"));
 }
 
+/// What happened to the original document after a save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum WriteBack {
+    /// The original now holds the saved text.
+    Saved,
+    /// Someone else changed the original since it was read; it was left alone.
+    Changed,
+    /// The original could not be reached or does not accept changes.
+    Unavailable,
+}
+
+/// Bring the original document in step with its private copy.
+///
+/// `read` and `write` reach the original. Nothing is written when the original
+/// no longer holds the bytes this copy came from. Returns `None` for a document
+/// that has no original (created here, or shared as text).
+pub(crate) fn write_back(
+    copy: &Path,
+    read: &dyn Fn(&str) -> Option<Vec<u8>>,
+    write: &dyn Fn(&str, &[u8]) -> bool,
+) -> Option<WriteBack> {
+    let dir = copy.parent()?;
+    let record = read_source_record(dir)?;
+    let bytes = fs::read(copy).ok()?;
+    let hash = digest_hex(&bytes);
+    let Some(original) = read(&record.key) else {
+        return Some(WriteBack::Unavailable);
+    };
+    let original_hash = digest_hex(&original);
+    if original_hash != hash {
+        if original_hash != record.sha256 {
+            return Some(WriteBack::Changed);
+        }
+        if !write(&record.key, &bytes) {
+            // A write that stopped half way must not look like someone else's
+            // change, or the next save could not repair it.
+            if let Some(left) = read(&record.key) {
+                write_source_record(dir, &record.key, &digest_hex(&left));
+            }
+            return Some(WriteBack::Unavailable);
+        }
+    }
+    write_source_record(dir, &record.key, &hash);
+    Some(WriteBack::Saved)
+}
+
+/// Pick up a newer original before the reader works on an old copy. Only a
+/// copy without edits of its own is replaced. Returns whether it changed.
+pub(crate) fn refresh_from_original(
+    copy: &Path,
+    read: &dyn Fn(&str) -> Option<Vec<u8>>,
+    protected: &dyn Fn(&Path) -> bool,
+) -> bool {
+    let Some(dir) = copy.parent() else {
+        return false;
+    };
+    let Some(record) = read_source_record(dir) else {
+        return false;
+    };
+    let unedited = || fs::read(copy).is_ok_and(|bytes| digest_hex(&bytes) == record.sha256);
+    if !unedited() || protected(copy) {
+        return false;
+    }
+    let Some(original) = read(&record.key) else {
+        return false;
+    };
+    let hash = digest_hex(&original);
+    // The read can take seconds on a network; the copy may have been saved since.
+    if hash == record.sha256 || original.is_empty() || !unedited() {
+        return false;
+    }
+    if replace_file_atomically(copy, &original).is_err() {
+        return false;
+    }
+    write_source_record(dir, &record.key, &hash);
+    true
+}
+
 /// Replace `target` with `bytes` through a sibling temporary file, so a crash
 /// leaves either the old or the new content, never a mix.
 fn replace_file_atomically(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -828,6 +923,68 @@ impl PendingExports {
     }
 }
 
+/// Name for a file that will be converted, or `None` when it is not one.
+/// `exported` is set when the provider had to turn a document of its own (a
+/// Google Doc) into a file; such a document may be called anything, even
+/// `notes.md`. Providers may also leave the extension out of a name, in which
+/// case the type decides.
+#[cfg_attr(desktop, allow(dead_code))]
+pub(crate) fn convertible_name(
+    display: Option<&str>,
+    mime: Option<&str>,
+    exported: Option<&str>,
+) -> Option<String> {
+    let display = display.map(str::trim).filter(|name| !name.is_empty());
+    let kind = |name: &str| crate::convert::Kind::of_name(name);
+    if let Some(extension) = exported {
+        let suffix = format!(".{extension}");
+        let name = display.unwrap_or("Google document");
+        let stem = name.strip_suffix(&suffix).unwrap_or(name);
+        let name = sanitize_file_name(&format!("{stem}{suffix}"));
+        return kind(&name).map(|_| name);
+    }
+    if let Some(name) = display {
+        if kind(name).is_some() {
+            return Some(sanitize_file_name(name));
+        }
+        if crate::security::is_document(Path::new(name)) {
+            return None;
+        }
+    }
+    let extension = match mime?.split(';').next()?.trim() {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
+        "application/vnd.ms-excel" => "xls",
+        "application/vnd.oasis.opendocument.text" => "odt",
+        "application/vnd.oasis.opendocument.spreadsheet" => "ods",
+        "application/vnd.oasis.opendocument.presentation" => "odp",
+        "text/csv" | "text/comma-separated-values" => "csv",
+        "text/tab-separated-values" => "tsv",
+        "text/html" => "html",
+        _ => return None,
+    };
+    Some(sanitize_file_name(&format!(
+        "{}.{extension}",
+        display.unwrap_or(FALLBACK_STEM)
+    )))
+}
+
+pub(crate) const CONVERT_LIMIT_MESSAGE: &str =
+    "This file is larger than 30 MB, which is too large to convert.";
+#[cfg_attr(desktop, allow(dead_code))]
+pub(crate) const GOOGLE_LINK_FILE: &str = "Google document.gdoc";
+
+/// Shared text that is nothing but a link to a Google document, as Drive and
+/// the Google apps share it, in the form of the file Drive keeps on computers.
+#[cfg_attr(desktop, allow(dead_code))]
+pub(crate) fn google_link_stub(text: &str) -> Option<Vec<u8>> {
+    let link = crate::convert::google::GoogleFile::from_link(text)
+        .ok()?
+        .link();
+    serde_json::to_vec(&serde_json::json!({ "url": link })).ok()
+}
+
 // ---------------------------------------------------------------------------
 // Android / iOS I/O
 // ---------------------------------------------------------------------------
@@ -835,7 +992,7 @@ impl PendingExports {
 #[cfg(mobile)]
 mod platform {
     use super::*;
-    use tauri::{AppHandle, Manager};
+    use tauri::{AppHandle, Emitter, Manager};
     use tauri_plugin_dialog::FilePath;
     use tauri_plugin_fs::{FsExt, OpenOptions};
     use tauri_plugin_log::log;
@@ -907,14 +1064,79 @@ mod platform {
         kind: ImportKind,
     ) -> Result<PathBuf, CommandError> {
         let display = selection_name(app, &selected);
+        // iOS opens documents through this; Android has its own picker.
+        if kind == ImportKind::Markdown
+            && let Some(name) = convertible_name(display.as_deref(), None, None)
+        {
+            let bytes = read_bounded(
+                open_for_read(app, selected)?,
+                crate::store::MAX_IMPORT_BYTES,
+                CONVERT_LIMIT_MESSAGE,
+            )?;
+            return stage_import(&local_data_dir(app)?, &name, &bytes);
+        }
         import_named(app, selected, kind, display)
     }
 
-    /// Import a document chosen in the Android Markdown picker
+    /// A file of another app (Office, CSV, a Google document), kept privately
+    /// until the frontend converts it. `Ok(None)` when it is not one.
+    #[cfg(target_os = "android")]
+    fn import_convertible(
+        app: &AppHandle,
+        url: &Url,
+        display: Option<&str>,
+    ) -> Result<Option<PathBuf>, CommandError> {
+        let exported = crate::mobile_intents::describe_document(app, url)?;
+        let Some(name) = convertible_name(
+            display,
+            exported.mime.as_deref(),
+            exported.extension.as_deref(),
+        ) else {
+            return Ok(None);
+        };
+        let limit = crate::store::MAX_IMPORT_BYTES;
+        let message = CONVERT_LIMIT_MESSAGE;
+        let bytes = if let Some(path) = exported.path {
+            let read = fs::File::open(&path)
+                .map_err(CommandError::from)
+                .and_then(|file| read_bounded(file, limit, message));
+            let _ = fs::remove_file(&path);
+            read?
+        } else {
+            read_bounded(
+                open_for_read(app, FilePath::Url(url.clone()))?,
+                limit,
+                message,
+            )?
+        };
+        stage_import(&local_data_dir(app)?, &name, &bytes).map(Some)
+    }
+
+    /// Remove the private copy of a file that was only needed for converting.
+    pub(crate) fn forget_import(app: &AppHandle, copy: &Path) {
+        let Some(root) = local_data_dir(app)
+            .ok()
+            .and_then(|dir| imports_root(&dir).canonicalize().ok())
+        else {
+            return;
+        };
+        if let Some(folder) = copy.parent()
+            && folder.parent() == Some(root.as_path())
+            && folder
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(is_import_id)
+        {
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
+
+    /// Import a document chosen in the Android picker
     /// (`mobile_intents::pick_markdown_document`). The picker admits generic
-    /// MIME types, so the display name (the provider's own, else the
-    /// URI-derived guess) must be a Markdown name *before* anything is opened,
-    /// read or staged; otherwise nothing is copied into `imports/`.
+    /// MIME types, so a file that is not convertible must have a Markdown
+    /// display name (the provider's own, else the URI-derived guess) *before*
+    /// it is opened, read or staged; otherwise nothing is copied into
+    /// `imports/`.
     #[cfg(target_os = "android")]
     pub(crate) fn import_picked_markdown(
         app: &AppHandle,
@@ -924,6 +1146,9 @@ mod platform {
         let display = provider_name
             .filter(|name| !name.trim().is_empty())
             .or_else(|| url_name(app, &url));
+        if let Some(copy) = import_convertible(app, &url, display.as_deref())? {
+            return Ok(copy);
+        }
         require_markdown_display_name(display.as_deref())?;
         import_named(app, FilePath::Url(url), ImportKind::Markdown, display)
     }
@@ -936,10 +1161,11 @@ mod platform {
     ) -> Result<PathBuf, CommandError> {
         let key = selection_key(&selected);
         let file = open_for_read(app, selected)?;
-        let bytes = read_bounded(file, kind.max_bytes(), kind.limit_message())?;
+        let limit = kind.max_bytes_for(display.as_deref());
+        let bytes = read_bounded(file, limit, kind.limit_message())?;
         let head = &bytes[..bytes.len().min(1024)];
         let mut name = resolve_name(display.as_deref(), kind, head)?;
-        if kind == ImportKind::Markdown {
+        if kind == ImportKind::Markdown && !crate::textpack::is_pack(Path::new(&name)) {
             name = refine_name(&name, &bytes[..bytes.len().min(TITLE_SCAN_BYTES)]);
         }
         stage_or_reuse_import(
@@ -961,12 +1187,19 @@ mod platform {
             .filter(|url| url.scheme() == "content")
             .ok_or_else(|| CommandError::Invalid("The shared item is not a document.".into()))?;
         let display = url_name(app, &url);
+        #[cfg(target_os = "android")]
+        if let Some(copy) = import_convertible(app, &url, display.as_deref())? {
+            return Ok(copy);
+        }
         let key = url.as_str().to_owned();
         let file = open_for_read(app, FilePath::Url(url))?;
         let kind = ImportKind::Markdown;
-        let bytes = read_bounded(file, kind.max_bytes(), kind.limit_message())?;
-        let name = resolve_shared_name(display.as_deref(), &bytes[..bytes.len().min(1024)])?;
-        let name = refine_name(&name, &bytes[..bytes.len().min(TITLE_SCAN_BYTES)]);
+        let limit = kind.max_bytes_for(display.as_deref());
+        let bytes = read_bounded(file, limit, kind.limit_message())?;
+        let mut name = resolve_shared_name(display.as_deref(), &bytes[..bytes.len().min(1024)])?;
+        if !crate::textpack::is_pack(Path::new(&name)) {
+            name = refine_name(&name, &bytes[..bytes.len().min(TITLE_SCAN_BYTES)]);
+        }
         stage_or_reuse_import(
             &local_data_dir(app)?,
             Some(&key),
@@ -981,6 +1214,9 @@ mod platform {
         let kind = ImportKind::Markdown;
         if text.len() as u64 > kind.max_bytes() {
             return Err(CommandError::TooLarge(kind.limit_message().to_owned()));
+        }
+        if let Some(stub) = google_link_stub(text) {
+            return stage_import(&local_data_dir(app)?, GOOGLE_LINK_FILE, &stub);
         }
         let name = refine_name(
             &format!("{SHARED_TEXT_STEM}.md"),
@@ -1019,21 +1255,22 @@ mod platform {
 
     /// If `target` was staged by [`begin_export`], write `bytes` to the
     /// destination URI the user chose. Must run before the private copy is
-    /// written so a refused destination surfaces as an error.
+    /// written so a refused destination surfaces as an error. False when
+    /// nothing was staged for `target`.
     pub(crate) fn export_to_destination(
         app: &AppHandle,
         target: &Path,
         bytes: &[u8],
-    ) -> Result<(), CommandError> {
+    ) -> Result<bool, CommandError> {
         let pending = app.state::<PendingExports>();
         let Some(destination) = pending.get(target) else {
-            return Ok(());
+            return Ok(false);
         };
         let mut options = OpenOptions::new();
         options.write(true).truncate(true);
         let mut file = app
             .fs()
-            .open(FilePath::Url(destination), options)
+            .open(FilePath::Url(destination.clone()), options)
             .map_err(|error| {
                 CommandError::Io(format!(
                     "Could not write to the chosen location ({error}). Pick the \
@@ -1047,8 +1284,82 @@ mod platform {
                     "Could not finish writing the exported file: {error}"
                 ))
             })?;
+        if let Some(dir) = target.parent() {
+            // From now on this is the document's original: Save updates it.
+            persist_access(app, &destination);
+            write_source_record(dir, destination.as_str(), &digest_hex(bytes));
+        }
         pending.remove(target);
-        Ok(())
+        Ok(true)
+    }
+
+    /// Keep access to a chosen document after the app restarts.
+    fn persist_access(app: &AppHandle, url: &Url) {
+        #[cfg(target_os = "android")]
+        crate::mobile_intents::persist_access(app, url);
+        #[cfg(not(target_os = "android"))]
+        let _ = (app, url);
+    }
+
+    fn original_url(key: &str) -> Option<Url> {
+        Url::parse(key)
+            .ok()
+            .filter(|url| matches!(url.scheme(), "content" | "file"))
+    }
+
+    fn read_original(app: &AppHandle, key: &str) -> Option<Vec<u8>> {
+        let file = open_for_read(app, FilePath::Url(original_url(key)?)).ok()?;
+        read_bounded(file, MAX_PACK_IMPORT_BYTES, "").ok()
+    }
+
+    fn write_original(app: &AppHandle, key: &str, bytes: &[u8]) -> bool {
+        let Some(url) = original_url(key) else {
+            return false;
+        };
+        let mut options = OpenOptions::new();
+        options.write(true).truncate(true);
+        app.fs()
+            .open(FilePath::Url(url), options)
+            .and_then(|mut file| {
+                file.write_all(bytes)?;
+                // Some providers hand out a pipe, which cannot be synced.
+                let _ = file.sync_all();
+                Ok(())
+            })
+            .inspect_err(|error| log::warn!("the original could not be written: {error}"))
+            .is_ok()
+    }
+
+    /// Update the original after a save, off-thread: a cloud provider can take
+    /// seconds, and the private copy already holds the text. Runs one at a
+    /// time and reads the copy when its turn comes, so the last save wins.
+    pub(crate) fn spawn_write_back(app: AppHandle, document_id: String, copy: PathBuf) {
+        static TURN: Mutex<()> = Mutex::new(());
+        std::thread::spawn(move || {
+            let _turn = TURN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let outcome = write_back(&copy, &|key| read_original(&app, key), &|key, bytes| {
+                write_original(&app, key, bytes)
+            });
+            if let Some(outcome) = outcome {
+                let payload = serde_json::json!({ "documentId": document_id, "outcome": outcome });
+                if let Err(error) = app.emit("original-saved", payload) {
+                    log::warn!("could not emit original-saved: {error}");
+                }
+            }
+        });
+    }
+
+    /// Look for a newer original after a document opened; an unedited copy is
+    /// replaced and the reader reloads it like any file that changed on disk.
+    pub(crate) fn spawn_refresh(app: AppHandle, document_id: String, copy: PathBuf) {
+        std::thread::spawn(move || {
+            let guard = recovery_guard(&app);
+            if refresh_from_original(&copy, &|key| read_original(&app, key), &guard) {
+                let _ = app.emit("document-changed", document_id);
+            }
+        });
     }
 
     /// Remove old private copies once at startup (best effort, off-thread).
@@ -1091,7 +1402,8 @@ fn path_is_listed(path: &Path, listed: &[PathBuf]) -> bool {
 
 #[cfg(mobile)]
 pub(crate) use platform::{
-    begin_export, export_to_destination, import_selection, spawn_stale_import_cleanup,
+    begin_export, export_to_destination, forget_import, import_selection, spawn_refresh,
+    spawn_stale_import_cleanup, spawn_write_back,
 };
 #[cfg(target_os = "android")]
 pub(crate) use platform::{import_picked_markdown, import_shared_text, import_shared_uri};
@@ -1099,8 +1411,135 @@ pub(crate) use platform::{import_picked_markdown, import_shared_text, import_sha
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
     use std::io::Cursor;
     use tempfile::tempdir;
+
+    #[test]
+    fn files_to_convert_are_recognised_by_name_type_or_export() {
+        let word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        let name = |display, mime, exported| convertible_name(display, mime, exported);
+        assert_eq!(name(Some("a.docx"), None, None).as_deref(), Some("a.docx"));
+        assert_eq!(
+            name(Some("Plan"), Some(word), None).as_deref(),
+            Some("Plan.docx")
+        );
+        assert_eq!(name(Some("notes.md"), Some("text/html"), None), None);
+        assert_eq!(name(Some("a.txt"), Some("text/plain"), None), None);
+        assert_eq!(name(None, None, None), None);
+        // A Google Doc has no file; its title may look like any file name.
+        assert_eq!(
+            name(
+                Some("notes.md"),
+                Some("application/vnd.google-apps.document"),
+                Some("docx")
+            )
+            .as_deref(),
+            Some("notes.md.docx")
+        );
+        assert_eq!(
+            name(Some("a.docx"), None, Some("docx")).as_deref(),
+            Some("a.docx")
+        );
+        assert_eq!(name(Some("a"), None, Some("exe")), None);
+    }
+
+    #[test]
+    fn only_a_bare_google_link_is_treated_as_one() {
+        let link = "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?usp=drivesdk";
+        let stub = google_link_stub(&format!("{link}\n")).unwrap();
+        assert!(crate::convert::google::GoogleFile::from_stub(GOOGLE_LINK_FILE, &stub).is_ok());
+        assert!(google_link_stub(&format!("Look at {link}")).is_none());
+        assert!(google_link_stub("# Notes").is_none());
+        let sheet = link.replace("document", "spreadsheets");
+        let stub = google_link_stub(&sheet).unwrap();
+        let file = crate::convert::google::GoogleFile::from_stub(GOOGLE_LINK_FILE, &stub).unwrap();
+        assert_eq!(file.kind, crate::convert::google::GoogleKind::Sheet);
+    }
+
+    /// A private copy of `original`, which stands in for the provider.
+    fn copied(original: &str) -> (tempfile::TempDir, PathBuf, RefCell<Vec<u8>>) {
+        let base = tempdir().unwrap();
+        let copy = stage_or_reuse_import(
+            base.path(),
+            Some("content://drive/1"),
+            "a.md",
+            original.as_bytes(),
+            &|_| false,
+        )
+        .unwrap();
+        (base, copy, RefCell::new(original.as_bytes().to_vec()))
+    }
+
+    #[test]
+    fn a_save_reaches_the_original_and_the_next_one_does_too() {
+        let (_base, copy, original) = copied("one");
+        let read = |_: &str| Some(original.borrow().clone());
+        let write = |_: &str, bytes: &[u8]| {
+            *original.borrow_mut() = bytes.to_vec();
+            true
+        };
+        for text in ["two", "three"] {
+            fs::write(&copy, text).unwrap();
+            assert_eq!(write_back(&copy, &read, &write), Some(WriteBack::Saved));
+            assert_eq!(*original.borrow(), text.as_bytes());
+        }
+    }
+
+    #[test]
+    fn an_original_changed_elsewhere_is_never_overwritten() {
+        let (_base, copy, original) = copied("one");
+        fs::write(&copy, "mine").unwrap();
+        *original.borrow_mut() = b"theirs".to_vec();
+        let read = |_: &str| Some(original.borrow().clone());
+        let outcome = write_back(&copy, &read, &|_, _| panic!("must not write"));
+        assert_eq!(outcome, Some(WriteBack::Changed));
+        assert!(!refresh_from_original(&copy, &read, &|_| false));
+        assert_eq!(fs::read(&copy).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn an_unreachable_or_half_written_original_can_be_saved_again() {
+        let (_base, copy, original) = copied("one");
+        fs::write(&copy, "two").unwrap();
+        assert_eq!(
+            write_back(&copy, &|_| None, &|_, _| true),
+            Some(WriteBack::Unavailable)
+        );
+        let read = |_: &str| Some(original.borrow().clone());
+        let broken = |_: &str, _: &[u8]| {
+            *original.borrow_mut() = b"t".to_vec();
+            false
+        };
+        assert_eq!(
+            write_back(&copy, &read, &broken),
+            Some(WriteBack::Unavailable)
+        );
+        let write = |_: &str, bytes: &[u8]| {
+            *original.borrow_mut() = bytes.to_vec();
+            true
+        };
+        assert_eq!(write_back(&copy, &read, &write), Some(WriteBack::Saved));
+        assert_eq!(*original.borrow(), b"two");
+    }
+
+    #[test]
+    fn opening_again_picks_up_a_newer_original_unless_recovery_needs_the_copy() {
+        let (_base, copy, original) = copied("one");
+        *original.borrow_mut() = b"newer".to_vec();
+        let read = |_: &str| Some(original.borrow().clone());
+        assert!(!refresh_from_original(&copy, &read, &|_| true));
+        assert!(refresh_from_original(&copy, &read, &|_| false));
+        assert_eq!(fs::read(&copy).unwrap(), b"newer");
+        assert!(!refresh_from_original(&copy, &read, &|_| false));
+    }
+
+    #[test]
+    fn a_document_without_an_original_is_only_saved_here() {
+        let base = tempdir().unwrap();
+        let copy = stage_import(base.path(), "a.md", b"x").unwrap();
+        assert_eq!(write_back(&copy, &|_| None, &|_, _| true), None);
+    }
 
     #[test]
     fn sanitising_strips_directories_and_traversal() {
@@ -1214,7 +1653,7 @@ mod tests {
         }
         assert_eq!(
             require_markdown_display_name(None).unwrap_err().to_string(),
-            "Only Markdown files (.md, .markdown, .mdown, .mkdown) can be opened."
+            "Only Slate documents (.slate, .textpack) and Markdown files (.md, .markdown, .mdown, .mkdown) can be opened."
         );
     }
 

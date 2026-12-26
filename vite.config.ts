@@ -16,7 +16,7 @@ function assertFile(path: string, label: string): void {
 
 function optionalRendererAssets(): Plugin {
   return {
-    name: 'markdown-desktop-optional-renderer-assets',
+    name: 'deltos-slate-optional-renderer-assets',
     configureServer(server: ViteDevServer) {
       server.middlewares.use('/vendor/graphviz.js', (_request, response) => {
         assertFile(graphvizAsset, 'Graphviz module');
@@ -38,8 +38,20 @@ function optionalRendererAssets(): Plugin {
   };
 }
 
+/** Every supported web view reads woff2, so KaTeX's older font copies stay out of the bundle. */
+function katexWoff2Only(): Plugin {
+  return {
+    name: 'deltos-slate-katex-woff2',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/katex(\.min)?\.css/.test(id)) return null;
+      return { code: code.replace(/,\s*url\([^)]*\.(?:woff|ttf)\)\s*format\([^)]*\)/g, ''), map: null };
+    },
+  };
+}
+
 export default defineConfig(() => ({
-  plugins: [svelte(), optionalRendererAssets()],
+  plugins: [katexWoff2Only(), svelte(), optionalRendererAssets()],
   // Keep the repository's curated static asset folder as Vite's public root.
   // This ensures the supplied logo is copied into dist and into Tauri bundles.
   publicDir: 'static',

@@ -1,3 +1,5 @@
+import { libraryPathKey } from './library';
+
 /** Remembered natively (mirrors `MAX_RECENT` in settings.rs); the UI shows the newest few and offers the rest. */
 export const MAX_RECENT_DOCUMENTS = 30;
 
@@ -30,6 +32,16 @@ export function rememberRecentDocument(paths: readonly string[], path: string): 
 }
 
 /** Remove one path from history without touching the file on disk. */
+/** Follow a file or folder that moved to `to`, or was deleted (`to` is null). */
+export function relocateRecentDocuments(paths: readonly string[], from: string, to: string | null): string[] {
+  const key = libraryPathKey(from);
+  return normalizeRecentDocumentPaths(paths.flatMap((path) => {
+    const current = libraryPathKey(path);
+    if (current !== key && !current.startsWith(`${key}/`)) return [path];
+    return to === null ? [] : [`${to}${path.slice(from.length)}`];
+  }));
+}
+
 export function removeRecentDocumentPath(paths: readonly string[], path: string): string[] {
   const normalizedTarget = path.replaceAll('\\', '/');
   const targetKey = /^[A-Za-z]:\//.test(normalizedTarget) || normalizedTarget.startsWith('//')
@@ -75,7 +87,7 @@ function stripExtension(name: string): string {
 /**
  * Readable two-line summary of a Recent entry that never exposes a raw path:
  * `name` is the file stem (for an imported copy, the original file's name) and
- * `detail` is "Imported copy" for private mobile imports or else the name of the
+ * `detail` is "Opened file" for a mobile document (Save updates its original when Android allows it) or else the name of the
  * parent folder. The age of an import is not derivable from its path, so the
  * second argument is reserved for callers that later learn a timestamp.
  */
@@ -88,7 +100,7 @@ export function recentDocumentSummary(
   const segments = normalized.split('/');
   const fileName = segments.at(-1) || trimmed;
   const name = stripExtension(fileName) || fileName;
-  if (isPrivateImportPath(trimmed)) return { name, detail: 'Imported copy' };
+  if (isPrivateImportPath(trimmed)) return { name, detail: 'Opened file' };
   const parent = segments.length > 1 ? segments.at(-2) || '' : '';
   return { name, detail: parent };
 }

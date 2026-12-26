@@ -16,6 +16,10 @@ pub async fn save_recovery(
     base_revision: String,
 ) -> Result<(), CommandError> {
     let record = document_record(&state, &document_id)?;
+    // An acceptance run edits a throwaway file: leave nothing in the user's own recovery folder.
+    if crate::acceptance::is_enabled() {
+        return Ok(());
+    }
     if source.len() > 50 * 1024 * 1024 {
         return Err(CommandError::Message(
             "recovery snapshot exceeds the 50 MB safety limit".into(),
@@ -106,7 +110,10 @@ impl RecoveryMeta {
     fn into_info(self) -> RecoveryInfo {
         RecoveryInfo {
             document_id: self.document_id,
-            original_path: self.original_path,
+            // Shown to the user: name the Slate file, not its unpacked Markdown.
+            original_path: crate::textpack::user_path(Path::new(&self.original_path))
+                .to_string_lossy()
+                .into_owned(),
             saved_at: self.saved_at,
             preview: self.preview,
             source_chars: self.source_chars,
@@ -146,6 +153,16 @@ pub async fn list_recovery(app: AppHandle) -> Result<Vec<RecoveryInfo>, CommandE
 
 fn list_recovery_files(app: &AppHandle) -> Result<Vec<RecoveryInfo>, CommandError> {
     list_recovery_in_dir(&recovery_dir(app)?)
+}
+
+/// Whether unsaved text of `path` is waiting to be recovered. Unknown counts as
+/// yes: then the file is left alone.
+pub(crate) fn has_recovery_of(data: &Path, path: &Path) -> bool {
+    list_recovery_in_dir(&data.join("recovery")).map_or(true, |waiting| {
+        waiting
+            .iter()
+            .any(|info| Path::new(&info.original_path) == path)
+    })
 }
 
 fn list_recovery_in_dir(dir: &Path) -> Result<Vec<RecoveryInfo>, CommandError> {
@@ -265,10 +282,10 @@ pub async fn restore_recovery(
     crate::render_frame::response_for_opened(&opened)
 }
 
-/// Original document paths named by the recovery snapshots on disk. The mobile
-/// stale-import cleanup uses it so a private copy that an unrestored snapshot
-/// still points at is not pruned. Empty when nothing can be listed.
-#[cfg(mobile)]
+/// Original document paths named by the recovery snapshots on disk. The
+/// stale-copy cleanups (mobile imports, TextPack working folders) use it so a
+/// private copy that an unrestored snapshot still points at is not pruned.
+/// Empty when nothing can be listed.
 pub(crate) fn recovery_original_paths(app: &AppHandle) -> Vec<PathBuf> {
     list_recovery_files(app)
         .map(|records| {

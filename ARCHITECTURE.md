@@ -1,13 +1,13 @@
-# Markdown Desktop architecture
+# Deltos Slate architecture
 
-This document is the durable architecture reference for Markdown Desktop. It
+This document is the durable architecture reference for Deltos Slate. It
 describes stable ownership and data-flow boundaries; the source code, tests,
 `README.md`, and `AGENTS.md` remain authoritative when this document is stale.
 Operational commands and release rules belong in `AGENTS.md` and `README.md`.
 
 ## System shape
 
-Markdown Desktop is a viewer-first Tauri application with a Svelte webview and
+Deltos Slate is a viewer-first Tauri application with a Svelte webview and
 a Rust native core. The webview owns presentation state and user interaction;
 Rust owns filesystem, security, decoding, rendering, persistence, and native
 integration. The source Markdown string is the only editable document
@@ -76,7 +76,7 @@ and canonical authorization boundary in `asset_ops.rs`.
 - the open-tab collection and active tab;
 - view mode, editing, drawers, sidebars, dialogs, menus, and status feedback;
 - the authoritative in-memory source for each open document;
-- selection, hover, Find, visual-draft, conflict, recovery, and history state;
+- selection, hover, Find, conflict, recovery, and history state;
 - application event registration and user-facing command wiring.
 
 It must not become a second renderer, source serializer, or native filesystem
@@ -118,7 +118,7 @@ intent. In particular:
   `Toast.svelte` shows newsworthy status messages (selected by
   `src/lib/status-message.ts`; the status bar remains the single live region,
   and phones keep their own snackbar), `EmptyState.svelte` is the one empty and
-  error state, `WelcomeScreen.svelte` is the desktop first impression, and
+  error state, `HomeScreen.svelte` shows recent documents when none is open, and
   `DialogHeader.svelte` plus the `.dlg` classes in `dialog.css` give every
   confirmation, information, and insert dialog the same title, body, and
   action layout (the safe action is primary and focused; a destructive choice
@@ -129,7 +129,7 @@ intent. In particular:
   and per-platform behaviour, which costs accessibility and snap-layout
   fidelity for little visible gain in a reading-first app.
   The title text still follows the document: `src/lib/window-title.ts` builds
-  "Document title — Markdown Desktop" (a leading bullet while unsaved) and
+  "Document title — Deltos Slate" (a leading bullet while unsaved) and
   `setWindowTitle` in `ipc.ts` applies it through the one added capability,
   `core:window:allow-set-title` (desktop capability file only).
 - Documents open in the rendered reader on every layout. Settings → "Open
@@ -162,24 +162,21 @@ Pure helpers and narrowly scoped controllers live under `src/lib/`:
   scheduling. It updates shell state only through callbacks.
 - `split-scroll-link.ts` links Split view's two scrollers through the source map
   (see "Split view" below); it replaces the old selection-only line/marker nudge.
-- `source-map.ts`, `line-ending-coords.ts`, `source-patch.ts`, and the visual
-  editing helpers keep source coordinates, UTF-8/UTF-16 conversion, and
+- `source-map.ts`, `line-ending-coords.ts`, `source-patch.ts` keep source coordinates, UTF-8/UTF-16 conversion, and
   bounded edits explicit and testable.
-- `visual-text-transaction.ts` converts one contiguous visible-text change
-  into a bounded Markdown-body transaction. Ordinary rendered typing uses the
-  current source projection to preserve heading/list markers, inline marks,
-  link destinations, entities, line endings, and untouched source bytes; it
-  never serializes the rendered DOM back into a replacement document. The DOM
-  is an input/projection surface only. Hard breaks, checkbox-state edits, and
-  delimiter changes remain explicit conservative serializer fallbacks;
-  ambiguous mappings are rejected and kept source-assisted.
-- `rich-visual-edit.ts` is therefore a bounded fallback for the small set of
-  DOM structures whose visible text alone cannot express the source edit. It
-  is not the ordinary typing path and must remain scoped to one mapped block.
-- `visual-editor-contract.ts` is the shared capability vocabulary for rendered
-  text editing, property editing, movement, deletion, and source reveal. The
-  ribbon, block controls, and source-only affordances must use this contract
-  instead of independently guessing from a map kind.
+- **Writing.** Write, Raw and the source half of Split are one CodeMirror editor
+  over the Markdown source. `live-preview.ts` decorates that source so it looks
+  like the finished page: marks are hidden away from the caret, and tables
+  (`live-table.ts`), diagrams, formulas and images (`LiveFragment.svelte`) are
+  widgets. Nothing is read back from rendered HTML, so text the user did not
+  touch cannot change. `live-keys.ts` owns Enter, Tab and lists;
+  `live-suggest.ts` owns suggestions.
+- **Saving.** `autosave.ts` saves after a pause in typing and before closing or
+  switching away. A failed or conflicting save holds that document until the
+  user chooses. `store_history.rs` keeps earlier versions; both sides of a
+  conflict and the text before a restore are kept there.
+- `visual-editor-contract.ts` is the shared capability vocabulary for property
+  editing, movement, deletion, and source reveal from the rendered page.
 - `image-editor.ts`, `link-editor.ts`, and `reference-editor.ts` own the safe
   property editors for direct inline objects, shared reference definitions,
   and constrained raw-HTML opening tags. Reference edits patch only the
@@ -302,6 +299,121 @@ receives `OpenedDocument` / `RenderedSource`.
   intentional format change run `UPDATE_GOLDEN=1 cargo test golden` and keep both
   test suites green. `lint_document_references` receives only link/image spans.
 
+### Slate and TextPack bundles
+
+`textpack.rs` reads and writes `.slate`, the app's own type, and `.textpack` (both a zip with `text.md`, `info.json` and
+`assets/`). The document pipeline needs a path with images beside it, so a pack is
+unpacked once to `<app_local_data_dir>/packs/<32 hex>/`; an unchanged pack reopens
+without extraction. `user_path` maps the working copy back to the pack, which is
+what the UI, Recent, the watcher and conflict checks see. Save writes the pack
+first, then the working text, then the link record. Entry names are validated and
+sizes bounded before anything is written. `bundle_export.rs` builds packs: it
+rewrites only the byte ranges of image destinations and reports every image that
+stayed outside. `src/lib/html-export.ts` builds the standalone web page from the
+same sanitized render; its CSP allows data images and inline styles only.
+
+A `.slate` differs only by its first entry, an uncompressed `mimetype`
+(`application/vnd.deltos.slate+zip`), so systems can recognise it by content and
+renaming it to `.textpack` still works.
+
+`src/lib/print-page.ts` prints that same page: it sits hidden beside the app in a
+shadow root, because the reader is one fixed screen that draws lazily. Android
+has no `window.print`, so `print_page` opens the system dialog from Kotlin.
+
+### Phone documents
+
+`mobile_library.rs` gives a phone one workspace, "My documents", in private
+storage (on iOS the app's Documents folder). It uses the ordinary workspace
+commands. Deleting moves an entry to "Recently deleted"; deleting it there is
+final. `begin_share` reserves a cache file, the export commands write it, and
+`share_exported` hands the system share sheet a read-only reference.
+
+### Name change
+
+`legacy_data.rs` copies the data folder of Markdown Desktop
+(`com.markdownnative.desktop`) once, on desktop, and leaves the original.
+Settings keys, environment variables and the library crate keep their old names.
+
+### Workspace file changes
+
+`store_files.rs` owns create, rename, move, duplicate, trash and reveal. The
+webview sends workspace-relative paths; Rust resolves each one inside the root,
+validates names for all desktop systems, and never overwrites. A move first
+computes the new text of every document that links to (or from) the moved entry by
+byte range, then renames, then writes those documents if they are unchanged on
+disk. Documents with unsaved edits block their own move and are never rewritten.
+`src/lib/file-actions.svelte.ts` owns the order of operations in the UI, and
+`src/components/FileDialogs.svelte` loads on first use.
+
+### Cloud storage
+
+This is about opening documents; copies to an account are under "Places".
+`cloud_folders.rs` finds folders that a vendor's
+desktop client syncs and offers them as dialog starting points through opaque ids;
+the user still picks the file or folder. `is_online_only` keeps indexing, search
+and link updates from downloading placeholder files. Phones reach cloud providers
+through the system document picker.
+
+### Places: backup and sync
+
+`src-tauri/src/places/` copies documents to storage the user owns. `backend.rs` is
+the trait that `folder.rs`, `webdav.rs`, `sftp.rs`, `ftp.rs`, `smb.rs`, `gdrive.rs`
+and (iPhone only, never run) `icloud.rs` implement, and adds retry and upload through a temporary name. `engine.rs` compares both sides with the
+base in `manifest.rs` (SQLite in app data, one row per file) and works file by file,
+so a run can stop anywhere and the next one goes on. `host.rs` is the app's side:
+write locks, open documents with unsaved text, earlier versions and the trash.
+`run.rs` is one run and needs no `AppHandle`. `schedule.rs` starts runs while the app
+is open. On Android, `BackupWorker.kt` (WorkManager, hourly and after leaving the
+app) calls `background.rs` through JNI, without a window or Tauri.
+
+- An unreachable or missing side ends the run. An empty side, another device's
+  folder, or more than 20 files and 25% deleted at once ends it with a question.
+- A backup never deletes. Replaced files move to `.deltos-versions/` for 30 days.
+- A sync keeps both versions of a conflict and moves deletions to the trash, or to
+  `Recently deleted` at the place. `.deltos/groups.json` is merged instead.
+- Samba: encryption is demanded first; going without needs consent. The first part
+  of a folder is the share.
+- Google Drive: permission `drive.file` only. `google.rs` signs in through the
+  browser (PKCE, loopback) or Play services (`GoogleAccessPlugin.kt`). Drive has ids
+  and allows equal names; folders of one name count as one. Offered only in builds
+  with a client id (`docs/GOOGLE-DRIVE.md`).
+- In the background, passwords are opened by `SecretVault.kt` and handed over per
+  run. A file with unsaved text in recovery is left alone.
+- Names from servers pass `path.rs` before any use.
+- The webview gets session ids, tokens and folder names. Passwords go one way, to
+  `vault.rs`: the system's password store, or the Android Keystore through
+  `SecretVaultPlugin.kt`.
+
+`src/lib/places.ts` has the typed calls and all wording, `places.svelte.ts` the
+state, and `PlacesPanel.svelte` and `PlaceDialog.svelte` the interface.
+
+### Documents of other apps
+
+Word, Excel, PowerPoint, OpenDocument, CSV/TSV, HTML and Google files are opened as
+a page and saved as `.slate` or Markdown. The original is only read.
+
+- **Way in.** The picker, drops, start arguments and Android intents hand the
+  webview an ordinary one-use `import` grant (`convert_commands::grant_kind`).
+  `App.svelte` passes it to `src/lib/convert`, which loads its dialogs on first use
+  and shows one file at a time.
+- **Conversion.** `convert.rs` has one pure entry, `convert_document(name, bytes)`,
+  with one module per kind in `src/convert/`. All of them write through `model.rs`,
+  which escapes text, checks the real type of pictures and collects the notes about
+  what was left out. `package.rs` and `xml.rs` bound entry count, sizes, expansion
+  ratio and nesting; a DOCTYPE is refused, and relationships never leave the file. A
+  panic in a parser becomes an error message. HTML is the exception: it goes through
+  the webview's sanitizing `htmlToMarkdown`, because that needs a DOM.
+- **Staging.** A result lives as an unsaved (`untitled:`) document under
+  `<app_data>/untitled/converted/<id>/` with its pictures in `assets/`, so preview,
+  editing, recovery and Save as work as for any new document. Closing the dialog
+  discards it; the rest is removed at a later start unless recovery needs it.
+- **Google.** A `.gdoc`/`.gsheet`/`.gslides` stub holds only an id and is never shown
+  as text. `google.rs` rebuilds the export address from the checked id, allows only
+  `docs.google.com` and `*.googleusercontent.com` over HTTPS for every redirect, and
+  bounds size and time. Only the button in `GoogleLinkDialog.svelte` starts a request;
+  there is no sign-in. On Android, Drive exports a picked Google file itself
+  (`describeDocument` in `FileIntentPlugin.kt`), always as an Office file.
+
 ### Mobile file handling (Android and iOS)
 
 Phone pickers return `content://` URIs (Android) or security-scoped URLs (iOS),
@@ -316,7 +428,13 @@ Rust (`mobile_files.rs`, `mobile_intents.rs`).
   characters *and* bytes so it fits a 255-byte `NAME_MAX`), and copied to
   `<app_local_data_dir>/imports/<32 lowercase hex>/<name>`. That private copy is
   the document: ordinary Save writes it atomically with the normal conflict and
-  recovery logic. In the UI it is an **imported copy**; the TypeScript predicate
+  recovery logic, then `spawn_write_back` updates the original off-thread. The
+  `.import-source` record beside the copy holds the original's URI and the SHA-256
+  of what was last read or written there; the original is replaced only while it
+  still matches (`write_back`), and the result reaches the UI as `original-saved`.
+  Opening the copy checks for a newer original (`spawn_refresh`); only a copy
+  without edits is replaced. Kotlin takes a persistable grant so this survives a
+  restart when the provider allows it. In the UI it is an **imported copy**; the TypeScript predicate
   is `isPrivateImportPath(path)` and `recentDocumentSummary(path)` yields the
   `{ name, detail }` pair for Recent lists (detail is "Imported copy" or the
   parent folder name, never a raw path).
@@ -325,22 +443,21 @@ Rust (`mobile_files.rs`, `mobile_intents.rs`).
   `*/*`, so on Android its `Markdown` filter listed every file. `choose_file`
   therefore routes Android + `ImportKind::Markdown` open to
   `mobile_intents::pick_markdown_document`, which calls the in-repo Kotlin plugin
-  command `pickMarkdown`: `ACTION_OPEN_DOCUMENT` + `CATEGORY_OPENABLE`, type
-  `*/*` with `EXTRA_MIME_TYPES` = `text/markdown`, `text/x-markdown`,
-  `text/plain`, `application/octet-stream`. Because the last two admit other
+  command `pickMarkdown`: `ACTION_OPEN_DOCUMENT` without `CATEGORY_OPENABLE` (which
+  would hide Google files), type `*/*` with the MIME list `DOCUMENT_MIME_TYPES`.
+  Files of other apps go to the converter (see above). Because the list admits other
   files, Rust checks the provider display name (`require_markdown_display_name`:
   Markdown extension, non-empty stem, no separators/control characters) before
   opening the URI, and refuses with "Only Markdown files (.md, .markdown,
-  .mdown, .mkdown) can be opened."; nothing is staged on refusal. Accepted URIs
+  .mdown, .mkdown) and .textpack bundles can be opened."; nothing is staged on refusal. Accepted URIs
   use the unchanged import flow (one-use grant, `stage_or_reuse_import` dedupe).
   The command is called only from Rust, so no capability changes. Save As,
   asset/HTML/Word imports and iOS still use the dialog plugin.
 - **Save As is an export.** `pick_save_path` stages a private target and keeps
   the destination URI in `PendingExports` (bounded, oldest evicted);
   `save_document_as` writes the bytes to the URI and to the private copy, then
-  opens the private copy. Phone UI should therefore say "Export a copy". After
-  an export the tab points at the private copy (named like the exported file);
-  ordinary Save updates only that copy.
+  opens the private copy. The exported file is that copy's original from then
+  on, so ordinary Save updates both.
 - **Names.** On Android the display name is read with core Tauri's
   `PathResolver::file_name`, which queries `OpenableColumns.DISPLAY_NAME`
   (maintained in `tauri`; no extra dependency). If the provider yields only an
@@ -433,7 +550,11 @@ Rust (`mobile_files.rs`, `mobile_intents.rs`).
   restarting at the top. Packaged builds carry a style nonce, which makes the
   browser ignore `'unsafe-inline'`; CodeMirror's injected `<style>` therefore
   needs `EditorView.cspNonce` (`csp-nonce.ts`) or the editor loses its layout
-  (the Raw view could not scroll on a device).
+  (the Raw view could not scroll on a device). Generated diagram SVG has the
+  same problem and goes through `setStyledMarkup`. The dev server does not
+  enforce this policy; `pnpm smoke:fidelity` does. The policy also allows
+  `'wasm-unsafe-eval'` (Graphviz is WebAssembly) and Tauri's own IPC origin in
+  `connect-src`, without which IPC falls back to a slower channel.
 - **HTTPS.** reqwest's `rustls` default verifies certificates with
   `rustls-platform-verifier`, which on Android panics ("Expect
   rustls-platform-verifier to be initialized") unless a Java component is
@@ -704,7 +825,7 @@ The check enforces the file set and each file summary; line and byte counts
 are a snapshot from the last refresh and are not enforced, so editing a file
 does not by itself make the check fail.
 
-Inventory totals: 528 files / 99,502 lines / 4,307,669 B. Runtime (excluding this generator): 332 files / 69,045 lines / 3,058,461 B. Tests/benchmarks: 173 files / 16,855 lines / 737,795 B.
+Inventory totals: 621 files / 130,719 lines / 5,552,462 B. Runtime (excluding this generator): 420 files / 99,165 lines / 4,260,924 B. Tests/benchmarks: 177 files / 15,588 lines / 712,751 B.
 
 ### Read first
 
@@ -721,18 +842,18 @@ Inventory totals: 528 files / 99,502 lines / 4,307,669 B. Runtime (excluding thi
 
 | File | Lines | Bytes | Summary |
 | --- | ---: | ---: | --- |
-| `src/App.svelte` | 4,187 | 180,984 B | Stateful shell authority for tabs, modes, selection, lifecycle, commands, conflicts, recovery, and UI orchestration. |
-| `src-tauri/src/markdown.rs` | 2,140 | 83,046 B | Comrak rendering, sanitization, diagnostics, metadata, and render orchestration. |
-| `src/components/MarkdownView.svelte` | 1,459 | 63,150 B | Rendered Markdown DOM, mapped selection, visual editing, drag/drop, and rich-content enhancement lifecycle. |
-| `src-tauri/src/mobile_files.rs` | 1,594 | 62,423 B | Android/iOS storage adapter: bounded import of picked URIs to private working copies, name sanitizing, Save As export and stale-import cleanup. |
-| `src/components/EditorRibbon.svelte` | 985 | 56,266 B | Editing ribbon actions for formatting, insertion, block movement, and review controls. |
-| `scripts/mobile_document_browser.mjs` | 826 | 56,111 B | Playwright gate for the phone document surface: reading metrics, welcome, find bar, block handles and desktop invariance. |
-| `src/styles/app-shell.css` | 567 | 53,774 B | Application shell layout, panes, toolbar, tabs, dialogs, menus, and shared visual tokens. |
-| `src/lib/source-map.ts` | 1,153 | 48,343 B | Source-map range ownership, byte/character conversion, and mapped selection resolution. |
-| `src-tauri/src/settings.rs` | 1,237 | 46,665 B | Rust-owned settings and recent-documents commands with fixed keys, schemas, size caps, and legacy-store migration. |
+| `src/App.svelte` | 4,385 | 191,957 B | Stateful shell authority for tabs, modes, selection, lifecycle, commands, conflicts, recovery, and UI orchestration. |
+| `src-tauri/src/markdown.rs` | 2,348 | 87,439 B | Comrak rendering, sanitization, diagnostics, metadata, and render orchestration. |
+| `src-tauri/src/mobile_files.rs` | 2,033 | 80,263 B | Android/iOS storage adapter: bounded import of picked URIs to private working copies, name sanitizing, Save As export and stale-import cleanup. |
+| `scripts/mobile_document_browser.mjs` | 847 | 61,650 B | Playwright gate for the phone document surface: reading metrics, welcome, find bar, block handles and desktop invariance. |
+| `src/components/EditorRibbon.svelte` | 1,048 | 59,117 B | Editing ribbon actions for formatting, insertion, block movement, and review controls. |
+| `src/styles/app-shell.css` | 538 | 51,095 B | Application shell layout, panes, toolbar, tabs, dialogs, menus, and shared visual tokens. |
+| `src/lib/source-map.ts` | 1,205 | 50,474 B | Source-map range ownership, byte/character conversion, and mapped selection resolution. |
+| `src-tauri/src/places/tests.rs` | 1,442 | 49,118 B | Engine and backend tests against the in-process servers. |
+| `src-tauri/src/places/test_smb.rs` | 1,266 | 47,542 B | A small SMB server for the tests. |
+| `src-tauri/src/settings.rs` | 1,244 | 46,952 B | Rust-owned settings and recent-documents commands with fixed keys, schemas, size caps, and legacy-store migration. |
+| `src-tauri/src/places/engine.rs` | 1,349 | 46,310 B | Backup, two-way sync and restore: compares both sides with the base, asks before mass deletions. |
 | `src-tauri/src/render_frame.rs` | 1,126 | 43,165 B | Binary MDRF IPC frame encoder: raw HTML, packed sourcepos attributes, and the columnar varint source map returned by render commands. |
-| `scripts/lib/mobile-shell-gate.mjs` | 428 | 41,003 B | Shared Playwright helpers for the phone shell gates (viewports, sheets, drawers, overflow metrics). |
-| `src-tauri/src/store_assets.rs` | 1,128 | 39,724 B | Asset resolution, staging, safe copy/link, and consolidation commands. |
 
 ### Frontend UI, components, and styles
 
@@ -740,75 +861,92 @@ Start with `App.svelte` for state ownership, then move to the focused component 
 
 | File | Lines | Bytes | Summary |
 | --- | ---: | ---: | --- |
-| `src/App.svelte` | 4,187 | 180,984 B | Stateful shell authority for tabs, modes, selection, lifecycle, commands, conflicts, recovery, and UI orchestration. |
-| `src/components/AppDialogs.svelte` | 193 | 13,245 B | Application dialogs (settings, about, conflict, recovery, update) composed from the shared Dialog component. |
-| `src/components/AppMenuDrawer.svelte` | 238 | 12,540 B | Phone app menu: left-edge drawer opened by the hamburger (open, reading/view, document, go-to and app actions). |
-| `src/components/AppToolbar.svelte` | 143 | 7,867 B | Top application toolbar, document identity, navigation, and primary actions. |
-| `src/components/AssistantPanel.svelte` | 360 | 19,400 B | Deferred assistant surface and provider-status UI; no provider calls by default. |
+| `src/App.svelte` | 4,385 | 191,957 B | Stateful shell authority for tabs, modes, selection, lifecycle, commands, conflicts, recovery, and UI orchestration. |
+| `src/components/AppDialogs.svelte` | 199 | 13,880 B | Application dialogs (settings, about, conflict, recovery, update) composed from the shared Dialog component. |
+| `src/components/AppMenuDrawer.svelte` | 272 | 15,196 B | Phone app menu: left-edge drawer opened by the hamburger (open, reading/view, document, go-to and app actions). |
+| `src/components/AppToolbar.svelte` | 163 | 8,848 B | Top application toolbar, document identity, navigation, and primary actions. |
+| `src/components/AssistantPanel.svelte` | 360 | 19,392 B | Deferred assistant surface and provider-status UI; no provider calls by default. |
 | `src/components/BottomSheet.svelte` | 65 | 3,158 B | Modal bottom sheet built on Dialog for phone secondary actions. |
 | `src/components/CommandPalette.svelte` | 44 | 2,760 B | Command-palette dialog and filtered command presentation. |
-| `src/components/ContextMenu.svelte` | 140 | 7,894 B | Themed rendered/source context menu surface. |
+| `src/components/ContextMenu.svelte` | 150 | 8,900 B | Themed rendered/source context menu surface. |
+| `src/components/ConvertDialog.svelte` | 98 | 4,631 B | A document of another app as a page, with notes and what to do with it. |
 | `src/components/Dialog.svelte` | 119 | 3,756 B | Reusable native dialog element with stack-aware Escape, focus restore, and modal inertness. |
 | `src/components/DialogHeader.svelte` | 25 | 1,075 B | Title row for confirmation and information dialogs: one sentence-case heading, optional status icon, optional icon close button. |
 | `src/components/DocumentLoading.svelte` | 25 | 1,139 B | Accessible two-phase document-open and preview-mount loading surface. |
-| `src/components/DocumentSurface.svelte` | 358 | 20,982 B | Composes rendered document and lazy source-editor panes with shared selection callbacks. |
+| `src/components/DocumentSurface.svelte` | 350 | 20,561 B | Composes rendered document and lazy source-editor panes with shared selection callbacks. |
 | `src/components/DocumentSwitcherSheet.svelte` | 58 | 2,585 B | Phone sheet that lists, switches and closes open documents. |
-| `src/components/DocumentTabs.svelte` | 102 | 5,163 B | Document tab strip, active state, close affordances, and tab navigation events. |
+| `src/components/DocumentTabs.svelte` | 102 | 5,137 B | Document tab strip, active state, close affordances, and tab navigation events. |
 | `src/components/DropOverlay.svelte` | 14 | 726 B | Calm full-window overlay ("Drop to open") shown during a file drag; pointer-transparent and counts-only. |
-| `src/components/EditorRibbon.svelte` | 985 | 56,266 B | Editing ribbon actions for formatting, insertion, block movement, and review controls. |
+| `src/components/EditorRibbon.svelte` | 1,048 | 59,117 B | Editing ribbon actions for formatting, insertion, block movement, and review controls. |
 | `src/components/EmptyState.svelte` | 27 | 1,101 B | Shared quiet empty/error state: icon, one-line title, optional detail and action; no card or illustration. |
 | `src/components/ExternalLinkConfirm.svelte` | 23 | 1,164 B | Confirmation dialog before opening an unencrypted (http:) document link in the default browser. |
-| `src/components/FileTree.svelte` | 225 | 9,087 B | Accessible bounded workspace file-tree rendering. |
-| `src/components/Icon.svelte` | 101 | 5,474 B | Shared 24px outline icon set rendered as inline SVG. |
-| `src/components/InspectorSidebar.svelte` | 114 | 8,868 B | Outline, links, issues, and properties inspector panels. |
+| `src/components/FileDialogs.svelte` | 211 | 13,429 B | Lazy dialogs for new, rename, move, trash, export and cloud folders. |
+| `src/components/FileMenu.svelte` | 86 | 4,588 B | Keyboard-accessible action menu for a workspace file or folder. |
+| `src/components/FileTree.svelte` | 303 | 12,925 B | Accessible bounded workspace file-tree rendering. |
+| `src/components/GoogleLinkDialog.svelte` | 64 | 3,068 B | Get a Google document by its link, only after a button that says so. |
+| `src/components/HomeScreen.svelte` | 87 | 4,229 B | What shows without a document: new, open, and recent documents with their first words. |
+| `src/components/Icon.svelte` | 107 | 6,085 B | Shared 24px outline icon set rendered as inline SVG. |
+| `src/components/InspectorSidebar.svelte` | 114 | 8,799 B | Outline, links, issues, and properties inspector panels. |
+| `src/components/LibraryScreen.svelte` | 569 | 32,317 B | Every document of a folder: places, search, sorting and actions on many. |
 | `src/components/LibrarySortMenu.svelte` | 85 | 4,106 B | Sort menu for the workspace tree: name or modified, direction, and folders first. |
-| `src/components/MarkdownEditor.svelte` | 538 | 25,000 B | Lazy CodeMirror adapter with source changes, selections, Find, and coordinate conversion. |
-| `src/components/MarkdownView.svelte` | 1,459 | 63,150 B | Rendered Markdown DOM, mapped selection, visual editing, drag/drop, and rich-content enhancement lifecycle. |
-| `src/components/MediaPreview.svelte` | 171 | 8,333 B | Accessible image, video, embed, and diagram lightbox with outside-click, Escape, close, and bounded zoom controls. |
+| `src/components/LiveFragment.svelte` | 58 | 1,981 B | A diagram, formula, image or other rendered block inside the writing page. |
+| `src/components/MarkdownEditor.svelte` | 628 | 30,806 B | Lazy CodeMirror adapter with source changes, selections, Find, and coordinate conversion. |
+| `src/components/MarkdownView.svelte` | 720 | 30,480 B | Rendered Markdown DOM, mapped selection, visual editing, drag/drop, and rich-content enhancement lifecycle. |
+| `src/components/MediaPreview.svelte` | 172 | 8,464 B | Accessible image, video, embed, and diagram lightbox with outside-click, Escape, close, and bounded zoom controls. |
 | `src/components/OutlineList.svelte` | 66 | 3,087 B | Outline rows with scroll-spy current-location marking, mountable in the inspector or a phone sheet. |
 | `src/components/OutlineSheet.svelte` | 41 | 1,468 B | Phone Outline bottom sheet: the shared outline rows, current heading centred, closes before it navigates. |
-| `src/components/QuickOpen.svelte` | 138 | 6,275 B | Keyboard-first file switcher over pinned, recent and workspace files with highlighted fuzzy matches. |
+| `src/components/PlaceDialog.svelte` | 401 | 20,822 B | Sets up or changes a place in steps: kind, connection, folder and mode. |
+| `src/components/PlacesPanel.svelte` | 158 | 9,080 B | Settings section Backup and sync: status, questions and actions per place. |
+| `src/components/QuickOpen.svelte` | 209 | 9,983 B | Keyboard-first file switcher over pinned, recent and workspace files with highlighted fuzzy matches. |
 | `src/components/ReaderFullscreenBar.svelte` | 101 | 4,999 B | Renderer-focused fullscreen controls with independent sidebar toggles and reversible exit. |
 | `src/components/ReaderRuntime.svelte` | 179 | 6,638 B | Renderless bridge that runs one reader session per document: position memory, folds, progress, find painting, and reader keys. |
 | `src/components/ReaderShortcuts.svelte` | 31 | 1,584 B | Dialog listing the single-key reader shortcuts and how to turn them off. |
 | `src/components/ReadingQuickControls.svelte` | 22 | 1,395 B | Drop-in text-size stepper for the Read-mode overflow menu and phone reader sheet. |
 | `src/components/ReadingSettings.svelte` | 98 | 4,558 B | Settings Reading section: typeface, size, spacing, column width, justify and a live preview. |
-| `src/components/RecentDocuments.svelte` | 168 | 8,936 B | Recent-document list with per-item removal, clear-history, and open actions. |
+| `src/components/RecentDocuments.svelte` | 168 | 8,895 B | Recent-document list with per-item removal, clear-history, and open actions. |
 | `src/components/SegmentedControl.svelte` | 44 | 1,372 B | Generic accessible segmented radio control used by the reading settings. |
-| `src/components/SettingsModal.svelte` | 60 | 7,616 B | Settings dialog for profile, compatibility, editing, assets, and application preferences. |
-| `src/components/ThemePicker.svelte` | 71 | 2,887 B | Accessible theme radiogroup with live swatch previews, grouped Light, Dark and High contrast. |
+| `src/components/SettingsModal.svelte` | 69 | 9,675 B | Settings dialog for profile, compatibility, editing, assets, and application preferences. |
+| `src/components/ThemePicker.svelte` | 71 | 2,888 B | Accessible theme radiogroup with live swatch previews, grouped Light, Dark and High contrast. |
 | `src/components/Toast.svelte` | 44 | 1,763 B | Desktop toast for newsworthy status messages (via src/lib/status-message); the status bar stays the live region. |
 | `src/components/UpdateBanner.svelte` | 23 | 912 B | Signed-update status and install confirmation banner. |
-| `src/components/WelcomeScreen.svelte` | 58 | 2,442 B | Desktop welcome: mark, one primary action, recent documents, and keyboard hints as quiet text. |
+| `src/components/VersionsDialog.svelte` | 136 | 6,123 B | Earlier versions of a document: look at one and bring it back. |
 | `src/components/WindowedList.svelte` | 170 | 7,334 B | Windowed list that builds only the rows near the viewport of a long list, with listitem positions, spacers and arrow-key navigation across the whole list. |
-| `src/components/WorkspaceSidebar.svelte` | 228 | 14,866 B | Workspace open/scan controls, removable/clearable recent documents, search, and file navigation sidebar. |
-| `src/main.ts` | 17 | 643 B | Svelte/Tauri application bootstrap and root mount. |
-| `src/styles.css` | 35 | 1,397 B | Global style entry point importing the split stylesheet modules. |
-| `src/styles/app-shell.css` | 567 | 53,774 B | Application shell layout, panes, toolbar, tabs, dialogs, menus, and shared visual tokens. |
+| `src/components/WorkspaceSidebar.svelte` | 234 | 15,441 B | Workspace open/scan controls, removable/clearable recent documents, search, and file navigation sidebar. |
+| `src/main.ts` | 21 | 885 B | Svelte/Tauri application bootstrap and root mount. |
+| `src/styles.css` | 43 | 1,661 B | Global style entry point importing the split stylesheet modules. |
+| `src/styles/app-shell.css` | 538 | 51,095 B | Application shell layout, panes, toolbar, tabs, dialogs, menus, and shared visual tokens. |
 | `src/styles/assistant-panel.css` | 44 | 4,435 B | Assistant panel styling. |
-| `src/styles/chrome.css` | 241 | 19,502 B | Desktop chrome scales (type, spacing, motion, radius, elevation) plus toolbar crumbs, tabs, status bar, toast, find bar, edge handles, welcome, empty state, loading, palette, and context menu styling. |
-| `src/styles/dialog.css` | 113 | 7,005 B | Native dialog host styling, backdrop, and top-layer resets. |
+| `src/styles/chrome.css` | 221 | 17,514 B | Desktop chrome scales (type, spacing, motion, radius, elevation) plus toolbar crumbs, tabs, status bar, toast, find bar, edge handles, welcome, empty state, loading, palette, and context menu styling. |
+| `src/styles/convert.css` | 35 | 2,994 B | Layout of the conversion and Google link dialogs on every screen size. |
+| `src/styles/dialog.css` | 137 | 9,080 B | Native dialog host styling, backdrop, and top-layer resets. |
 | `src/styles/editor-ribbon.css` | 152 | 12,454 B | Editor ribbon and formatting control styling. |
 | `src/styles/file-tree.css` | 20 | 1,790 B | Workspace file-tree styling. |
 | `src/styles/fonts.css` | 48 | 2,376 B | Bundled Literata and Atkinson Hyperlegible @font-face rules (local woff2, font-display swap, no network). |
+| `src/styles/home.css` | 36 | 3,761 B | Home screen layout. |
 | `src/styles/inspector.css` | 10 | 446 B | Inspector sidebar styling. |
-| `src/styles/library.css` | 197 | 8,829 B | Library styles: Quick Open rows, tree pin stars, sort menu, Pinned and Recent groups, with phone sizing. |
-| `src/styles/markdown-editor.css` | 38 | 3,630 B | CodeMirror/source-editor styling. |
-| `src/styles/markdown-view.css` | 266 | 28,111 B | Rendered Markdown, mapped decorations, visual editing, and rich-content styling. |
-| `src/styles/media-preview.css` | 33 | 4,332 B | Zoomable image, video, embed, and diagram preview dialog styling with responsive and reduced-motion behavior. |
-| `src/styles/mobile-dialogs.css` | 158 | 9,122 B | Phone dialog rules: safe-area bounds and the full-screen Settings page with 48px controls. |
-| `src/styles/mobile-document.css` | 784 | 34,603 B | Phone reading page, welcome, find bar and block-handle styles. |
-| `src/styles/mobile-edit.css` | 619 | 28,096 B | Phone formatting bar, sheets, source editor, reader bar and media viewer styles. |
-| `src/styles/mobile-files.css` | 133 | 3,805 B | Phone styling for the Recent bottom sheet. |
-| `src/styles/mobile-landscape.css` | 66 | 3,628 B | Phone-landscape shell styles: slim chrome, edge rails, single-row ribbon and compact welcome. |
+| `src/styles/library-screen.css` | 164 | 15,127 B | Library screen on computers and phones. |
+| `src/styles/library.css` | 199 | 9,127 B | Library styles: Quick Open rows, tree pin stars, sort menu, Pinned and Recent groups, with phone sizing. |
+| `src/styles/live-editor.css` | 109 | 10,394 B | The writing page: typography shared with reading, widgets, tables and task boxes. |
+| `src/styles/markdown-editor.css` | 60 | 5,836 B | CodeMirror/source-editor styling. |
+| `src/styles/markdown-view.css` | 265 | 25,958 B | Rendered Markdown, mapped decorations, visual editing, and rich-content styling. |
+| `src/styles/media-preview.css` | 34 | 4,375 B | Zoomable image, video, embed, and diagram preview dialog styling with responsive and reduced-motion behavior. |
+| `src/styles/mobile-dialogs.css` | 185 | 11,361 B | Phone dialog rules: safe-area bounds and the full-screen Settings page with 48px controls. |
+| `src/styles/mobile-document.css` | 527 | 23,732 B | Phone reading page, welcome, find bar and block-handle styles. |
+| `src/styles/mobile-edit.css` | 626 | 28,494 B | Phone formatting bar, sheets, source editor, reader bar and media viewer styles. |
+| `src/styles/mobile-files.css` | 155 | 4,996 B | Phone styling for the Recent bottom sheet. |
+| `src/styles/mobile-landscape.css` | 67 | 3,746 B | Phone-landscape shell styles: slim chrome, edge rails, single-row ribbon and compact welcome. |
 | `src/styles/mobile-portrait.css` | 18 | 746 B | Phone-portrait shell styles: compact toolbar, scrolling tabs, stacked welcome and touch-sized controls. |
-| `src/styles/mobile-shell.css` | 614 | 32,629 B | Phone app bar, bottom bar, drawers and sheet-list styles. |
-| `src/styles/mobile.css` | 207 | 9,549 B | Shared non-desktop shell styles: safe areas, overlay drawers, scrim and touch affordances. |
+| `src/styles/mobile-rail.css` | 65 | 3,635 B | Landscape phone controls as a rail along the side. |
+| `src/styles/mobile-shell.css` | 613 | 32,519 B | Phone app bar, bottom bar, drawers and sheet-list styles. |
+| `src/styles/mobile.css` | 201 | 9,173 B | Shared non-desktop shell styles: safe areas, overlay drawers, scrim and touch affordances. |
+| `src/styles/places.css` | 84 | 7,069 B | Backup and sync section and set-up dialog. |
+| `src/styles/print.css` | 62 | 3,366 B | Print layout: the prepared page, or the reader as a flowing document. |
 | `src/styles/reader-features.css` | 156 | 6,637 B | Reader feature styles: progress hairline, continue chip, heading folds, find highlights, and shortcut list. |
 | `src/styles/reader-fullscreen.css` | 27 | 2,972 B | Reader-focused fullscreen shell, sidebar controls, and responsive focus-bar styling. |
 | `src/styles/recent-documents.css` | 17 | 1,950 B | Recent-document list styling. |
 | `src/styles/settings-appearance.css` | 103 | 8,377 B | Settings theme picker, segmented controls, typeface options, text-size slider and live reading preview. |
-| `src/styles/themes.css` | 207 | 16,477 B | Theme catalogue: one colour-token block per html[data-theme] id (plus live swatch previews) and Graphviz recolouring. |
+| `src/styles/tablet.css` | 30 | 1,787 B | Touch sizes and full-width layout for tablets. |
+| `src/styles/themes.css` | 208 | 16,472 B | Theme catalogue: one colour-token block per html[data-theme] id (plus live swatch previews) and Graphviz recolouring. |
 | `src/styles/tokens.css` | 60 | 2,959 B | Non-colour design tokens, derived tints and aliases, reading-preference defaults, and ::selection. |
 | `src/styles/update-banner.css` | 13 | 1,282 B | Update banner styling. |
 | `src/test-support.ts` | 8 | 386 B | Test helper that narrows optional fixtures without non-null assertions. |
@@ -820,94 +958,110 @@ These modules are the preferred home for pure transitions, source-coordinate rul
 
 | File | Lines | Bytes | Summary |
 | --- | ---: | ---: | --- |
-| `src/lib/acceptance-app-support.ts` | 109 | 4,806 B | Shared app-facing callbacks and helpers used by packaged acceptance probes. |
-| `src/lib/acceptance-app.ts` | 310 | 14,221 B | Acceptance-probe orchestration through the real application shell. |
-| `src/lib/acceptance-bridge.ts` | 356 | 15,063 B | Browser/native acceptance bridge and deterministic probe state. |
-| `src/lib/acceptance-input.ts` | 83 | 4,132 B | Synthetic keyboard, pointer, composition, and DOM input helpers. |
-| `src/lib/acceptance-runner-types.ts` | 11 | 305 B | Types shared by acceptance runners and probe steps. |
-| `src/lib/acceptance-runner.ts` | 164 | 7,343 B | Reusable acceptance step runner and reporting. |
-| `src/lib/acceptance-selection.ts` | 272 | 10,401 B | Selection-specific acceptance probes and exact source/render assertions. |
+| `src/lib/acceptance-app-support.ts` | 26 | 1,282 B | Shared app-facing callbacks and helpers used by packaged acceptance probes. |
+| `src/lib/acceptance-app.ts` | 184 | 9,083 B | Acceptance-probe orchestration through the real application shell. |
+| `src/lib/acceptance-bridge.ts` | 326 | 13,924 B | Browser/native acceptance bridge and deterministic probe state. |
+| `src/lib/acceptance-input.ts` | 118 | 5,428 B | Synthetic keyboard, pointer, composition, and DOM input helpers. |
+| `src/lib/acceptance-runner-types.ts` | 9 | 210 B | Types shared by acceptance runners and probe steps. |
+| `src/lib/acceptance-runner.ts` | 110 | 4,696 B | Reusable acceptance step runner and reporting. |
+| `src/lib/acceptance-selection.ts` | 209 | 7,628 B | Selection-specific acceptance probes and exact source/render assertions. |
 | `src/lib/android-chrome.ts` | 108 | 5,256 B | Android-only reporter that sends the shell background colour to native system chrome whenever the theme, meta theme-color or colour scheme changes. |
-| `src/lib/app-dialogs.svelte.ts` | 135 | 4,049 B | Reactive dialog state: which application dialogs are open and the data each needs. |
-| `src/lib/app-dom.ts` | 119 | 5,087 B | Single home for shell reads of child DOM state (dirty blocks, map-id lookups, pane roots). |
+| `src/lib/app-dialogs.svelte.ts` | 138 | 4,167 B | Reactive dialog state: which application dialogs are open and the data each needs. |
+| `src/lib/app-dom.ts` | 76 | 3,288 B | Single home for shell reads of child DOM state (dirty blocks, map-id lookups, pane roots). |
 | `src/lib/app-platform.ts` | 37 | 1,237 B | Platform helpers returning outcomes: external URLs, clipboard, and motion preference. |
-| `src/lib/app-settings.svelte.ts` | 193 | 7,859 B | Reactive settings store with change-driven persistence through typed native commands. |
+| `src/lib/app-settings.svelte.ts` | 209 | 8,554 B | Reactive settings store with change-driven persistence through typed native commands. |
 | `src/lib/app-settings.ts` | 194 | 7,505 B | Typed persisted application settings with native and browser fallback boundaries. |
-| `src/lib/app-shell.ts` | 79 | 2,897 B | Shared shell contracts, tab construction, and source-map selection helpers. |
+| `src/lib/app-shell.ts` | 77 | 2,806 B | Shared shell contracts, tab construction, and source-map selection helpers. |
 | `src/lib/app-startup.ts` | 115 | 5,007 B | Startup sequencing: parallel native event registration, settings load, and startup path opening. |
-| `src/lib/app-updater.svelte.ts` | 230 | 8,031 B | Reactive updater controller wrapping update checks, dismissal, and install progress. |
-| `src/lib/app-utils.ts` | 38 | 1,610 B | Cross-platform Markdown association/path helpers and safe export escaping. |
+| `src/lib/app-updater.svelte.ts` | 228 | 7,932 B | Reactive updater controller wrapping update checks, dismissal, and install progress. |
+| `src/lib/app-utils.ts` | 84 | 3,937 B | Cross-platform Markdown association/path helpers and safe export escaping. |
 | `src/lib/asset-drop.ts` | 29 | 1,101 B | Pure planning for dropped-asset insertion and grant handling. |
 | `src/lib/asset-path.ts` | 25 | 1,068 B | Asset-folder normalization and safe relative asset path helpers. |
 | `src/lib/assistant-settings.ts` | 80 | 2,930 B | Assistant preference types and persisted setting helpers. |
-| `src/lib/back-guard.ts` | 102 | 3,359 B | Holds a history entry while a phone drawer or sheet is open so system Back closes the topmost overlay. |
+| `src/lib/autosave.ts` | 61 | 2,131 B | Saves a document shortly after typing stops, one save at a time, with a flush for closing. |
+| `src/lib/back-guard.ts` | 111 | 3,783 B | Holds a history entry while a phone drawer or sheet is open so system Back closes the topmost overlay. |
 | `src/lib/backlinks.svelte.ts` | 70 | 2,733 B | Keyed backlinks loader with stale-result protection for the inspector. |
-| `src/lib/block-move.ts` | 298 | 10,913 B | Source-preserving mapped block movement and valid target calculation. |
+| `src/lib/block-move.ts` | 299 | 10,997 B | Source-preserving mapped block movement and valid target calculation. |
 | `src/lib/block-selection.ts` | 67 | 2,116 B | Rendered block selection and source-span selection helpers. |
 | `src/lib/browser-settings.ts` | 21 | 683 B | Safe local browser-preview setting persistence. |
+| `src/lib/caret-reveal.ts` | 64 | 2,862 B | Keeps the edited line above the on-screen keyboard. |
 | `src/lib/clipboard.ts` | 8 | 335 B | Lazy clipboard conversion boundary for HTML, text, and image data. |
-| `src/lib/command-registry.ts` | 161 | 6,253 B | Single command registry feeding the palette, native menu events, and keyboard shortcuts. |
+| `src/lib/code-highlight.ts` | 101 | 5,111 B | Lazy syntax highlighting of rendered code blocks. |
+| `src/lib/command-registry.ts` | 161 | 6,298 B | Single command registry feeding the palette, native menu events, and keyboard shortcuts. |
 | `src/lib/compatibility.ts` | 47 | 1,628 B | Compatibility-target issue filtering and calm status summaries. |
 | `src/lib/context-copy.ts` | 33 | 1,328 B | Context-menu copy resolution for rendered, source, and complete-document content. |
+| `src/lib/convert/flow.ts` | 101 | 4,285 B | From an import grant or link to the dialogs and on to a document. |
+| `src/lib/convert/google.ts` | 5 | 312 B | First look at a pasted Google link for the dialog. |
+| `src/lib/convert/html.ts` | 80 | 3,064 B | Saved web page to Markdown: embedded pictures become files, nothing is loaded. |
+| `src/lib/convert/index.ts` | 40 | 1,714 B | Small entry for opening documents of other apps; loads the rest on first use. |
 | `src/lib/cooperative.ts` | 105 | 3,827 B | Generator-based cooperative execution: sync and time-sliced drivers, plus a yielding stable merge sort. |
-| `src/lib/csp-nonce.ts` | 15 | 768 B | Reads the host-injected style nonce so runtime <style> elements (CodeMirror) are not blocked by CSP. |
+| `src/lib/csp-nonce.ts` | 36 | 1,863 B | Reads the host-injected style nonce so runtime <style> elements (CodeMirror) are not blocked by CSP. |
+| `src/lib/data-fences.ts` | 214 | 11,874 B | Local SVG drawings for GeoJSON, TopoJSON and STL code blocks. |
 | `src/lib/deferred-metrics.svelte.ts` | 60 | 1,814 B | Debounced document metrics so large edits do not recount on every keystroke. |
-| `src/lib/details-edit.ts` | 65 | 2,431 B | Safe source patching for HTML details-summary visual edits. |
-| `src/lib/dialog-stack.svelte.ts` | 97 | 3,121 B | Dialog stack that decides which layer Escape and focus restoration apply to. |
-| `src/lib/document-diagnostics.ts` | 253 | 9,933 B | Idle-safe local Markdown diagnostics plus filesystem/reference issue merge helpers. |
-| `src/lib/document-loading-controller.svelte.ts` | 142 | 4,668 B | Loading-state controller for document open and render with mount-wait timeout. |
+| `src/lib/dialog-stack.svelte.ts` | 97 | 3,117 B | Dialog stack that decides which layer Escape and focus restoration apply to. |
+| `src/lib/document-diagnostics.ts` | 249 | 9,882 B | Idle-safe local Markdown diagnostics plus filesystem/reference issue merge helpers. |
+| `src/lib/document-loading-controller.svelte.ts` | 149 | 5,102 B | Loading-state controller for document open and render with mount-wait timeout. |
 | `src/lib/document-loading.ts` | 44 | 1,123 B | Generation-guarded loading phases and human-readable document-size formatting. |
-| `src/lib/document-metrics.ts` | 40 | 1,283 B | Bounded document size, line, and character metrics. |
-| `src/lib/document-opener.ts` | 115 | 4,805 B | One document-open pipeline with a single history policy for files, links, tree items, and search hits. |
+| `src/lib/document-metrics.ts` | 47 | 1,732 B | Bounded document size, line, and character metrics. |
+| `src/lib/document-opener.ts` | 113 | 4,710 B | One document-open pipeline with a single history policy for files, links, tree items, and search hits. |
 | `src/lib/document-recovery-controller.ts` | 67 | 2,114 B | Serialized, bounded-latency recovery snapshots and shutdown draining. |
-| `src/lib/document-revision.ts` | 146 | 5,378 B | Source/render revision tuple, mapping-source selection, and stale-map guards. |
-| `src/lib/document-store.svelte.ts` | 121 | 3,933 B | Reactive tab and document store holding raw tab state, active tab, and navigation history. |
-| `src/lib/document-surface.ts` | 120 | 5,099 B | Typed model and actions contracts between the shell and DocumentSurface. |
-| `src/lib/document-tab-revision.ts` | 121 | 3,725 B | Pure tab transitions for source edits, render completion, snapshots, and visual history. |
+| `src/lib/document-revision.ts` | 99 | 3,810 B | Source/render revision tuple, mapping-source selection, and stale-map guards. |
+| `src/lib/document-store.svelte.ts` | 121 | 3,929 B | Reactive tab and document store holding raw tab state, active tab, and navigation history. |
+| `src/lib/document-surface.ts` | 117 | 4,827 B | Typed model and actions contracts between the shell and DocumentSurface. |
+| `src/lib/document-tab-revision.ts` | 80 | 2,365 B | Pure tab transitions for source edits, render completion, snapshots, and visual history. |
+| `src/lib/drawn-fences.ts` | 18 | 617 B | Which code block languages are drawn instead of shown as code. |
 | `src/lib/drop-state.ts` | 61 | 2,376 B | Drag-to-open view state: parses the native count-only `drag-state` payload and decides the drop prompt text and tone. |
+| `src/lib/emoji-completion.ts` | 49 | 2,104 B | Lazy emoji shortcode completion for the source editor. |
 | `src/lib/fence.ts` | 82 | 3,316 B | Fenced-code context and body extraction helpers. |
+| `src/lib/file-actions.svelte.ts` | 400 | 16,295 B | State and order of operations for file management, export and cloud dialogs. |
 | `src/lib/find-state.svelte.ts` | 56 | 1,602 B | Find-in-document state derived from the authoritative source. |
 | `src/lib/find.ts` | 154 | 6,507 B | Document Find matching and source-map projection to rendered IDs. |
 | `src/lib/footnotes.ts` | 76 | 3,408 B | Restores footnote anchor ids and accessible names that sanitization drops from rendered footnotes. |
-| `src/lib/formatting.ts` | 176 | 6,359 B | Source-range formatting actions and bounded text-edit results. |
-| `src/lib/heading-collapse.ts` | 233 | 10,463 B | View-only heading section folding for the rendered article (never written to the file). |
+| `src/lib/formatting.ts` | 258 | 10,280 B | Source-range formatting actions and bounded text-edit results. |
+| `src/lib/github-slug.ts` | 27 | 871 B | GitHub's heading anchor rules, matching the Rust anchorizer. |
+| `src/lib/heading-collapse.ts` | 233 | 10,292 B | View-only heading section folding for the rendered article (never written to the file). |
+| `src/lib/html-export.ts` | 212 | 10,926 B | Builds the self-contained web page export. |
 | `src/lib/html-sub-spans.ts` | 271 | 10,711 B | Source-aware HTML sub-span extraction for mapped rendered content. |
 | `src/lib/image-editor.ts` | 245 | 9,096 B | Source-preserving direct-image property parsing and safe layout serialization. |
 | `src/lib/inert-media-html.ts` | 8 | 493 B | Deactivation of browser resource attributes before rendered HTML mounting. |
-| `src/lib/inserts.ts` | 343 | 14,580 B | Source-preserving Markdown insertion, image, heading, and block helpers. |
+| `src/lib/insert-place.ts` | 79 | 3,774 B | Puts inserted blocks after the current block and inline Markdown at the caret when nothing is selected. |
+| `src/lib/inserts.ts` | 346 | 14,774 B | Source-preserving Markdown insertion, image, heading, and block helpers. |
 | `src/lib/invoke-error.ts` | 72 | 2,248 B | Typed normalization of Tauri invoke errors and scan-depth input. |
-| `src/lib/ipc.ts` | 406 | 14,777 B | Typed frontend/native command wrappers and opaque grant/document boundaries. |
+| `src/lib/ipc.ts` | 579 | 21,894 B | Typed frontend/native command wrappers and opaque grant/document boundaries. |
 | `src/lib/keyed-list.ts` | 17 | 700 B | Collision-free keyed-each key builder for lists with repeating identities. |
 | `src/lib/large-document-mount.ts` | 628 | 25,397 B | Time-sliced progressive mounting of trusted rendered HTML: first screenful at once, content-visibility chunk wrappers, sliced source-map attach, mount-progress signal. |
 | `src/lib/latest-task-queue.ts` | 36 | 1,132 B | Single-flight latest-request queue with stale-key invalidation. |
-| `src/lib/layout-policy-status.ts` | 60 | 2,372 B | Marks the status bar message as fresh for a few seconds when real news arrives so phones can show it as a transient snackbar. |
-| `src/lib/layout-policy.svelte.ts` | 84 | 3,385 B | Reactive layout state that publishes the regular/compact/short layout kind on the document element. |
-| `src/lib/layout-policy.ts` | 86 | 3,586 B | Pure rules that classify the viewport as regular, compact (portrait phone) or short (landscape phone). |
+| `src/lib/launch.ts` | 96 | 4,928 B | Opening animation and its hand-over to the first screen. |
+| `src/lib/layout-policy-status.ts` | 62 | 2,254 B | Marks the status bar message as fresh for a few seconds when real news arrives so phones can show it as a transient snackbar. |
+| `src/lib/layout-policy.svelte.ts` | 91 | 3,919 B | Reactive layout state that publishes the regular/compact/short layout kind on the document element. |
+| `src/lib/layout-policy.ts` | 85 | 3,593 B | Pure rules that classify the viewport as regular, compact (portrait phone) or short (landscape phone). |
+| `src/lib/library-manager.ts` | 216 | 9,428 B | What the library shows: places, order, headings and selection. |
 | `src/lib/library.svelte.ts` | 113 | 3,960 B | Library state: pinned files, tree sort preferences and the reopen-last-folder switch, with native pin and reopen wrappers. |
-| `src/lib/library.ts` | 326 | 12,679 B | Pure library logic: tree sorting, Quick Open item building, fuzzy matching and highlight runs, and recent/pinned grouping. |
+| `src/lib/library.ts` | 335 | 13,208 B | Pure library logic: tree sorting, Quick Open item building, fuzzy matching and highlight runs, and recent/pinned grouping. |
 | `src/lib/line-ending-coords.ts` | 135 | 4,785 B | CRLF/LF and UTF-16/UTF-8 coordinate conversion at the editor boundary. |
 | `src/lib/link-editor.ts` | 131 | 4,474 B | Source-preserving direct, shared-reference, and constrained raw-HTML link property editing. |
+| `src/lib/live-keys.ts` | 176 | 9,647 B | Enter, Tab, Backspace and list behaviour on the writing page as source edits. |
+| `src/lib/live-preview.ts` | 573 | 28,711 B | CodeMirror extension that shows Markdown as a finished page while the source stays the document. |
+| `src/lib/live-suggest.ts` | 71 | 3,474 B | Word, slash-command and emoji suggestions while writing, from the document itself. |
+| `src/lib/live-table.ts` | 338 | 15,992 B | Editable table widget for the writing page; each cell edit is one source patch. |
+| `src/lib/long-press.ts` | 21 | 1,170 B | Decides whether a long press belongs to the system or opens the app menu. |
 | `src/lib/mapped-element-index.ts` | 92 | 3,857 B | Rendered-DOM element index and length/interval-sorted selection entries, built synchronously or in time slices. |
 | `src/lib/markdown-profile.ts` | 33 | 1,345 B | Markdown profile and diagram capability policy. |
 | `src/lib/markdown-tooltip.ts` | 35 | 1,724 B | Delayed accessible tooltip state and content helpers. |
-| `src/lib/markdown-view-attachments.ts` | 420 | 19,012 B | Post-mount attachments for the rendered pane: anchors, lazy media, copy buttons, diagrams, delegated links. |
-| `src/lib/markdown-view-block-controls.ts` | 547 | 23,308 B | Rendered block grip, delete, drag-preview, keyboard-move, and drop-target lifecycle. |
-| `src/lib/markdown-view-block-editing.ts` | 270 | 11,504 B | Rendered block editing and source-patch adapters. |
-| `src/lib/markdown-view-decoration.ts` | 189 | 7,269 B | Rendered selection, hover, and mapped DOM decoration helpers. |
-| `src/lib/markdown-view-dom-commit.ts` | 258 | 12,116 B | Guarded full and incremental rendered DOM commit planning. |
-| `src/lib/markdown-view-dom.ts` | 301 | 12,188 B | Rendered DOM lookup, mapping, selection, and coordinate helpers. |
-| `src/lib/markdown-view-insertion.ts` | 210 | 8,692 B | Rendered insertion-zone and visual insertion behavior. |
-| `src/lib/markdown-view-render.ts` | 160 | 6,306 B | Rendered view enhancement/render adapter orchestration. |
-| `src/lib/markdown-view-rendered-selection.ts` | 626 | 31,359 B | Delegated rendered-pane pointer, focus, and selection bridge. |
-| `src/lib/markdown-view-rich-content.ts` | 324 | 13,869 B | Lazy image, diagram, math, and rich-content enhancement. |
-| `src/lib/markdown-view-visual-blocks.ts` | 754 | 31,980 B | Delegated visual block editing with lazily created per-block draft state. |
-| `src/lib/markdown-view-visual-editing.ts` | 215 | 7,502 B | Visual-edit lifecycle, caret, composition, and source-patch callbacks. |
+| `src/lib/markdown-view-attachments.ts` | 469 | 21,099 B | Post-mount attachments for the rendered pane: anchors, lazy media, copy buttons, diagrams, delegated links. |
+| `src/lib/markdown-view-decoration.ts` | 184 | 7,046 B | Rendered selection, hover, and mapped DOM decoration helpers. |
+| `src/lib/markdown-view-dom.ts` | 288 | 11,280 B | Rendered DOM lookup, mapping, selection, and coordinate helpers. |
+| `src/lib/markdown-view-rendered-selection.ts` | 605 | 30,546 B | Delegated rendered-pane pointer, focus, and selection bridge. |
+| `src/lib/markdown-view-rich-content.ts` | 340 | 14,828 B | Lazy image, diagram, math, and rich-content enhancement. |
 | `src/lib/media-asset-cache.ts` | 44 | 1,869 B | Bounded media reuse with coalesced requests and retryable failures. |
 | `src/lib/media-preview.ts` | 46 | 1,132 B | Display-only media preview types and bounded zoom-step helpers. |
 | `src/lib/media.ts` | 145 | 5,802 B | Validated local/direct/provider media insertion, embed normalization, and source-safe reference policy. |
 | `src/lib/mermaid-runtime.ts` | 8 | 263 B | Lazy Mermaid runtime facade used by the optional renderer build. |
 | `src/lib/paste.ts` | 227 | 9,260 B | Semantic clipboard/import conversion and safe Markdown normalization. |
 | `src/lib/performance.ts` | 116 | 3,394 B | Opt-in low-overhead counters and timing spans without source/path recording. |
+| `src/lib/places.svelte.ts` | 102 | 3,357 B | Backup and sync state: the list of places, live progress and actions. |
+| `src/lib/places.ts` | 330 | 14,206 B | Backup and sync: typed calls, set-up checks and the wording of results. |
+| `src/lib/print-page.ts` | 42 | 1,653 B | Puts the standalone page beside the app for the printer. |
 | `src/lib/project-links.ts` | 9 | 352 B | Explicit HTTPS project, author, and Venmo links used by About/support actions. |
 | `src/lib/radio-group.ts` | 17 | 855 B | Keyboard model (arrows, Home, End, wrap, RTL) shared by the Settings radio groups. |
 | `src/lib/raw-view-position.ts` | 100 | 4,104 B | Carries the reading place across a phone Rendered/Raw switch as an authored source offset. |
@@ -917,54 +1071,51 @@ These modules are the preferred home for pure transitions, source-coordinate rul
 | `src/lib/reader-test-layout.ts` | 82 | 3,520 B | Test-only fake layout so jsdom can exercise scroll, position, and fold geometry. |
 | `src/lib/reading-metrics.ts` | 148 | 5,473 B | CJK-aware reading-time estimate and progress formatting from Markdown source. |
 | `src/lib/reading-options.ts` | 110 | 5,547 B | Reading-preference vocabulary, defaults, normalisation of untrusted values, and CSS-variable mapping. |
-| `src/lib/reading-position.ts` | 258 | 10,793 B | Reading anchors (heading, block, offset) captured from and resolved against the rendered article. |
+| `src/lib/reading-position.ts` | 258 | 10,722 B | Reading anchors (heading, block, offset) captured from and resolved against the rendered article. |
 | `src/lib/reading-prefs.svelte.ts` | 181 | 6,090 B | Reading-preference store: applies --reader-* variables, persists natively, and mirrors for pre-paint. |
 | `src/lib/reading-store.ts` | 174 | 6,294 B | Webview wrapper for the native reading-state store with a bounded browser fallback. |
-| `src/lib/recent-documents.ts` | 94 | 3,976 B | Bounded recent-path normalization, recency ordering, and safe history removal. |
-| `src/lib/reference-editor.ts` | 252 | 9,771 B | Shared Markdown reference-definition discovery and bounded occurrence/definition transactions. |
+| `src/lib/recent-documents.ts` | 106 | 4,549 B | Bounded recent-path normalization, recency ordering, and safe history removal. |
+| `src/lib/reference-editor.ts` | 255 | 10,010 B | Shared Markdown reference-definition discovery and bounded occurrence/definition transactions. |
 | `src/lib/relative-time.ts` | 18 | 952 B | Short last-opened wording for the library ("12 min ago", "yesterday"). |
-| `src/lib/render-controller.ts` | 190 | 7,449 B | Render generations, latest-only coalescing, debounce, stale guards, snapshots, and recovery callbacks. |
+| `src/lib/render-controller.ts` | 179 | 6,700 B | Render generations, latest-only coalescing, debounce, stale guards, snapshots, and recovery callbacks. |
 | `src/lib/render-guard.ts` | 9 | 329 B | Pure source/generation equality guard for accepted render results. |
-| `src/lib/rendered-find.ts` | 135 | 5,711 B | CSS Custom Highlight painting of Find matches inside the rendered article. |
+| `src/lib/rendered-find.ts` | 135 | 5,690 B | CSS Custom Highlight painting of Find matches inside the rendered article. |
 | `src/lib/rendered-frame.ts` | 569 | 23,277 B | Decoder and fixture encoder for the binary MDRF rendered-output IPC frame (header JSON, raw HTML, columnar source map). |
-| `src/lib/rendered-pane-contract.ts` | 41 | 1,251 B | Rendered-pane editing and interaction contract helpers. |
 | `src/lib/rendered-snapshot-cache.ts` | 121 | 4,556 B | Bounded reuse/restoration of already-produced rendered snapshots. |
-| `src/lib/rich-visual-edit.ts` | 180 | 7,452 B | Rich rendered element visual-edit planning and source replacement. |
 | `src/lib/safe-image.ts` | 48 | 1,813 B | Safe image source and rendered-image policy helpers. |
+| `src/lib/screen-rotation.svelte.ts` | 54 | 1,892 B | Screen rotation lock on phones. |
 | `src/lib/selection-bridge.ts` | 58 | 2,107 B | Exact bidirectional rendered/source selection projection against current maps. |
 | `src/lib/selection-highlight.ts` | 39 | 1,751 B | Non-mutating rendered text-range highlighting with safe fallback. |
-| `src/lib/shell-selection.svelte.ts` | 46 | 1,764 B | Cross-pane selection state owned by the shell: source caret, hovered block, selected block. |
-| `src/lib/slash.ts` | 236 | 11,802 B | Slash-command availability, parsing, and source insertion helpers. |
-| `src/lib/source-completions.ts` | 326 | 11,564 B | Context-aware source completion contexts for commands, anchors, references, paths, fences, HTML, and words. |
+| `src/lib/shell-selection.svelte.ts` | 51 | 2,073 B | Cross-pane selection state owned by the shell: source caret, hovered block, selected block. |
+| `src/lib/slash.ts` | 237 | 11,662 B | Slash-command availability, parsing, and source insertion helpers. |
+| `src/lib/source-completions.ts` | 309 | 11,238 B | Context-aware source completion contexts for commands, anchors, references, paths, fences, HTML, and words. |
 | `src/lib/source-context.ts` | 121 | 4,991 B | Source-editor context target and map lookup helpers. |
 | `src/lib/source-history.ts` | 61 | 2,238 B | Bounded source undo/redo history entries and append logic. |
-| `src/lib/source-map.ts` | 1,153 | 48,343 B | Source-map range ownership, byte/character conversion, and mapped selection resolution. |
-| `src/lib/source-patch.ts` | 113 | 4,218 B | Validated source-range patch application without whole-document reserialization. |
-| `src/lib/source-selection-index.ts` | 291 | 11,103 B | Indexed source-map overlap queries for repeated selection projection. |
-| `src/lib/source-sync.ts` | 90 | 3,277 B | CodeMirror change-range synchronization into authoritative source text. |
+| `src/lib/source-map.ts` | 1,205 | 50,474 B | Source-map range ownership, byte/character conversion, and mapped selection resolution. |
+| `src/lib/source-patch.ts` | 131 | 4,824 B | Validated source-range patch application without whole-document reserialization. |
+| `src/lib/source-selection-index.ts` | 306 | 11,818 B | Indexed source-map overlap queries for repeated selection projection. |
+| `src/lib/source-sync.ts` | 73 | 2,629 B | CodeMirror change-range synchronization into authoritative source text. |
 | `src/lib/source-viewport.ts` | 37 | 1,616 B | Registry of the mounted Raw editor scroll position (top source offset, reveal) for the shell. |
 | `src/lib/span-table.ts` | 382 | 14,372 B | Typed-array span table with lazy MappedSpan materialisation and id/range/kind queries shared by packed and array-backed source maps. |
 | `src/lib/spellcheck.ts` | 25 | 854 B | Local WebView spell-check attributes and bounded visual-editor exclusions. |
 | `src/lib/split-link.svelte.ts` | 35 | 913 B | Persisted Link scrolling preference store (setting splitLinkScroll, default on). |
 | `src/lib/split-scroll-link.ts` | 308 | 13,975 B | Split view linked scrolling: source-map anchored two-pane alignment with input ownership, echo guard, and end blending. |
-| `src/lib/status-line.svelte.ts` | 48 | 1,243 B | Status-line message constants and sticky-message policy. |
-| `src/lib/status-message.ts` | 44 | 2,322 B | Shared status-message semantics: tone classification and which messages deserve a visible toast (desktop toast; phone snackbar shares the chatter filter). |
+| `src/lib/status-line.svelte.ts` | 53 | 1,472 B | Status-line message constants and sticky-message policy. |
+| `src/lib/status-message.ts` | 44 | 2,204 B | Shared status-message semantics: tone classification and which messages deserve a visible toast (desktop toast; phone snackbar shares the chatter filter). |
 | `src/lib/tab-history.ts` | 72 | 2,263 B | Pure back/forward tab-history removal and replacement. |
 | `src/lib/table-edit.ts` | 339 | 13,769 B | Safe GFM table selection context and source-preserving table edits. |
 | `src/lib/task-scheduler.ts` | 111 | 4,133 B | Task-yield primitive (scheduler.yield / postTask / MessageChannel) and time-budget slices for main-thread work. |
-| `src/lib/themes.ts` | 136 | 6,227 B | Theme catalogue (ids, labels, groups, legacy ids), applying a theme, and the theme-color meta. |
-| `src/lib/toc.ts` | 143 | 4,983 B | Table-of-contents heading tree construction. |
-| `src/lib/types.ts` | 252 | 5,431 B | Shared frontend IPC, document, rendering, workspace, and diagnostics types. |
-| `src/lib/updater.ts` | 226 | 7,661 B | Signed updater checks, retry-safe install lifecycle, readable notes, banner policy, and diagnostics. |
-| `src/lib/view-labels.ts` | 22 | 844 B | User-facing names of the Rendered / Raw / Split view modes (one place to rename Raw back to Source). |
-| `src/lib/view-mode.ts` | 79 | 2,516 B | Startup preference normalization, initial pane state, and active-mode visibility helpers. |
-| `src/lib/view-state.svelte.ts` | 77 | 3,430 B | Reactive view-mode state with persisted startup preference. |
-| `src/lib/visual-draft.ts` | 25 | 980 B | Visual draft state and bounded draft source patch helpers. |
-| `src/lib/visual-edit.ts` | 75 | 3,718 B | Simple rendered block edit classification and Markdown serialization. |
+| `src/lib/templates.ts` | 291 | 4,826 B | Starter documents for common uses. |
+| `src/lib/themes.ts` | 146 | 6,655 B | Theme catalogue (ids, labels, groups, legacy ids), applying a theme, and the theme-color meta. |
+| `src/lib/toc.ts` | 119 | 4,423 B | Table-of-contents heading tree construction. |
+| `src/lib/tour.ts` | 35 | 852 B | The sample document behind "See what a document can do". |
+| `src/lib/types.ts` | 273 | 5,995 B | Shared frontend IPC, document, rendering, workspace, and diagnostics types. |
+| `src/lib/updater.ts` | 226 | 7,653 B | Signed updater checks, retry-safe install lifecycle, readable notes, banner policy, and diagnostics. |
+| `src/lib/view-labels.ts` | 29 | 1,173 B | User-facing names of the Rendered / Raw / Split view modes (one place to rename Raw back to Source). |
+| `src/lib/view-mode.ts` | 35 | 1,152 B | Startup preference normalization, initial pane state, and active-mode visibility helpers. |
+| `src/lib/view-state.svelte.ts` | 69 | 3,073 B | Reactive view-mode state with persisted startup preference. |
 | `src/lib/visual-editor-contract.ts` | 75 | 2,086 B | Shared rendered-block capability vocabulary for editing, properties, movement, deletion, and source escape hatches. |
-| `src/lib/visual-structure.ts` | 365 | 15,338 B | Mapped heading/list/table structure editing patches. |
-| `src/lib/visual-text-transaction.ts` | 132 | 5,013 B | Source-preserving visible-text transactions for rendered Markdown editing. |
-| `src/lib/window-title.ts` | 15 | 740 B | Native window title text: "Document title — Markdown Desktop" with a leading bullet while unsaved. |
+| `src/lib/window-title.ts` | 15 | 732 B | Native window title text: "Document title — Deltos Slate" with a leading bullet while unsaved. |
 
 ### Native Rust core
 
@@ -972,42 +1123,92 @@ Rust owns filesystem, security, decoding, rendering, persistence, workspace inde
 
 | File | Lines | Bytes | Summary |
 | --- | ---: | ---: | --- |
-| `src-tauri/src/acceptance.rs` | 173 | 6,547 B | Native acceptance fixture setup and probe command boundary. |
+| `src-tauri/src/acceptance.rs` | 178 | 6,677 B | Native acceptance fixture setup and probe command boundary. |
 | `src-tauri/src/asset_ops.rs` | 498 | 17,707 B | Native local/remote asset validation and filesystem operations. |
 | `src-tauri/src/assistant.rs` | 1,000 | 33,371 B | Deferred assistant/provider boundary and local provider lifecycle types. |
-| `src-tauri/src/default_app.rs` | 447 | 14,755 B | Platform default-Markdown-application detection and registration helpers. |
+| `src-tauri/src/bundle_export.rs` | 481 | 17,390 B | TextPack and standalone web page export: embeds images and rewrites only their destinations. |
+| `src-tauri/src/cloud_folders.rs` | 261 | 8,740 B | Finds folders synced by cloud clients and recognises online-only files. |
+| `src-tauri/src/convert.rs` | 223 | 7,170 B | Pure entry for converting documents of other apps to Markdown and pictures. |
+| `src-tauri/src/convert/google.rs` | 496 | 18,219 B | Google links and stubs, and the allowlisted, bounded download. |
+| `src-tauri/src/convert/model.rs` | 1,049 | 35,381 B | Shared document blocks, the Markdown writer, and notes about losses. |
+| `src-tauri/src/convert/numfmt.rs` | 632 | 22,116 B | Spreadsheet number formats to displayed text. |
+| `src-tauri/src/convert/odf.rs` | 641 | 24,145 B | OpenDocument text, slides and sheets. |
+| `src-tauri/src/convert/package.rs` | 217 | 7,455 B | Bounded reading of zipped office files and their relationships. |
+| `src-tauri/src/convert/sheets.rs` | 671 | 23,362 B | Excel workbooks and CSV/TSV as bounded tables. |
+| `src-tauri/src/convert/slides.rs` | 385 | 13,476 B | PowerPoint presentations. |
+| `src-tauri/src/convert/tests.rs` | 250 | 10,007 B | Whole-file and hostile-input tests of the converters. |
+| `src-tauri/src/convert/text.rs` | 87 | 2,826 B | Text decoding, extensions and short file names. |
+| `src-tauri/src/convert/word.rs` | 824 | 29,099 B | Word documents. |
+| `src-tauri/src/convert/xml.rs` | 238 | 7,889 B | Small bounded XML tree; refuses a DOCTYPE. |
+| `src-tauri/src/convert_commands.rs` | 868 | 31,755 B | Import commands: staged conversions, saving, Google download, cleanup. |
+| `src-tauri/src/default_app.rs` | 456 | 14,814 B | Platform default-Markdown-application detection and registration helpers. |
 | `src-tauri/src/display_path.rs` | 68 | 2,131 B | Human-facing path text: strips Windows verbatim prefixes for UI and shell integrations. |
 | `src-tauri/src/document_lint.rs` | 41 | 1,657 B | Filesystem/reference linting independent from the expensive render path. |
-| `src-tauri/src/drag_open.rs` | 415 | 14,731 B | Drag-to-open: classifies dropped paths, sends the webview a path-free `drag-state`, and on drop issues one-use document/workspace grants (`drop-open`) while image drops keep the `asset-drop` flow. |
+| `src-tauri/src/document_preview.rs` | 251 | 7,797 B | Bounded title and first words of recent documents for the home screen. |
+| `src-tauri/src/document_tags.rs` | 141 | 4,834 B | Tags of a document, from its front matter and its text. |
+| `src-tauri/src/drag_open.rs` | 417 | 14,854 B | Drag-to-open: classifies dropped paths, sends the webview a path-free `drag-state`, and on drop issues one-use document/workspace grants (`drop-open`) while image drops keep the `asset-drop` flow. |
 | `src-tauri/src/github_host_oracle.rs` | 123 | 4,201 B | GitHub README compatibility fixture/oracle implementation. |
-| `src-tauri/src/lib.rs` | 339 | 13,963 B | Tauri builder, plugin order, menus, command registration, and app lifecycle. |
+| `src-tauri/src/legacy_data.rs` | 115 | 3,993 B | One-time copy of the data folder from before the app was renamed. |
+| `src-tauri/src/lib.rs` | 438 | 18,188 B | Tauri builder, plugin order, menus, command registration, and app lifecycle. |
+| `src-tauri/src/library_groups.rs` | 330 | 11,498 B | Document groups kept in .deltos/groups.json, including merging two copies. |
 | `src-tauri/src/main.rs` | 6 | 190 B | Native process entry point delegating to the Tauri library. |
-| `src-tauri/src/markdown.rs` | 2,140 | 83,046 B | Comrak rendering, sanitization, diagnostics, metadata, and render orchestration. |
-| `src-tauri/src/markdown_incremental.rs` | 844 | 30,169 B | Incremental Markdown block-cache invalidation and partial render planning. |
-| `src-tauri/src/markdown_source_map.rs` | 908 | 32,718 B | Source-map construction, byte ranges, mapped HTML metadata, and coordinate helpers. |
+| `src-tauri/src/markdown.rs` | 2,348 | 87,439 B | Comrak rendering, sanitization, diagnostics, metadata, and render orchestration. |
+| `src-tauri/src/markdown_incremental.rs` | 989 | 36,032 B | Incremental Markdown block-cache invalidation and partial render planning. |
+| `src-tauri/src/markdown_source_map.rs` | 912 | 32,990 B | Source-map construction, byte ranges, mapped HTML metadata, and coordinate helpers. |
 | `src-tauri/src/media_stream.rs` | 221 | 7,691 B | Document-owned opaque media grants and bounded native byte-range serving. |
-| `src-tauri/src/mobile_chrome.rs` | 150 | 5,169 B | Android system chrome bridge: validates the page background colour and forwards it to the SystemChrome plugin (bar icon contrast, window colour, splash theme). |
-| `src-tauri/src/mobile_files.rs` | 1,594 | 62,423 B | Android/iOS storage adapter: bounded import of picked URIs to private working copies, name sanitizing, Save As export and stale-import cleanup. |
-| `src-tauri/src/mobile_intents.rs` | 354 | 13,924 B | Android Open-with and Share intake: validates intent batches, imports through mobile_files and queues documents for the webview. |
-| `src-tauri/src/model.rs` | 240 | 6,376 B | Shared native data models serialized across IPC. |
-| `src-tauri/src/performance.rs` | 35 | 1,146 B | Opt-in native performance measurement commands. |
+| `src-tauri/src/mobile_chrome.rs` | 258 | 8,935 B | Android system chrome bridge: validates the page background colour and forwards it to the SystemChrome plugin (bar icon contrast, window colour, splash theme). |
+| `src-tauri/src/mobile_files.rs` | 2,033 | 80,263 B | Android/iOS storage adapter: bounded import of picked URIs to private working copies, name sanitizing, Save As export and stale-import cleanup. |
+| `src-tauri/src/mobile_intents.rs` | 412 | 16,429 B | Android Open-with and Share intake: validates intent batches, imports through mobile_files and queues documents for the webview. |
+| `src-tauri/src/mobile_library.rs` | 274 | 9,564 B | Phone documents folder, recoverable delete, share sheet files and printing. |
+| `src-tauri/src/model.rs` | 243 | 6,509 B | Shared native data models serialized across IPC. |
+| `src-tauri/src/performance.rs` | 35 | 1,142 B | Opt-in native performance measurement commands. |
 | `src-tauri/src/phase0_benchmark.rs` | 145 | 5,768 B | Native Phase 0 render/index benchmark harness. |
+| `src-tauri/src/places/backend.rs` | 568 | 19,903 B | The storage trait, plus retry and upload through a temporary name. |
+| `src-tauri/src/places/background.rs` | 231 | 8,392 B | Backups while the app is closed: which places are due, and the calls Android makes. |
+| `src-tauri/src/places/commands.rs` | 1,124 | 37,176 B | Commands to connect, trust, browse, save, run and restore places; sessions live in Rust. |
+| `src-tauri/src/places/engine.rs` | 1,349 | 46,310 B | Backup, two-way sync and restore: compares both sides with the base, asks before mass deletions. |
+| `src-tauri/src/places/folder.rs` | 223 | 7,481 B | Backend for local, mounted and cloud-synced folders. |
+| `src-tauri/src/places/ftp.rs` | 359 | 13,479 B | Backend for FTP and FTPS. |
+| `src-tauri/src/places/gdrive.rs` | 702 | 24,682 B | Backend for Google Drive. |
+| `src-tauri/src/places/google.rs` | 344 | 13,313 B | Signing in to Google: browser with PKCE on computers, Play services on Android. |
+| `src-tauri/src/places/host.rs` | 195 | 6,813 B | The app side of a run: write locks, unsaved documents, earlier versions and trash. |
+| `src-tauri/src/places/icloud.rs` | 131 | 4,342 B | Backend for the app folder in iCloud Drive (iPhone and iPad, never run). |
+| `src-tauri/src/places/manifest.rs` | 295 | 10,166 B | SQLite store of places, their base state and last result. |
+| `src-tauri/src/places/mod.rs` | 264 | 8,590 B | Places: backup and sync to user-owned storage; shared types and start-up. |
+| `src-tauri/src/places/path.rs` | 302 | 9,814 B | Relative paths from untrusted servers, and which files are included. |
+| `src-tauri/src/places/references.rs` | 128 | 4,505 B | Finds the pictures and media that documents use. |
+| `src-tauri/src/places/run.rs` | 327 | 10,116 B | One run of a place with or without the app window, its progress and its result. |
+| `src-tauri/src/places/scan.rs` | 308 | 10,332 B | Lists the documents folder with incremental hashes. |
+| `src-tauri/src/places/schedule.rs` | 291 | 10,119 B | Starts runs after changes and on app start while the app is open. |
+| `src-tauri/src/places/sftp.rs` | 453 | 16,406 B | Backend for SFTP with pinned host keys. |
+| `src-tauri/src/places/smb.rs` | 353 | 12,532 B | Backend for Windows shares and Samba (SMB 2 and 3). |
+| `src-tauri/src/places/test_drive.rs` | 252 | 9,277 B | A stand-in for the Google Drive API for the tests. |
+| `src-tauri/src/places/test_servers.rs` | 1,033 | 33,999 B | In-process WebDAV, FTP(S) and SFTP servers for the tests. |
+| `src-tauri/src/places/test_smb.rs` | 1,266 | 47,542 B | A small SMB server for the tests. |
+| `src-tauri/src/places/tests.rs` | 1,442 | 49,118 B | Engine and backend tests against the in-process servers. |
+| `src-tauri/src/places/tls.rs` | 172 | 6,002 B | Certificate checks with exact-fingerprint pinning. |
+| `src-tauri/src/places/vault.rs` | 483 | 16,642 B | Passwords and keys in the system password store or the Android Keystore. |
+| `src-tauri/src/places/webdav.rs` | 545 | 19,139 B | Backend for WebDAV, including Nextcloud address discovery. |
 | `src-tauri/src/reading_state.rs` | 512 | 17,285 B | Rust-owned bounded LRU of per-document reading position, folded sections, and last-opened time, with validated atomic persistence. |
 | `src-tauri/src/reference_validation.rs` | 119 | 4,415 B | Comrak proof of a shared reference definition before source-range editing. |
 | `src-tauri/src/remote_tls.rs` | 61 | 2,341 B | TLS root policy for outbound HTTPS clients: bundled webpki roots on Android (the platform verifier needs a JVM handle), platform defaults elsewhere. |
 | `src-tauri/src/render_frame.rs` | 1,126 | 43,165 B | Binary MDRF IPC frame encoder: raw HTML, packed sourcepos attributes, and the columnar varint source map returned by render commands. |
-| `src-tauri/src/security.rs` | 346 | 12,542 B | Canonical path, grant, URL, asset, SVG, and capability security boundary. |
-| `src-tauri/src/settings.rs` | 1,237 | 46,665 B | Rust-owned settings and recent-documents commands with fixed keys, schemas, size caps, and legacy-store migration. |
+| `src-tauri/src/security.rs` | 351 | 12,723 B | Canonical path, grant, URL, asset, SVG, and capability security boundary. |
+| `src-tauri/src/settings.rs` | 1,244 | 46,952 B | Rust-owned settings and recent-documents commands with fixed keys, schemas, size caps, and legacy-store migration. |
 | `src-tauri/src/source_format.rs` | 306 | 10,060 B | Encoding, BOM, line-ending, final-newline, and atomic source-format preservation. |
-| `src-tauri/src/store.rs` | 818 | 29,780 B | Save, conflict, watcher, atomic-write, lifecycle orchestration, and domain reexports. |
-| `src-tauri/src/store_assets.rs` | 1,128 | 39,724 B | Asset resolution, staging, safe copy/link, and consolidation commands. |
-| `src-tauri/src/store_documents.rs` | 804 | 26,879 B | Document open/read/render and document record/recovery helpers. |
-| `src-tauri/src/store_paths.rs` | 743 | 25,376 B | Native pickers, one-use path grants, and bounded import reads. |
-| `src-tauri/src/store_recovery.rs` | 474 | 17,186 B | Recovery snapshot save, list, restore, and discard lifecycle. |
-| `src-tauri/src/store_types.rs` | 442 | 14,902 B | Native shared state, identifiers, errors, grants, and initialization. |
-| `src-tauri/src/store_workspace.rs` | 925 | 34,773 B | Workspace open/refresh, indexing, search, scan depth, and tree commands. |
+| `src-tauri/src/store.rs` | 1,015 | 37,056 B | Save, conflict, watcher, atomic-write, lifecycle orchestration, and domain reexports. |
+| `src-tauri/src/store_assets.rs` | 1,141 | 40,155 B | Asset resolution, staging, safe copy/link, and consolidation commands. |
+| `src-tauri/src/store_documents.rs` | 821 | 27,703 B | Document open/read/render and document record/recovery helpers. |
+| `src-tauri/src/store_files.rs` | 871 | 31,589 B | Workspace create, rename, move, duplicate, trash and reveal, with link updates. |
+| `src-tauri/src/store_history.rs` | 330 | 11,027 B | Earlier versions: spaced snapshots per document, pruned by age and count, in app data. |
+| `src-tauri/src/store_library.rs` | 329 | 11,547 B | Library listing, text matching and group commands. |
+| `src-tauri/src/store_paths.rs` | 838 | 29,014 B | Native pickers, one-use path grants, and bounded import reads. |
+| `src-tauri/src/store_recovery.rs` | 491 | 17,933 B | Recovery snapshot save, list, restore, and discard lifecycle. |
+| `src-tauri/src/store_types.rs` | 448 | 15,075 B | Native shared state, identifiers, errors, grants, and initialization. |
+| `src-tauri/src/store_workspace.rs` | 929 | 34,927 B | Workspace open/refresh, indexing, search, scan depth, and tree commands. |
+| `src-tauri/src/textpack.rs` | 925 | 33,829 B | Bounded TextPack archive reading, private working copies and atomic pack writing. |
 | `src-tauri/src/watch.rs` | 94 | 3,521 B | Trailing-edge debouncer that coalesces filesystem watcher event bursts into one action. |
-| `src-tauri/src/workspace_scan.rs` | 1,033 | 38,460 B | Bounded workspace traversal and Markdown descendant tree construction. |
+| `src-tauri/src/workspace_scan.rs` | 1,100 | 40,973 B | Bounded workspace traversal and Markdown descendant tree construction. |
 
 ### Maintenance, build, and acceptance scripts
 
@@ -1017,83 +1218,91 @@ Use these scripts through the package commands documented in `README.md`; they a
 | --- | ---: | ---: | --- |
 | `scripts/accessibility_audit.mjs` | 236 | 10,072 B | Static accessibility and capability audit used by verification. |
 | `scripts/align-typescript.mjs` | 15 | 1,182 B | Keeps supported TypeScript package lines aligned with the Svelte toolchain. |
-| `scripts/android-icons.mjs` | 224 | 9,691 B | Renders the Android launcher, adaptive and splash artwork from the canonical icon.png into src-tauri/mobile-android/res (--check verifies it is current). |
-| `scripts/android-versions.mjs` | 358 | 17,269 B | Pins the Android Gradle, AGP, Kotlin and AndroidX versions and idempotently patches the generated Android project. |
-| `scripts/app_lifecycle_browser.mjs` | 74 | 5,865 B | Runs the real browser lifecycle fixture for recovery, shutdown, preview, and save failure flows. |
-| `scripts/architecture_inventory.mjs` | 600 | 54,850 B | Generates and checks this architecture file inventory from the current tree. |
-| `scripts/block_drag_browser.mjs` | 92 | 4,691 B | Runs an isolated headless Chromium mouse drag against the rendered block handle. |
-| `scripts/build_app.mjs` | 117 | 5,189 B | Stages platform-specific portable and installable application artifacts. |
+| `scripts/android-icons.mjs` | 244 | 11,203 B | Renders the Android launcher, adaptive and splash artwork from the canonical icon.png into src-tauri/mobile-android/res (--check verifies it is current). |
+| `scripts/android-versions.mjs` | 424 | 20,784 B | Pins the Android Gradle, AGP, Kotlin and AndroidX versions and idempotently patches the generated Android project. |
+| `scripts/app_lifecycle_browser.mjs` | 84 | 6,518 B | Runs the real browser lifecycle fixture for recovery, shutdown, preview, and save failure flows. |
+| `scripts/architecture_inventory.mjs` | 691 | 63,905 B | Generates and checks this architecture file inventory from the current tree. |
+| `scripts/build_app.mjs` | 117 | 5,185 B | Stages platform-specific portable and installable application artifacts. |
 | `scripts/build_optional_renderers.mjs` | 49 | 1,755 B | Builds Mermaid and other optional renderer assets outside the startup graph. |
-| `scripts/check-theme-contrast.mjs` | 259 | 11,357 B | WCAG 2.2 AA contrast gate over every theme in themes.css (AAA text for high-contrast themes). |
-| `scripts/check-theme-parity.mjs` | 200 | 11,444 B | Cross-checks theme ids, labels, tokens, pre-paint script, Rust validation, docs and bundled fonts. |
+| `scripts/check-theme-contrast.mjs` | 261 | 11,522 B | WCAG 2.2 AA contrast gate over every theme in themes.css (AAA text for high-contrast themes). |
+| `scripts/check-theme-parity.mjs` | 200 | 11,450 B | Cross-checks theme ids, labels, tokens, pre-paint script, Rust validation, docs and bundled fonts. |
+| `scripts/convert_browser.mjs` | 141 | 8,305 B | Gate for opening documents of other apps (pnpm smoke:convert) on desktop and phone sizes. |
+| `scripts/fidelity_browser.mjs` | 118 | 7,572 B | Checks how callouts, math, diagrams and tables look under the packaged style policy. |
+| `scripts/files_browser.mjs` | 95 | 5,101 B | File management gate (pnpm smoke:files): templates, rename, trash, export and cloud folders with simulated IPC. |
 | `scripts/fixtures/acceptance-video.webm.base64` | 1 | 833 B | Small checked-in media fixture used to exercise packaged local-video streaming. |
-| `scripts/fixtures/app-review.html` | 3 | 276 B | Vite-served application review fixture shell for lifecycle and accessibility evidence. |
-| `scripts/fixtures/app-review.ts` | 75 | 5,872 B | Simulated native bridge and real App shell fixture used by browser review gates. |
-| `scripts/fixtures/block-drag-fixture.ts` | 37 | 1,297 B | Mounts a small mapped MarkdownView fixture and records the source-safe move result. |
-| `scripts/fixtures/block-drag.html` | 17 | 520 B | Vite-served browser fixture page for real mouse-driven block-move verification. |
-| `scripts/fixtures/large-doc.html` | 3 | 283 B | Browser fixture page: the real application opening a pre-rendered MDRF frame for mount profiling. |
+| `scripts/fixtures/app-review.html` | 3 | 332 B | Vite-served application review fixture shell for lifecycle and accessibility evidence. |
+| `scripts/fixtures/app-review.ts` | 184 | 15,618 B | Simulated native bridge and real App shell fixture used by browser review gates. |
+| `scripts/fixtures/fidelity.html` | 12 | 367 B | Vite-served page for the rendering fidelity gate. |
+| `scripts/fixtures/fidelity.ts` | 31 | 1,887 B | Mounts MarkdownView and the diagram preview with renderer-shaped HTML for the fidelity gate. |
+| `scripts/fixtures/large-doc.html` | 3 | 279 B | Browser fixture page: the real application opening a pre-rendered MDRF frame for mount profiling. |
 | `scripts/fixtures/large-doc.ts` | 48 | 2,782 B | Simulated Tauri IPC serving a pre-rendered MDRF frame to the real application shell for mount profiling. |
 | `scripts/fixtures/media-privacy-fixture.ts` | 28 | 1,167 B | Mounts MarkdownView with toggleable remote media for the privacy browser gate. |
-| `scripts/fixtures/media-privacy.html` | 11 | 319 B | Vite-served page for the remote-media privacy browser gate. |
-| `scripts/fixtures/mermaid-visual.html` | 86 | 2,004 B | Vite-served visual fixture page for inspecting the Mermaid Markdown rendering path. |
+| `scripts/fixtures/media-privacy.html` | 11 | 315 B | Vite-served page for the remote-media privacy browser gate. |
+| `scripts/fixtures/mermaid-visual.html` | 86 | 2,000 B | Vite-served visual fixture page for inspecting the Mermaid Markdown rendering path. |
 | `scripts/fixtures/mermaid-visual.ts` | 41 | 1,816 B | Loads the Mermaid Markdown fixture through the production rich-content renderer and asserts visible native SVG labels. |
-| `scripts/fixtures/mobile-document-fixture.html` | 3 | 357 B | Browser entry page for the phone document-surface gate. |
-| `scripts/fixtures/mobile-document-fixture.ts` | 218 | 14,457 B | Simulated-IPC fixture for the phone document-surface gate (reading, welcome, find, edit handles). |
-| `scripts/fixtures/mobile-edit-fixture.html` | 3 | 350 B | Browser entry page for the phone editing gate. |
-| `scripts/fixtures/mobile-edit-fixture.ts` | 192 | 12,203 B | Simulated-IPC fixture for the phone editing gate (formatting bar, sheets, reader focus, media preview). |
-| `scripts/fixtures/mobile-landscape-fixture.html` | 3 | 355 B | Browser entry page for the phone-landscape layout gate. |
-| `scripts/fixtures/mobile-landscape-fixture.ts` | 103 | 8,516 B | Simulated-IPC fixture (document, image, recents, welcome mode) for the phone-landscape layout gate. |
-| `scripts/fixtures/mobile-portrait-fixture.html` | 3 | 355 B | Browser entry page for the phone-portrait layout gate. |
-| `scripts/fixtures/mobile-portrait-fixture.ts` | 178 | 11,855 B | Simulated-IPC fixture for the phone-portrait layout gate. |
-| `scripts/fixtures/reader-fixture.html` | 3 | 338 B | Browser entry page for the reader gate. |
-| `scripts/fixtures/reader-fixture.ts` | 278 | 18,070 B | Simulated-IPC fixture for the reader gate (long document, reading-state store, footnotes, links). |
-| `scripts/fixtures/split-fixture.html` | 3 | 283 B | Browser entry page for the Split view gate. |
+| `scripts/fixtures/mobile-document-fixture.html` | 3 | 353 B | Browser entry page for the phone document-surface gate. |
+| `scripts/fixtures/mobile-document-fixture.ts` | 274 | 18,900 B | Simulated-IPC fixture for the phone document-surface gate (reading, welcome, find, edit handles). |
+| `scripts/fixtures/mobile-edit-fixture.html` | 3 | 346 B | Browser entry page for the phone editing gate. |
+| `scripts/fixtures/mobile-edit-fixture.ts` | 200 | 12,831 B | Simulated-IPC fixture for the phone editing gate (formatting bar, sheets, reader focus, media preview). |
+| `scripts/fixtures/mobile-landscape-fixture.html` | 3 | 351 B | Browser entry page for the phone-landscape layout gate. |
+| `scripts/fixtures/mobile-landscape-fixture.ts` | 105 | 8,882 B | Simulated-IPC fixture (document, image, recents, welcome mode) for the phone-landscape layout gate. |
+| `scripts/fixtures/mobile-portrait-fixture.html` | 3 | 351 B | Browser entry page for the phone-portrait layout gate. |
+| `scripts/fixtures/mobile-portrait-fixture.ts` | 180 | 12,221 B | Simulated-IPC fixture for the phone-portrait layout gate. |
+| `scripts/fixtures/reader-fixture.html` | 3 | 334 B | Browser entry page for the reader gate. |
+| `scripts/fixtures/reader-fixture.ts` | 280 | 18,425 B | Simulated-IPC fixture for the reader gate (long document, reading-state store, footnotes, links). |
+| `scripts/fixtures/split-fixture.html` | 3 | 279 B | Browser entry page for the Split view gate. |
 | `scripts/fixtures/split-fixture.ts` | 66 | 4,089 B | Real-frame (Rust-rendered MDRF) fixture with simulated IPC and settings for the Split view gate. |
 | `scripts/fixtures/split-probe.ts` | 42 | 2,253 B | In-page pane-position probe (source lines through the app source-map code) shared by the Split and landscape gates. |
-| `scripts/full_upgrade.mjs` | 94 | 5,738 B | Runs the explicit reversible stable dependency/toolchain/CI upgrade workflow. |
+| `scripts/full_upgrade.mjs` | 94 | 5,726 B | Runs the explicit reversible stable dependency/toolchain/CI upgrade workflow. |
 | `scripts/generate_github_fixtures.mjs` | 12 | 416 B | Generates pinned GitHub README compatibility fixtures. |
 | `scripts/github_host_oracle.mjs` | 35 | 1,257 B | Runs the GitHub-host fixture/oracle verification command. |
-| `scripts/globals.d.ts` | 14 | 545 B | Ambient window globals read by browser acceptance scripts for script type-checking. |
-| `scripts/lib/browser.mjs` | 47 | 1,759 B | Shared Vite dev server plus headless Chromium harness for the browser gates, bound to a free port. |
-| `scripts/lib/mobile-shell-gate.mjs` | 428 | 41,003 B | Shared Playwright helpers for the phone shell gates (viewports, sheets, drawers, overflow metrics). |
+| `scripts/globals.d.ts` | 17 | 650 B | Ambient window globals read by browser acceptance scripts for script type-checking. |
+| `scripts/lib/browser.mjs` | 48 | 1,871 B | Shared Vite dev server plus headless Chromium harness for the browser gates, bound to a free port. |
+| `scripts/lib/mobile-shell-gate.mjs` | 452 | 42,770 B | Shared Playwright helpers for the phone shell gates (viewports, sheets, drawers, overflow metrics). |
 | `scripts/lib/process.mjs` | 54 | 2,454 B | Shared shell-free process spawning with validated Windows pnpm/npm shim handling. |
+| `scripts/lib/render-bridge.mjs` | 24 | 1,297 B | Runs the Rust renderer for browser gates, so fixtures show real rendered Markdown. |
 | `scripts/lib/split-sample.mjs` | 49 | 2,060 B | Deterministic Markdown sample (marks, links, footnotes, lists, table, code) for the Split view gate. |
-| `scripts/lib/target.mjs` | 49 | 1,967 B | Shared Rust target-triple parsing for build staging and native smoke checks. |
-| `scripts/lib/updater-manifest.mjs` | 254 | 12,489 B | Pure updater release verification: asset/manifest structure and minisign Ed25519 signature checks. |
+| `scripts/lib/target.mjs` | 49 | 1,959 B | Shared Rust target-triple parsing for build staging and native smoke checks. |
+| `scripts/lib/updater-manifest.mjs` | 254 | 12,485 B | Pure updater release verification: asset/manifest structure and minisign Ed25519 signature checks. |
+| `scripts/library_browser.mjs` | 157 | 9,237 B | Library screen gate with thousands of simulated documents. |
 | `scripts/lint-scripts.mjs` | 39 | 1,445 B | Syntax-checks every project script with node --check without adding a dependency. |
 | `scripts/measure_mount_tasks.mjs` | 306 | 19,561 B | Manual Chromium measurement of large-document open under CPU throttling: time to first block, completion, longest tasks, CPU-profile and trace attribution (not a gate). |
 | `scripts/measure_render_frame.mjs` | 135 | 6,566 B | Manual Chromium measurement of rendered-frame decode, mount, and heap cost against the JSON-era payload (not a gate). |
 | `scripts/media_privacy_browser.mjs` | 25 | 1,836 B | Real-browser initial-load and lazy-loading remote-media privacy regression gate. |
-| `scripts/mobile_document_browser.mjs` | 826 | 56,111 B | Playwright gate for the phone document surface: reading metrics, welcome, find bar, block handles and desktop invariance. |
-| `scripts/mobile_edit_browser.mjs` | 609 | 37,261 B | Playwright gate for the phone editing experience: docked formatting bar, command coverage, sheets, reader focus and media preview. |
-| `scripts/mobile_landscape_browser.mjs` | 479 | 32,756 B | Playwright gate for the phone-landscape shell: chrome sizes, Split, drawers, insets, rotation round trip and desktop invariance. |
-| `scripts/mobile_portrait_browser.mjs` | 470 | 28,248 B | Playwright gate for the phone-portrait shell: overflow, touch targets, single surface, drawers and desktop invariance. |
-| `scripts/native_smoke.mjs` | 86 | 5,349 B | Runs native command and packaged-runtime smoke checks. |
+| `scripts/mobile_document_browser.mjs` | 847 | 61,650 B | Playwright gate for the phone document surface: reading metrics, welcome, find bar, block handles and desktop invariance. |
+| `scripts/mobile_edit_browser.mjs` | 684 | 42,428 B | Playwright gate for the phone editing experience: docked formatting bar, command coverage, sheets, reader focus and media preview. |
+| `scripts/mobile_landscape_browser.mjs` | 531 | 38,358 B | Playwright gate for the phone-landscape shell: chrome sizes, Split, drawers, insets, rotation round trip and desktop invariance. |
+| `scripts/mobile_portrait_browser.mjs` | 456 | 27,482 B | Playwright gate for the phone-portrait shell: overflow, touch targets, single surface, drawers and desktop invariance. |
+| `scripts/native_smoke.mjs` | 86 | 5,341 B | Runs native command and packaged-runtime smoke checks. |
 | `scripts/normalize-workflow-comments.mjs` | 16 | 671 B | Normalizes workflow comments used by upgrade maintenance. |
-| `scripts/optional_renderer_smoke.mjs` | 110 | 4,185 B | Verifies optional renderer assets produce bounded SVG output. |
-| `scripts/packaged_acceptance.mjs` | 214 | 8,239 B | Launches the release binary and exercises real WebView acceptance flows. |
+| `scripts/optional_renderer_smoke.mjs` | 110 | 4,181 B | Verifies optional renderer assets produce bounded SVG output. |
+| `scripts/packaged_acceptance.mjs` | 214 | 8,136 B | Launches the release binary and exercises real WebView acceptance flows. |
 | `scripts/phase0_baseline.mjs` | 80 | 2,468 B | Runs Phase 0/1 frontend and native performance baseline probes. |
-| `scripts/purge_build_environment.mjs` | 210 | 8,000 B | Safely purges project build output and optionally rebuilds within existing ranges. |
-| `scripts/reader_browser.mjs` | 396 | 27,204 B | Reader gate: position memory, folds, scroll-spy, find, keys, and links at desktop and phone viewports. |
+| `scripts/phone_library_browser.mjs` | 272 | 17,572 B | Phone documents, sharing and printing gate (pnpm smoke:phone) with simulated IPC. |
+| `scripts/places_browser.mjs` | 183 | 11,340 B | Backup and sync gate: setting up, the result and removing, also above the keyboard. |
+| `scripts/purge_build_environment.mjs` | 210 | 7,984 B | Safely purges project build output and optionally rebuilds within existing ranges. |
+| `scripts/reader_browser.mjs` | 397 | 27,219 B | Reader gate: position memory, folds, scroll-spy, find, keys, and links at desktop and phone viewports. |
+| `scripts/readme_media.mjs` | 201 | 11,699 B | Takes the README and guide pictures from the real app with made-up documents (pnpm docs:media). |
 | `scripts/render_commit_benchmark.mjs` | 22 | 667 B | Runs the opt-in rendered DOM commit benchmark. |
 | `scripts/renderer_budget.mjs` | 89 | 3,858 B | Enforces explicit size budgets for embedded optional renderer assets and lazy chunks. |
 | `scripts/report-upgrade-limits.mjs` | 13 | 1,031 B | Reports unresolved upstream upgrade constraints and dependency limits. |
 | `scripts/selection_acceptance.mjs` | 54 | 1,609 B | Runs source/render selection contract acceptance suites. |
-| `scripts/split_browser.mjs` | 497 | 27,119 B | Split view gate (pnpm smoke:split): real mouse drags, two-way mirror, linked scroll accuracy, themes, CRLF. |
+| `scripts/split_browser.mjs` | 499 | 27,470 B | Split view gate (pnpm smoke:split): real mouse drags, two-way mirror, linked scroll accuracy, themes, CRLF. |
 | `scripts/sync-rust-minimum.mjs` | 11 | 812 B | Synchronizes the Rust manifest minimum with the selected stable toolchain. |
-| `scripts/uninstall_smoke.mjs` | 204 | 8,853 B | Verifies installer uninstall cleanup on supported package paths. |
+| `scripts/uninstall_smoke.mjs` | 223 | 9,931 B | Verifies installer uninstall cleanup on supported package paths. |
 | `scripts/update-pnpm.mjs` | 55 | 2,141 B | Updates the active pnpm installation and verifies the resolved stable command. |
 | `scripts/update-wcagate.mjs` | 40 | 1,431 B | Keeps WCAGate on github:imyourboyroy/WCAGate with no commit or tag pin so installs follow latest upstream. |
 | `scripts/updater_config_audit.mjs` | 141 | 8,664 B | Audits updater metadata, signatures, URLs, and release configuration. |
-| `scripts/upgrade-plan.mjs` | 104 | 4,510 B | Builds the reviewed dependency/toolchain upgrade plan. |
+| `scripts/upgrade-plan.mjs` | 104 | 4,506 B | Builds the reviewed dependency/toolchain upgrade plan. |
 | `scripts/upgrade-process.mjs` | 13 | 453 B | Executes one resumable upgrade process step. |
 | `scripts/upgrade-snapshot.mjs` | 56 | 2,714 B | Creates/restores project metadata snapshots for upgrade rollback. |
-| `scripts/verify-release-manifest.mjs` | 185 | 8,179 B | Verifies release assets and the draft or published updater latest.json, including minisign signatures, before and after publication. |
+| `scripts/verify-release-manifest.mjs` | 185 | 8,175 B | Verifies release assets and the draft or published updater latest.json, including minisign signatures, before and after publication. |
 | `scripts/verify-toolchains.mjs` | 16 | 1,001 B | Checks Node, pnpm, Rust, Cargo, and required toolchain compatibility. |
-| `scripts/verify_dependencies.mjs` | 48 | 2,069 B | Runs the project dependency, security, build, accessibility, and native gates. |
-| `scripts/visual_acceptance.mjs` | 77 | 2,479 B | Runs curated visual-editor unit/integration acceptance suites. |
+| `scripts/verify_dependencies.mjs` | 48 | 2,066 B | Runs the project dependency, security, build, accessibility, and native gates. |
+| `scripts/visual_acceptance.mjs` | 75 | 2,326 B | Runs curated visual-editor unit/integration acceptance suites. |
 | `scripts/wcag_browser.mjs` | 24 | 1,052 B | Starts the review fixture and runs the WCAGate browser evidence gate. |
 | `scripts/workflow-comments.mjs` | 5 | 235 B | Maintains stable comments and metadata in GitHub workflows. |
+| `scripts/writing_browser.mjs` | 520 | 28,637 B | Writing gate: types, presses Enter, pastes, undoes, saves and restores on the real writing page. |
 
 ### Tests and benchmarks
 
@@ -1102,123 +1311,132 @@ Test filenames map directly to the production contract they exercise. Benchmark 
 | File | Lines | Bytes | Summary |
 | --- | ---: | ---: | --- |
 | `scripts/accessibility_audit.test.mjs` | 56 | 2,229 B | Focused regression tests for accessibility audit. |
-| `scripts/android-versions.test.mjs` | 162 | 11,139 B | Focused regression tests for android versions. |
+| `scripts/android-versions.test.mjs` | 203 | 14,267 B | Focused regression tests for android versions. |
 | `scripts/architecture_inventory.test.mjs` | 86 | 3,767 B | Regression test for architecture inventory line-ending and local-file filtering behavior. |
 | `scripts/check-theme-contrast.test.mjs` | 115 | 5,287 B | Focused regression tests for check theme contrast. |
-| `scripts/check-theme-parity.test.mjs` | 110 | 5,302 B | Focused regression tests for check theme parity. |
+| `scripts/check-theme-parity.test.mjs` | 110 | 5,301 B | Focused regression tests for check theme parity. |
 | `scripts/lib/process.test.mjs` | 21 | 1,568 B | Focused regression tests for process. |
-| `scripts/lib/target.test.mjs` | 44 | 2,149 B | Focused regression tests for target. |
+| `scripts/lib/target.test.mjs` | 44 | 2,137 B | Focused regression tests for target. |
 | `scripts/lib/updater-manifest.test.mjs` | 152 | 8,051 B | Focused regression tests for updater manifest. |
 | `scripts/upgrade.test.mjs` | 126 | 7,948 B | Focused regression tests for upgrade. |
-| `src/App.test.ts` | 104 | 4,853 B | Focused regression tests for App. |
-| `src/components/AppMenuDrawer.test.ts` | 164 | 7,874 B | Focused regression tests for AppMenuDrawer. |
-| `src/components/AppToolbar.test.ts` | 113 | 7,886 B | Focused regression tests for AppToolbar. |
+| `src/App.test.ts` | 106 | 4,926 B | Focused regression tests for App. |
+| `src/components/AppMenuDrawer.test.ts` | 166 | 8,064 B | Focused regression tests for AppMenuDrawer. |
+| `src/components/AppToolbar.test.ts` | 107 | 7,406 B | Focused regression tests for AppToolbar. |
 | `src/components/BottomSheet.test.ts` | 29 | 1,213 B | Focused regression tests for BottomSheet. |
 | `src/components/CommandPalette.test.ts` | 71 | 3,839 B | Focused regression tests for CommandPalette. |
-| `src/components/ContextMenu.test.ts` | 106 | 4,020 B | Focused regression tests for ContextMenu. |
+| `src/components/ContextMenu.test.ts` | 106 | 4,007 B | Focused regression tests for ContextMenu. |
 | `src/components/Dialog.test.ts` | 93 | 4,276 B | Focused regression tests for Dialog. |
 | `src/components/DialogHeader.test.ts` | 22 | 1,122 B | Focused regression tests for DialogHeader. |
 | `src/components/DocumentLoading.test.ts` | 24 | 1,137 B | Focused regression tests for DocumentLoading. |
-| `src/components/DocumentSurface.test.ts` | 304 | 17,171 B | Focused regression tests for DocumentSurface. |
+| `src/components/DocumentSurface.test.ts` | 291 | 16,518 B | Focused regression tests for DocumentSurface. |
 | `src/components/DocumentSwitcherSheet.test.ts` | 63 | 2,714 B | Focused regression tests for DocumentSwitcherSheet. |
 | `src/components/DocumentTabs.test.ts` | 99 | 4,676 B | Focused regression tests for DocumentTabs. |
 | `src/components/DropOverlay.test.ts` | 25 | 1,223 B | Focused regression tests for DropOverlay. |
-| `src/components/EditorRibbon.test.ts` | 417 | 20,462 B | Focused regression tests for EditorRibbon. |
+| `src/components/EditorRibbon.test.ts` | 406 | 20,190 B | Focused regression tests for EditorRibbon. |
 | `src/components/EmptyState.test.ts` | 22 | 1,337 B | Focused regression tests for EmptyState. |
 | `src/components/ExternalLinkConfirm.test.ts` | 17 | 1,040 B | Focused regression tests for ExternalLinkConfirm. |
 | `src/components/FileTree.test.ts` | 108 | 5,480 B | Focused regression tests for FileTree. |
+| `src/components/HomeScreen.test.ts` | 45 | 2,486 B | Focused regression tests for HomeScreen. |
 | `src/components/InspectorSidebar.test.ts` | 124 | 5,244 B | Focused regression tests for InspectorSidebar. |
 | `src/components/MarkdownEditor.test.ts` | 45 | 2,929 B | Focused regression tests for MarkdownEditor. |
-| `src/components/MarkdownView.test.ts` | 2,163 | 78,933 B | Focused regression tests for MarkdownView. |
+| `src/components/MarkdownView.test.ts` | 515 | 18,946 B | Focused regression tests for MarkdownView. |
 | `src/components/MediaPreview.test.ts` | 103 | 5,151 B | Focused regression tests for MediaPreview. |
 | `src/components/OutlineList.test.ts` | 64 | 3,151 B | Focused regression tests for OutlineList. |
 | `src/components/OutlineSheet.test.ts` | 43 | 1,818 B | Focused regression tests for OutlineSheet. |
-| `src/components/QuickOpen.test.ts` | 93 | 4,588 B | Focused regression tests for QuickOpen. |
+| `src/components/PlacesPanel.test.ts` | 232 | 12,779 B | Focused regression tests for PlacesPanel. |
+| `src/components/QuickOpen.test.ts` | 116 | 5,997 B | Focused regression tests for QuickOpen. |
 | `src/components/ReaderFullscreenBar.test.ts` | 84 | 4,059 B | Focused regression tests for ReaderFullscreenBar. |
 | `src/components/ReaderShortcuts.test.ts` | 19 | 1,103 B | Focused regression tests for ReaderShortcuts. |
 | `src/components/ReadingQuickControls.test.ts` | 35 | 1,790 B | Focused regression tests for ReadingQuickControls. |
-| `src/components/RecentDocuments.test.ts` | 100 | 4,846 B | Focused regression tests for RecentDocuments. |
-| `src/components/SettingsModal.test.ts` | 162 | 8,178 B | Focused regression tests for SettingsModal. |
-| `src/components/Toast.test.ts` | 35 | 1,899 B | Focused regression tests for Toast. |
-| `src/components/WelcomeScreen.test.ts` | 37 | 2,212 B | Focused regression tests for WelcomeScreen. |
-| `src/components/WorkspaceSidebar.test.ts` | 113 | 6,130 B | Focused regression tests for WorkspaceSidebar. |
-| `src/lib/acceptance-bridge.test.ts` | 96 | 3,622 B | Focused regression tests for acceptance bridge. |
+| `src/components/RecentDocuments.test.ts` | 100 | 4,834 B | Focused regression tests for RecentDocuments. |
+| `src/components/SettingsModal.test.ts` | 162 | 8,174 B | Focused regression tests for SettingsModal. |
+| `src/components/Toast.test.ts` | 35 | 1,888 B | Focused regression tests for Toast. |
+| `src/components/WorkspaceSidebar.test.ts` | 112 | 6,035 B | Focused regression tests for WorkspaceSidebar. |
+| `src/lib/acceptance-bridge.test.ts` | 96 | 3,611 B | Focused regression tests for acceptance bridge. |
 | `src/lib/acceptance-selection.test.ts` | 53 | 2,241 B | Focused regression tests for acceptance selection. |
 | `src/lib/android-chrome.test.ts` | 73 | 3,106 B | Focused regression tests for android chrome. |
 | `src/lib/app-dialogs.svelte.test.ts` | 39 | 1,455 B | Focused regression tests for app dialogs.svelte. |
-| `src/lib/app-dom.test.ts` | 88 | 3,716 B | Focused regression tests for app dom. |
+| `src/lib/app-dom.test.ts` | 64 | 2,682 B | Focused regression tests for app dom. |
 | `src/lib/app-platform.test.ts` | 28 | 1,382 B | Focused regression tests for app platform. |
 | `src/lib/app-settings-native.test.ts` | 80 | 2,958 B | Focused regression tests for app settings native. |
 | `src/lib/app-settings.svelte.test.ts` | 101 | 4,855 B | Focused regression tests for app settings.svelte. |
 | `src/lib/app-settings.test.ts` | 53 | 1,841 B | Focused regression tests for app settings. |
 | `src/lib/app-startup.test.ts` | 215 | 9,437 B | Focused regression tests for app startup. |
-| `src/lib/app-updater.test.ts` | 172 | 7,086 B | Focused regression tests for app updater. |
-| `src/lib/app-utils.test.ts` | 38 | 1,790 B | Focused regression tests for app utils. |
+| `src/lib/app-updater.test.ts` | 162 | 6,654 B | Focused regression tests for app updater. |
+| `src/lib/app-utils.test.ts` | 52 | 2,538 B | Focused regression tests for app utils. |
 | `src/lib/asset-drop.test.ts` | 34 | 966 B | Focused regression tests for asset drop. |
 | `src/lib/asset-path.test.ts` | 28 | 1,214 B | Focused regression tests for asset path. |
 | `src/lib/assistant-settings.test.ts` | 22 | 776 B | Focused regression tests for assistant settings. |
-| `src/lib/back-guard.test.ts` | 106 | 3,833 B | Focused regression tests for back guard. |
+| `src/lib/autosave.test.ts` | 61 | 2,226 B | Focused regression tests for autosave. |
+| `src/lib/back-guard.test.ts` | 135 | 4,873 B | Focused regression tests for back guard. |
 | `src/lib/backlinks.test.ts` | 98 | 4,079 B | Focused regression tests for backlinks. |
 | `src/lib/block-move.test.ts` | 186 | 7,310 B | Focused regression tests for block move. |
 | `src/lib/block-selection.test.ts` | 30 | 1,445 B | Focused regression tests for block selection. |
 | `src/lib/browser-settings.test.ts` | 26 | 881 B | Focused regression tests for browser settings. |
+| `src/lib/caret-reveal.test.ts` | 19 | 735 B | Focused regression tests for caret reveal. |
+| `src/lib/code-highlight.test.ts` | 26 | 1,186 B | Focused regression tests for code highlight. |
 | `src/lib/command-registry.test.ts` | 110 | 5,377 B | Focused regression tests for command registry. |
 | `src/lib/compatibility.test.ts` | 27 | 1,442 B | Focused regression tests for compatibility. |
 | `src/lib/context-copy.test.ts` | 33 | 1,076 B | Focused regression tests for context copy. |
+| `src/lib/convert/flow.test.ts` | 139 | 7,455 B | Focused regression tests for flow. |
+| `src/lib/convert/html.test.ts` | 52 | 2,763 B | Focused regression tests for html. |
 | `src/lib/cooperative.test.ts` | 103 | 3,519 B | Focused regression tests for cooperative. |
-| `src/lib/csp-nonce.test.ts` | 13 | 495 B | Focused regression tests for csp nonce. |
-| `src/lib/deferred-metrics.test.ts` | 43 | 1,941 B | Focused regression tests for deferred metrics. |
-| `src/lib/details-edit.test.ts` | 34 | 1,632 B | Focused regression tests for details edit. |
+| `src/lib/csp-nonce.test.ts` | 24 | 1,097 B | Focused regression tests for csp nonce. |
+| `src/lib/data-fences.test.ts` | 46 | 2,661 B | Focused regression tests for data fences. |
+| `src/lib/deferred-metrics.test.ts` | 43 | 1,959 B | Focused regression tests for deferred metrics. |
 | `src/lib/dialog-stack.test.ts` | 89 | 3,077 B | Focused regression tests for dialog stack. |
 | `src/lib/document-diagnostics.test.ts` | 108 | 5,278 B | Focused regression tests for document diagnostics. |
-| `src/lib/document-loading-controller.test.ts` | 96 | 3,657 B | Focused regression tests for document loading controller. |
-| `src/lib/document-metrics.test.ts` | 52 | 1,684 B | Focused regression tests for document metrics. |
-| `src/lib/document-opener.test.ts` | 149 | 7,193 B | Focused regression tests for document opener. |
+| `src/lib/document-loading-controller.test.ts` | 108 | 4,161 B | Focused regression tests for document loading controller. |
+| `src/lib/document-metrics.test.ts` | 58 | 1,981 B | Focused regression tests for document metrics. |
+| `src/lib/document-opener.test.ts` | 139 | 6,681 B | Focused regression tests for document opener. |
 | `src/lib/document-recovery-controller.test.ts` | 36 | 1,898 B | Focused regression tests for document recovery controller. |
-| `src/lib/document-revision.test.ts` | 95 | 3,107 B | Focused regression tests for document revision. |
+| `src/lib/document-revision.test.ts` | 73 | 2,304 B | Focused regression tests for document revision. |
 | `src/lib/document-store.test.ts` | 97 | 3,365 B | Focused regression tests for document store. |
-| `src/lib/document-tab-revision.test.ts` | 129 | 4,121 B | Focused regression tests for document tab revision. |
+| `src/lib/document-tab-revision.test.ts` | 87 | 2,497 B | Focused regression tests for document tab revision. |
 | `src/lib/drop-state.test.ts` | 36 | 1,884 B | Focused regression tests for drop state. |
+| `src/lib/emoji-completion.test.ts` | 19 | 887 B | Focused regression tests for emoji completion. |
 | `src/lib/fence.test.ts` | 34 | 1,503 B | Focused regression tests for fence. |
+| `src/lib/file-actions.test.ts` | 155 | 9,455 B | Focused regression tests for file actions. |
 | `src/lib/find-state.test.ts` | 71 | 2,128 B | Focused regression tests for find state. |
 | `src/lib/find.test.ts` | 124 | 5,268 B | Focused regression tests for find. |
 | `src/lib/footnotes.test.ts` | 49 | 2,375 B | Focused regression tests for footnotes. |
-| `src/lib/formatting.test.ts` | 52 | 2,514 B | Focused regression tests for formatting. |
+| `src/lib/formatting.test.ts` | 83 | 4,303 B | Focused regression tests for formatting. |
 | `src/lib/heading-collapse.test.ts` | 113 | 4,736 B | Focused regression tests for heading collapse. |
+| `src/lib/html-export.test.ts` | 61 | 3,313 B | Focused regression tests for html export. |
 | `src/lib/html-sub-spans.test.ts` | 130 | 5,288 B | Focused regression tests for html sub spans. |
 | `src/lib/image-editor.test.ts` | 93 | 4,874 B | Focused regression tests for image editor. |
 | `src/lib/inert-media-html.test.ts` | 10 | 768 B | Focused regression tests for inert media html. |
+| `src/lib/insert-place.test.ts` | 35 | 2,050 B | Focused regression tests for insert place. |
 | `src/lib/inserts.test.ts` | 149 | 7,437 B | Focused regression tests for inserts. |
 | `src/lib/invoke-error.test.ts` | 49 | 1,470 B | Focused regression tests for invoke error. |
 | `src/lib/ipc.test.ts` | 103 | 4,728 B | Focused regression tests for ipc. |
 | `src/lib/keyed-list.test.ts` | 15 | 585 B | Focused regression tests for keyed list. |
 | `src/lib/large-document-mount.test.ts` | 461 | 18,389 B | Focused regression tests for large document mount. |
 | `src/lib/latest-task-queue.test.ts` | 46 | 1,840 B | Focused regression tests for latest task queue. |
-| `src/lib/layout-policy-status.test.ts` | 70 | 2,660 B | Tests that status echoes stay quiet, real messages become fresh, and the fresh marker expires. |
-| `src/lib/layout-policy.test.ts` | 79 | 4,252 B | Focused regression tests for layout policy. |
+| `src/lib/launch.test.ts` | 44 | 1,760 B | Focused regression tests for launch. |
+| `src/lib/layout-policy-status.test.ts` | 72 | 2,695 B | Tests that status echoes stay quiet, real messages become fresh, and the fresh marker expires. |
+| `src/lib/layout-policy.test.ts` | 77 | 4,009 B | Focused regression tests for layout policy. |
+| `src/lib/library-manager.test.ts` | 93 | 5,585 B | Focused regression tests for library manager. |
 | `src/lib/library.svelte.test.ts` | 74 | 3,669 B | Focused regression tests for library.svelte. |
-| `src/lib/library.test.ts` | 154 | 7,317 B | Focused regression tests for library. |
+| `src/lib/library.test.ts` | 164 | 7,878 B | Focused regression tests for library. |
 | `src/lib/line-ending-coords.codemirror.test.ts` | 35 | 1,282 B | Focused regression tests for line ending coords.codemirror. |
 | `src/lib/line-ending-coords.test.ts` | 123 | 5,324 B | Focused regression tests for line ending coords. |
 | `src/lib/link-editor.test.ts` | 46 | 2,083 B | Focused regression tests for link editor. |
+| `src/lib/live-editor.test.ts` | 148 | 6,811 B | Focused regression tests for live editor. |
+| `src/lib/long-press.test.ts` | 29 | 1,333 B | Focused regression tests for long press. |
 | `src/lib/markdown-profile.test.ts` | 19 | 1,105 B | Focused regression tests for markdown profile. |
 | `src/lib/markdown-tooltip.test.ts` | 21 | 1,062 B | Focused regression tests for markdown tooltip. |
-| `src/lib/markdown-view-attachments.test.ts` | 124 | 5,483 B | Focused regression tests for markdown view attachments. |
-| `src/lib/markdown-view-block-controls.test.ts` | 66 | 2,388 B | Focused regression tests for markdown view block controls. |
-| `src/lib/markdown-view-decoration.test.ts` | 53 | 2,163 B | Focused regression tests for markdown view decoration. |
-| `src/lib/markdown-view-dom-commit.benchmark.test.ts` | 72 | 2,638 B | Opt-in benchmark for markdown view dom commit. |
-| `src/lib/markdown-view-dom-commit.test.ts` | 103 | 4,295 B | Focused regression tests for markdown view dom commit. |
-| `src/lib/markdown-view-dom.test.ts` | 88 | 3,664 B | Focused regression tests for markdown view dom. |
-| `src/lib/markdown-view-insertion.test.ts` | 47 | 1,964 B | Focused regression tests for markdown view insertion. |
-| `src/lib/markdown-view-mermaid-theme.test.ts` | 85 | 3,691 B | Focused regression tests for markdown view mermaid theme. |
-| `src/lib/markdown-view-render.test.ts` | 72 | 2,982 B | Focused regression tests for markdown view render. |
-| `src/lib/markdown-view-rich-content.test.ts` | 58 | 2,478 B | Focused regression tests for markdown view rich content. |
-| `src/lib/markdown-view-visual-editing.test.ts` | 123 | 4,981 B | Focused regression tests for markdown view visual editing. |
+| `src/lib/markdown-view-attachments.test.ts` | 137 | 6,222 B | Focused regression tests for markdown view attachments. |
+| `src/lib/markdown-view-decoration.test.ts` | 53 | 2,131 B | Focused regression tests for markdown view decoration. |
+| `src/lib/markdown-view-dom.test.ts` | 24 | 890 B | Focused regression tests for markdown view dom. |
+| `src/lib/markdown-view-mermaid-theme.test.ts` | 85 | 3,679 B | Focused regression tests for markdown view mermaid theme. |
+| `src/lib/markdown-view-rich-content.test.ts` | 56 | 2,376 B | Focused regression tests for markdown view rich content. |
 | `src/lib/media-asset-cache.test.ts` | 32 | 1,898 B | Focused regression tests for media asset cache. |
 | `src/lib/media.test.ts` | 39 | 2,067 B | Focused regression tests for media. |
 | `src/lib/paste.test.ts` | 87 | 3,627 B | Focused regression tests for paste. |
-| `src/lib/phase0-performance.test.ts` | 127 | 4,561 B | Focused regression tests for phase0 performance. |
+| `src/lib/phase0-performance.test.ts` | 108 | 3,792 B | Focused regression tests for phase0 performance. |
 | `src/lib/phase0-selection-contract.test.ts` | 105 | 4,962 B | Focused regression tests for phase0 selection contract. |
+| `src/lib/places.test.ts` | 124 | 6,909 B | Focused regression tests for places. |
 | `src/lib/project-links.test.ts` | 11 | 571 B | Focused regression tests for project links. |
 | `src/lib/radio-group.test.ts` | 25 | 1,011 B | Focused regression tests for radio group. |
 | `src/lib/raw-view-position.test.ts` | 39 | 1,439 B | Focused regression tests for raw view position. |
@@ -1226,54 +1444,49 @@ Test filenames map directly to the production contract they exercise. Benchmark 
 | `src/lib/reader-session.test.ts` | 391 | 16,697 B | Focused regression tests for reader session. |
 | `src/lib/reader-state.test.ts` | 54 | 1,960 B | Focused regression tests for reader state. |
 | `src/lib/reading-metrics.test.ts` | 73 | 3,475 B | Focused regression tests for reading metrics. |
-| `src/lib/reading-position.test.ts` | 99 | 4,600 B | Focused regression tests for reading position. |
+| `src/lib/reading-position.test.ts` | 99 | 4,546 B | Focused regression tests for reading position. |
 | `src/lib/reading-prefs.test.ts` | 126 | 5,223 B | Focused regression tests for reading prefs. |
 | `src/lib/reading-store.test.ts` | 101 | 4,507 B | Focused regression tests for reading store. |
-| `src/lib/recent-documents.test.ts` | 79 | 4,001 B | Focused regression tests for recent documents. |
+| `src/lib/recent-documents.test.ts` | 91 | 4,665 B | Focused regression tests for recent documents. |
 | `src/lib/reference-editor.test.ts` | 87 | 3,913 B | Focused regression tests for reference editor. |
 | `src/lib/relative-time.test.ts` | 24 | 985 B | Focused regression tests for relative time. |
-| `src/lib/render-controller.test.ts` | 134 | 5,028 B | Focused regression tests for render controller. |
+| `src/lib/render-controller.test.ts` | 130 | 4,817 B | Focused regression tests for render controller. |
 | `src/lib/render-guard.test.ts` | 10 | 425 B | Focused regression tests for render guard. |
 | `src/lib/rendered-find.test.ts` | 97 | 4,102 B | Focused regression tests for rendered find. |
 | `src/lib/rendered-frame.test.ts` | 221 | 10,987 B | Focused regression tests for rendered frame. |
-| `src/lib/rendered-pane-contract.test.ts` | 21 | 870 B | Focused regression tests for rendered pane contract. |
 | `src/lib/rendered-snapshot-cache.test.ts` | 98 | 3,820 B | Focused regression tests for rendered snapshot cache. |
-| `src/lib/rich-visual-edit.test.ts` | 105 | 5,037 B | Focused regression tests for rich visual edit. |
 | `src/lib/safe-image.test.ts` | 42 | 1,691 B | Focused regression tests for safe image. |
 | `src/lib/selection-bridge.test.ts` | 74 | 2,427 B | Focused regression tests for selection bridge. |
 | `src/lib/selection-highlight.test.ts` | 51 | 2,338 B | Focused regression tests for selection highlight. |
 | `src/lib/shell-selection.test.ts` | 36 | 1,526 B | Focused regression tests for shell selection. |
 | `src/lib/slash.test.ts` | 113 | 5,833 B | Focused regression tests for slash. |
-| `src/lib/sliced-pipeline.test.ts` | 149 | 7,292 B | Focused regression tests for sliced pipeline. |
+| `src/lib/sliced-pipeline.test.ts` | 150 | 7,358 B | Focused regression tests for sliced pipeline. |
 | `src/lib/source-completions.test.ts` | 60 | 2,746 B | Focused regression tests for source completions. |
 | `src/lib/source-context.test.ts` | 57 | 2,700 B | Focused regression tests for source context. |
 | `src/lib/source-history.test.ts` | 54 | 2,718 B | Focused regression tests for source history. |
-| `src/lib/source-map.test.ts` | 521 | 25,495 B | Focused regression tests for source map. |
-| `src/lib/source-patch.test.ts` | 67 | 2,402 B | Focused regression tests for source patch. |
-| `src/lib/source-selection-index.test.ts` | 76 | 3,289 B | Focused regression tests for source selection index. |
-| `src/lib/source-sync.test.ts` | 62 | 2,000 B | Focused regression tests for source sync. |
+| `src/lib/source-map.test.ts` | 541 | 26,541 B | Focused regression tests for source map. |
+| `src/lib/source-patch.test.ts` | 96 | 3,092 B | Focused regression tests for source patch. |
+| `src/lib/source-selection-index.test.ts` | 94 | 4,259 B | Focused regression tests for source selection index. |
+| `src/lib/source-sync.test.ts` | 49 | 1,653 B | Focused regression tests for source sync. |
 | `src/lib/source-viewport.test.ts` | 33 | 1,201 B | Focused regression tests for source viewport. |
 | `src/lib/spellcheck.test.ts` | 27 | 917 B | Focused regression tests for spellcheck. |
 | `src/lib/split-link.svelte.test.ts` | 47 | 1,739 B | Focused regression tests for split link.svelte. |
 | `src/lib/split-scroll-link.test.ts` | 234 | 9,509 B | Focused tests for Split view linked scrolling (anchoring, ownership, echo, toggle, geometry changes). |
-| `src/lib/status-line.test.ts` | 50 | 1,889 B | Focused regression tests for status line. |
-| `src/lib/status-message.test.ts` | 30 | 1,564 B | Focused regression tests for status message. |
+| `src/lib/status-line.test.ts` | 50 | 1,829 B | Focused regression tests for status line. |
+| `src/lib/status-message.test.ts` | 30 | 1,565 B | Focused regression tests for status message. |
 | `src/lib/tab-history.test.ts` | 70 | 2,667 B | Focused regression tests for tab history. |
 | `src/lib/table-edit.test.ts` | 92 | 4,938 B | Focused regression tests for table edit. |
 | `src/lib/task-scheduler.test.ts` | 101 | 3,628 B | Focused regression tests for task scheduler. |
-| `src/lib/themes.test.ts` | 85 | 3,657 B | Focused regression tests for themes. |
-| `src/lib/toc.test.ts` | 33 | 1,646 B | Focused regression tests for toc. |
+| `src/lib/templates.test.ts` | 21 | 928 B | Focused regression tests for templates. |
+| `src/lib/themes.test.ts` | 85 | 3,653 B | Focused regression tests for themes. |
+| `src/lib/toc.test.ts` | 34 | 1,737 B | Focused regression tests for toc. |
 | `src/lib/types.test.ts` | 9 | 290 B | Focused regression tests for types. |
-| `src/lib/updater.test.ts` | 173 | 7,375 B | Focused regression tests for updater. |
-| `src/lib/view-labels.test.ts` | 10 | 445 B | Focused regression tests for view labels. |
-| `src/lib/view-mode.test.ts` | 72 | 2,677 B | Focused regression tests for view mode. |
-| `src/lib/view-state.test.ts` | 89 | 3,742 B | Focused regression tests for view state. |
-| `src/lib/visual-draft.test.ts` | 31 | 784 B | Focused regression tests for visual draft. |
-| `src/lib/visual-edit.test.ts` | 58 | 2,790 B | Focused regression tests for visual edit. |
+| `src/lib/updater.test.ts` | 173 | 7,367 B | Focused regression tests for updater. |
+| `src/lib/view-labels.test.ts` | 10 | 433 B | Focused regression tests for view labels. |
+| `src/lib/view-mode.test.ts` | 45 | 1,524 B | Focused regression tests for view mode. |
+| `src/lib/view-state.test.ts` | 80 | 3,454 B | Focused regression tests for view state. |
 | `src/lib/visual-editor-contract.test.ts` | 54 | 1,599 B | Focused regression tests for visual editor contract. |
-| `src/lib/visual-structure.test.ts` | 125 | 4,190 B | Focused regression tests for visual structure. |
-| `src/lib/visual-text-transaction.test.ts` | 72 | 2,227 B | Focused regression tests for visual text transaction. |
-| `src/lib/window-title.test.ts` | 22 | 881 B | Focused regression tests for window title. |
+| `src/lib/window-title.test.ts` | 22 | 869 B | Focused regression tests for window title. |
 
 ### Configuration, workflows, and project documents
 
@@ -1281,27 +1494,28 @@ These files define toolchains, dependency graphs, packaging, permissions, CI, an
 
 | File | Lines | Bytes | Summary |
 | --- | ---: | ---: | --- |
-| `.github/workflows/ci.yml` | 186 | 5,509 B | Quality, security, cross-platform build, and test automation. |
-| `.github/workflows/release.yml` | 459 | 22,092 B | Signed six-family release build, publication, and post-publication verification. |
+| `.github/workflows/ci.yml` | 195 | 6,022 B | Quality, security, cross-platform build, and test automation. |
+| `.github/workflows/release.yml` | 459 | 22,020 B | Signed six-family release build, publication, and post-publication verification. |
 | `.gitignore` | 85 | 1,061 B | Generated output, local credentials, runtime state, and continuity-file boundaries. |
-| `IMPLEMENTATION_STATUS.md` | 1,170 | 85,458 B | Current implementation checkpoint and evidence summary. |
-| `LICENSE` | 21 | 1,086 B | MIT license text. |
-| `README.md` | 246 | 21,843 B | Published user/developer guide for installation, usage, commands, releases, and limitations. |
-| `SECURITY.md` | 110 | 6,897 B | Security model, audit findings, upstream advisories, and unresolved platform boundaries. |
+| `DOCS.md` | 206 | 9,230 B | Guide for people who use the app: documents, writing, library, backup, phone, shortcuts. |
+| `IMPLEMENTATION_STATUS.md` | 1,204 | 87,559 B | Current implementation checkpoint and evidence summary. |
+| `LICENSE` | 21 | 1,082 B | MIT license text. |
+| `README.md` | 225 | 15,992 B | Published user/developer guide for installation, usage, commands, releases, and limitations. |
+| `SECURITY.md` | 125 | 7,808 B | Security model, audit findings, upstream advisories, and unresolved platform boundaries. |
 | `docs/PHASE-0-PERFORMANCE.md` | 137 | 6,049 B | Phase 0 performance matrix, baseline, budgets, and evidence limits. |
 | `docs/PHASE-1-PERFORMANCE.md` | 139 | 7,889 B | Phase 1 optimization results, deltas, and remaining packaged gates. |
-| `mobile_todo.md` | 105 | 6,304 B | Android/mobile product contract, workstreams, non-goals, and acceptance gates. |
-| `package.json` | 140 | 5,894 B | Frontend package metadata, dependency versions, and maintenance/build scripts. |
-| `pnpm-lock.yaml` | 4,154 | 137,071 B | Resolved JavaScript dependency graph. |
-| `pnpm-workspace.yaml` | 6 | 267 B | pnpm workspace and build-approval configuration. |
+| `mobile_todo.md` | 143 | 8,760 B | Android/mobile product contract, workstreams, non-goals, and acceptance gates. |
+| `package.json` | 149 | 6,438 B | Frontend package metadata, dependency versions, and maintenance/build scripts. |
+| `pnpm-lock.yaml` | 4,329 | 143,266 B | Resolved JavaScript dependency graph. |
+| `pnpm-workspace.yaml` | 9 | 466 B | pnpm workspace and build-approval configuration. |
 | `rust-toolchain.toml` | 6 | 235 B | Stable Rust channel and rustfmt/Clippy component selection. |
-| `src-tauri/Cargo.lock` | 5,675 | 136,753 B | Resolved Rust dependency graph. |
-| `src-tauri/Cargo.toml` | 114 | 4,111 B | Rust package metadata, compiler floor, Tauri dependencies, and native features. |
+| `src-tauri/Cargo.lock` | 7,390 | 174,934 B | Resolved Rust dependency graph. |
+| `src-tauri/Cargo.toml` | 159 | 6,520 B | Rust package metadata, compiler floor, Tauri dependencies, and native features. |
 | `src-tauri/capabilities/default.json` | 23 | 565 B | Explicit webview permissions and command capabilities. |
-| `src-tauri/tauri.conf.json` | 103 | 3,523 B | Default Tauri window, bundle, CSP, file association, and updater configuration. |
+| `src-tauri/tauri.conf.json` | 136 | 4,612 B | Default Tauri window, bundle, CSP, file association, and updater configuration. |
 | `src-tauri/tauri.release.conf.json` | 6 | 107 B | Release-only signing and updater overlay configuration. |
 | `tsconfig.json` | 24 | 697 B | TypeScript compiler configuration for Svelte and native-aligned types. |
-| `vite.config.ts` | 64 | 2,203 B | Vite/Rolldown entry, lazy chunk, alias, and production build configuration. |
+| `vite.config.ts` | 76 | 2,621 B | Vite/Rolldown entry, lazy chunk, alias, and production build configuration. |
 | `vitest.config.ts` | 29 | 949 B | Vitest environment, pooling, timeout, and test-discovery configuration. |
 
 ### Inventory maintenance

@@ -23,7 +23,7 @@ describe('Toast', () => {
 
   it('fades out and unmounts after the message settles, and dismisses on request', async () => {
     const onDismiss = vi.fn();
-    const view = render(Toast, { props: { message: 'Saved atomically', onDismiss } });
+    const view = render(Toast, { props: { message: 'Saved', onDismiss } });
     expect(view.container.querySelector('.toast')?.getAttribute('data-tone')).toBe('success');
     await fireEvent.click(screen.getByRole('button', { name: 'Dismiss message' }));
     expect(onDismiss).toHaveBeenCalledTimes(1);

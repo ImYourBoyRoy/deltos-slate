@@ -1,6 +1,8 @@
 export interface DocumentMetrics {
   lines: number;
   characters: number;
+  /** Runs of letters and digits; Markdown marks on their own are not words. */
+  words: number;
 }
 
 /**
@@ -11,11 +13,16 @@ export interface DocumentMetrics {
 export function documentMetrics(source: string): DocumentMetrics {
   let lines = 1;
   let characters = 0;
+  let words = 0;
+  let inWord = false;
   const length = source.length;
 
   for (let index = 0; index < length; index += 1) {
     const code = source.charCodeAt(index);
     characters += 1;
+    // Letters, digits and everything outside ASCII start a word; only white space ends one.
+    if (code <= 32 || code === 0xa0) inWord = false;
+    else if (!inWord && (code > 127 || (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122))) { inWord = true; words += 1; }
     if (code === 13) {
       lines += 1;
       if (index + 1 < length && source.charCodeAt(index + 1) === 10) {
@@ -32,7 +39,7 @@ export function documentMetrics(source: string): DocumentMetrics {
     }
   }
 
-  return { lines, characters };
+  return { lines, characters, words };
 }
 
 /** Below this size a full measurement is cheaper than scheduling one. */

@@ -6,6 +6,11 @@ export function statusIsSticky(message: string): boolean {
   return message === STATUS_READY || message.endsWith('…');
 }
 
+/** Long messages stay longer than `baseMs`, at a comfortable reading speed. */
+export function messageDuration(message: string, baseMs: number): number {
+  return Math.max(baseMs, message.length * 80);
+}
+
 /**
  * Status-bar message with automatic fall-back to "Ready". Assigning a message
  * starts its own timer, so no component effect is needed to settle feedback.
@@ -30,7 +35,7 @@ export class StatusLine {
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       if (this.#message === next) this.#message = STATUS_READY;
-    }, this.#resetMs);
+    }, messageDuration(next, this.#resetMs));
   }
 
   get ready(): boolean {

@@ -5,6 +5,7 @@ import {
   splitAllowedFor,
   type LayoutKind,
 } from './layout-policy';
+import { revealCaret } from './caret-reveal';
 import { watchStatusMessages } from './layout-policy-status';
 
 /**
@@ -50,12 +51,18 @@ export class LayoutState {
     const refreshKeyboard = () => {
       const root = target.document.documentElement;
       const inset = this.kind !== 'regular' && visual
-        ? keyboardInsetFor({ layoutHeight: target.innerHeight, visualHeight: visual.height, offsetTop: visual.offsetTop, scale: visual.scale })
+        ? keyboardInsetFor({ layoutHeight: target.innerHeight, visualHeight: visual.height, scale: visual.scale })
         : 0;
+      const changed = inset !== this.keyboardInset;
       this.keyboardInset = inset;
       if (inset > 0) {
         root.style.setProperty('--keyboard-inset', `${inset}px`);
         root.dataset.keyboard = 'open';
+        // The browser may have panned the whole app up to show the caret before the
+        // shell got shorter, which hides the app bar. scrollIntoView is what moves
+        // the visual viewport back; window.scrollTo does not.
+        if (visual && visual.offsetTop > 0) target.document.querySelector('.app-shell')?.scrollIntoView({ block: 'start', behavior: 'instant' });
+        if (changed) target.requestAnimationFrame(() => revealCaret(target.document));
       } else {
         root.style.removeProperty('--keyboard-inset');
         delete root.dataset.keyboard;

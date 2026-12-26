@@ -4,7 +4,6 @@ export type StartupViewPreference = 'remember' | ViewMode;
 
 export interface InitialViewState {
   mode: ViewMode;
-  sourceVisible: boolean;
   sourceEditorMounted: boolean;
 }
 
@@ -16,64 +15,21 @@ export function normalizeStartupViewPreference(value: string | null): StartupVie
   return value === 'remember' || isViewMode(value) ? value : 'remember';
 }
 
-/**
- * Resolve the launch layout independently from the layout switcher used during
- * a session. A fixed Rendered preference also overrides a remembered open
- * source drawer, while Remember restores the complete prior pane arrangement.
- */
+/** Resolve the launch layout independently from the switcher used during a session. */
 export function initialViewStateForPreference(
   preference: StartupViewPreference,
   lastUsedMode: string | null,
-  rememberedSourceVisible: boolean,
 ): InitialViewState {
   const mode = preference === 'remember'
     ? isViewMode(lastUsedMode) ? lastUsedMode : 'rendered'
     : preference;
-  const sourceVisible = preference === 'rendered' ? false : rememberedSourceVisible;
   return {
     mode,
-    sourceVisible,
-    sourceEditorMounted: mode !== 'rendered' || sourceVisible,
+    sourceEditorMounted: mode !== 'rendered',
   };
 }
 
-/**
- * The source drawer is independently collapsible while editing in Render.
- * Source and Split modes always keep the source pane visible.
- */
-export function sourceViewVisibleForState(
-  mode: ViewMode,
-  editing: boolean,
-  sourceVisible: boolean,
-): boolean {
-  return mode !== 'rendered' || (editing && sourceVisible);
-}
-
-/** Report the view the user can actually see, not only the persisted default. */
-export function effectiveViewModeForState(
-  mode: ViewMode,
-  editing: boolean,
-  sourceVisible: boolean,
-): ViewMode {
-  return mode === 'rendered' && sourceViewVisibleForState(mode, editing, sourceVisible)
-    ? 'split'
-    : mode;
-}
-
-/**
- * Compact (portrait phone) shells show exactly one document surface. The
- * persisted `mode` is left alone, so a remembered Split returns when the
- * device is rotated back to a layout that can hold two panes.
- *
- * - Source mode, or editing in Render with the source drawer open: Source.
- * - Render, and a remembered Split: Render.
- */
-export function compactSurfaceForState(
-  mode: ViewMode,
-  editing: boolean,
-  sourceVisible: boolean,
-): 'rendered' | 'source' {
-  if (mode === 'source') return 'source';
-  if (mode === 'rendered' && editing && sourceVisible) return 'source';
-  return 'rendered';
+/** A compact (portrait phone) shell shows one surface; a remembered Split returns on rotation. */
+export function compactSurfaceForState(mode: ViewMode): 'rendered' | 'source' {
+  return mode === 'source' ? 'source' : 'rendered';
 }

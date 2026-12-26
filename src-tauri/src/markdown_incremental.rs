@@ -53,7 +53,7 @@ struct TopLevelBlock<'a> {
 pub(crate) fn markdown_sanitizer() -> ammonia::Builder<'static> {
     let mut sanitizer = ammonia::Builder::default();
     sanitizer.add_tags([
-        "details", "summary", "ins", "sub", "sup", "video", "source", "iframe",
+        "details", "summary", "ins", "sub", "sup", "video", "source", "iframe", "picture",
     ]);
     sanitizer.add_tag_attributes("details", ["open"]);
     sanitizer.add_tag_attributes("img", ["width", "height", "align"]);
@@ -69,13 +69,34 @@ pub(crate) fn markdown_sanitizer() -> ammonia::Builder<'static> {
             "src",
         ],
     );
-    sanitizer.add_tag_attributes("source", ["src", "type"]);
+    // `<picture>` is how READMEs offer a dark and a light image. The preview
+    // picks one source and loads it through the native asset policy.
+    sanitizer.add_tag_attributes("source", ["src", "type", "srcset", "media"]);
+    sanitizer.add_tag_attributes("code", ["class"]);
+    // Task-list checkboxes, and nothing else an <input> can be: the filter
+    // below keeps only `type="checkbox"`, `sanitize_fragment` drops the rest,
+    // and `disabled` is always written so a document cannot ship a live control.
+    sanitizer.add_tags(["input"]);
+    sanitizer.add_tag_attributes("input", ["type", "checked"]);
+    sanitizer.set_tag_attribute_value("input", "disabled", "");
     // Provider embeds are enforced by Ammonia itself while it walks the parsed
     // DOM, not by scanning the raw markup. Every iframe attribute is judged on
     // its parsed name and value, so tricks such as `data-src=`, duplicate
     // attributes, odd quoting, or `>` inside a value cannot sneak a frame
     // through.
     sanitizer.attribute_filter(|element, attribute, value| {
+        if element == "code" && attribute == "class" {
+            return code_language_class(value).map(Cow::Borrowed);
+        }
+        if element == "input" {
+            return match attribute {
+                "type" => value
+                    .eq_ignore_ascii_case("checkbox")
+                    .then_some(Cow::Borrowed("checkbox")),
+                "checked" | "disabled" => Some(Cow::Borrowed("")),
+                _ => None,
+            };
+        }
         if element != "iframe" {
             return Some(Cow::Borrowed(value));
         }
@@ -116,16 +137,73 @@ pub(crate) fn markdown_sanitizer() -> ammonia::Builder<'static> {
             ],
         )
         .add_allowed_classes("p", ["markdown-alert-title"]);
-    sanitizer.add_allowed_classes(
-        "code",
-        [
-            "language-mermaid",
-            "language-dot",
-            "language-graphviz",
-            "language-math",
-        ],
-    );
     sanitizer
+}
+
+/// The fence language is the only class a code element may carry.
+fn code_language_class(value: &str) -> Option<&str> {
+    value.split_ascii_whitespace().find(|class| {
+        class.strip_prefix("language-").is_some_and(|language| {
+            (1..=40).contains(&language.len())
+                && language.chars().all(|ch| {
+                    ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '+' | '#' | '.')
+                })
+        })
+    })
+}
+
+/// A top-level `key: value` line of YAML front matter.
+pub(crate) fn front_matter_entry(line: &str) -> Option<(&str, &str)> {
+    let (key, value) = line.split_once(':')?;
+    let key = key.trim_matches(['"', '\'']);
+    (!key.is_empty()
+        && !key.starts_with([' ', '\t', '-', '{', '['])
+        && key
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | ' ' | '@' | '$'))
+        && (value.is_empty() || value.starts_with([' ', '\t'])))
+    .then(|| (key, value.trim()))
+}
+
+/// Front matter the way GitHub shows it: one column per top-level key. Nested
+/// values are joined as text; this is a view, the YAML itself stays in Source.
+fn front_matter_table(raw: &str, position: comrak::nodes::Sourcepos) -> String {
+    let mut entries: Vec<(&str, Vec<&str>)> = Vec::new();
+    for line in raw.lines().map(str::trim_end) {
+        if line == "---" || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = front_matter_entry(line) {
+            let value = value.trim_matches(['"', '\'']);
+            let block = matches!(value, "" | "|" | ">" | "|-" | ">-");
+            entries.push((key, if block { vec![] } else { vec![value] }));
+        } else if let Some((_, values)) = entries.last_mut() {
+            let item = line.trim_start();
+            values.push(
+                item.strip_prefix("- ")
+                    .unwrap_or(item)
+                    .trim_matches(['"', '\'']),
+            );
+        }
+    }
+    if entries.is_empty() {
+        return String::new();
+    }
+    let mut head = String::new();
+    let mut body = String::new();
+    for (key, values) in &entries {
+        head.push_str(&format!(
+            "<th scope=\"col\">{}</th>",
+            escaped_html_text(key)
+        ));
+        body.push_str(&format!(
+            "<td>{}</td>",
+            escaped_html_text(&values.join(", "))
+        ));
+    }
+    format!(
+        "<table class=\"front-matter\" data-sourcepos=\"{position}\" aria-label=\"Front matter\"><thead><tr>{head}</tr></thead><tbody><tr>{body}</tr></tbody></table>\n"
+    )
 }
 
 /// Sandbox applied to every surviving iframe. Provider players need script
@@ -181,9 +259,34 @@ fn constrained_iframe_allow(value: &str) -> Option<String> {
     (!kept.is_empty()).then(|| kept.join("; "))
 }
 
-/// Sanitize and then drop every iframe that lost its `src` to the filter.
+/// Sanitize, then drop every iframe that lost its `src` to the filter and
+/// every input that is not a checkbox.
 fn sanitize_fragment(sanitizer: &ammonia::Builder<'static>, raw: &str) -> String {
-    drop_srcless_iframes(&sanitizer.clean(raw).to_string())
+    drop_other_inputs(drop_srcless_iframes(&sanitizer.clean(raw).to_string()))
+}
+
+/// The filter leaves an `<input>` only constant attribute values, so the first
+/// `>` always ends the tag.
+fn drop_other_inputs(clean: String) -> String {
+    if !clean.contains("<input") {
+        return clean;
+    }
+    let mut output = String::with_capacity(clean.len());
+    let mut rest = clean.as_str();
+    while let Some(start) = rest.find("<input") {
+        output.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let Some(end) = rest.find('>') else {
+            return output;
+        };
+        let tag = &rest[..=end];
+        if tag.contains(" type=\"checkbox\"") {
+            output.push_str(tag);
+        }
+        rest = &rest[end + 1..];
+    }
+    output.push_str(rest);
+    output
 }
 
 /// Post-process Ammonia's canonical serialisation: every attribute is written
@@ -405,6 +508,11 @@ fn format_and_sanitize_block<'a>(
     options: &Options,
     sanitizer: &mut ammonia::Builder<'static>,
 ) -> String {
+    let data = node.data.borrow();
+    if let NodeValue::FrontMatter(raw) = &data.value {
+        return front_matter_table(raw, data.sourcepos);
+    }
+    drop(data);
     let mut raw = String::new();
     comrak::format_html(node, options, &mut raw).expect("writing to String cannot fail");
     sanitize_fragment(sanitizer, &raw)
@@ -480,7 +588,13 @@ fn full_document_html<'a>(
     let mut raw_html = String::new();
     comrak::format_html(root, options, &mut raw_html).expect("writing to String cannot fail");
     let sanitizer = markdown_sanitizer();
-    let html = sanitize_fragment(&sanitizer, &raw_html);
+    let mut html = sanitize_fragment(&sanitizer, &raw_html);
+    if let Some(node) = root.first_child() {
+        let data = node.data.borrow();
+        if let NodeValue::FrontMatter(raw) = &data.value {
+            html.insert_str(0, &front_matter_table(raw, data.sourcepos));
+        }
+    }
     (
         html,
         BlockRenderCache {
@@ -840,5 +954,36 @@ mod tests {
             assemble_html(&source, root, &options, None, "github", "githubReadme");
         assert_eq!(strategy, RenderStrategy::Full);
         assert!(cache.fragments.is_empty());
+    }
+
+    #[test]
+    fn task_checkboxes_survive_and_no_other_input_does() {
+        let html = crate::markdown::render("- [ ] Open\n- [x] Done\n", "github").html;
+        assert_eq!(
+            html.matches("<input type=\"checkbox\"").count(),
+            2,
+            "{html}"
+        );
+        assert_eq!(html.matches("checked=\"\"").count(), 1, "{html}");
+        assert_eq!(html.matches("disabled=\"\"").count(), 2, "{html}");
+
+        let hostile = crate::markdown::render(
+            "<input type=\"text\" name=\"card\">\n\n<input>\n\n<input type=\"CHECKBOX\" title=\"a>b\" onclick=\"x()\" autofocus formaction=\"https://e.test\">\n\n![<input type=text>](a.png)\n",
+            "github",
+        )
+        .html;
+        assert_eq!(hostile.matches("<input").count(), 1, "{hostile}");
+        assert!(hostile.contains("type=\"checkbox\""), "{hostile}");
+        for banned in [
+            "type=\"text\"",
+            "card",
+            "onclick",
+            "autofocus",
+            "formaction",
+            "title=",
+        ] {
+            assert!(!hostile.contains(banned), "{banned}: {hostile}");
+        }
+        assert!(hostile.contains("<img"), "{hostile}");
     }
 }

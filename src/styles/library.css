@@ -30,6 +30,7 @@ dialog.app-dialog.quick-open[open] { display: flex; flex-direction: column; anim
   .quick-open-copy { display: grid; flex: 1 1 auto; min-width: 0; gap: 1px; text-align: start; }
   .quick-open-name { overflow: hidden; color: var(--text); font-size: .875rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
   .quick-open-detail { overflow: hidden; color: var(--muted); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
+  .quick-open-group { display: block; padding: 10px 12px 4px; color: var(--muted); font-size: .75rem; font-weight: 600; }
   .quick-open-kind { flex: none; color: var(--muted); font-size: .75rem; }
   /* The matched characters are bold and underlined, so they never rely on colour alone. */
   .quick-open-hit { background: transparent; color: var(--heading); font-weight: 700; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 2px; }
@@ -38,7 +39,7 @@ dialog.app-dialog.quick-open[open] { display: flex; flex-direction: column; anim
   :root[data-layout='short'] .palette-list .quick-open-option { min-height: 52px; }
 
   /* ---------- Pin star on file-tree rows (a pointer shortcut; Alt+P is the keyboard route) ---------- */
-  .tree-row .pin-toggle {
+  .tree-row :is(.pin-toggle, .row-more) {
     display: grid;
     flex: none;
     place-items: center;
@@ -50,18 +51,19 @@ dialog.app-dialog.quick-open[open] { display: flex; flex-direction: column; anim
     opacity: 0;
     cursor: pointer;
   }
-  .tree-row:hover .pin-toggle,
-  .tree-row:focus-visible .pin-toggle,
+  .tree-row .pin-toggle + .row-more { margin-inline-start: 0; }
+  .tree-row:hover :is(.pin-toggle, .row-more),
+  .tree-row:focus-visible :is(.pin-toggle, .row-more),
   .tree-row .pin-toggle.pinned { opacity: 1; }
-  .tree-row .pin-toggle:hover { color: var(--text); background: var(--hover); }
+  .tree-row :is(.pin-toggle, .row-more):hover { color: var(--text); background: var(--hover); }
   .tree-row .pin-toggle.pinned { color: var(--accent-strong); }
   .tree-row .pin-toggle.pinned svg { fill: currentColor; }
   @media (hover: none) {
-    .tree-row .pin-toggle { opacity: .55; }
+    .tree-row :is(.pin-toggle, .row-more) { opacity: .55; }
     .tree-row .pin-toggle.pinned { opacity: 1; }
   }
-  :root[data-layout='compact'] .tree-row .pin-toggle,
-  :root[data-layout='short'] .tree-row .pin-toggle { width: 44px; height: 44px; margin-block: -10px; margin-inline-end: -8px; }
+  :root[data-layout='compact'] .tree-row :is(.pin-toggle, .row-more),
+  :root[data-layout='short'] .tree-row :is(.pin-toggle, .row-more) { width: 44px; height: 44px; margin-block: -10px; margin-inline-end: -8px; }
 
   /* ---------- Sort menu ---------- */
   .sort-menu-wrap { position: relative; display: inline-flex; }

@@ -91,7 +91,10 @@ pub async fn open_workspace(
         prune_workspaces(&mut state);
     }
     let info = scan_and_record_tree(state.inner(), root.clone(), id.clone(), depth).await?;
-    crate::settings::remember_workspace(&app, &root).await;
+    // A phone always opens its own documents; there is no choice to remember.
+    if cfg!(desktop) {
+        crate::settings::remember_workspace(&app, &root).await;
+    }
     queue_workspace_index(&app, state.inner(), &id)?;
     // Live refresh is an enhancement: when the OS cannot watch the folder
     // (inotify limits, network volumes) the workspace still opens, and the
@@ -151,7 +154,7 @@ pub async fn pin_workspace_document(
 ) -> Result<Vec<crate::settings::PinnedEntry>, CommandError> {
     let workspace = workspace_record(&state, &workspace_id)?;
     let path = security::safe_child(&workspace.root, &relative_path)?;
-    if !security::is_markdown(&path) {
+    if !security::is_document(&path) {
         return Err(CommandError::Message(
             "Only Markdown documents can be pinned.".into(),
         ));
@@ -210,7 +213,7 @@ fn watch_workspace(
                     event.kind,
                     EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)
                 ) && event.paths.iter().any(|path| {
-                    (security::is_markdown(path) || path.extension().is_none())
+                    (security::is_document(path) || path.extension().is_none())
                         && !path_is_ignored(&watched_root, path)
                 }) =>
             {
@@ -475,7 +478,7 @@ fn read_connections() -> &'static Mutex<HashMap<PathBuf, Connection>> {
 /// Run `work` on a cached read connection to the index. The connection is
 /// reused across queries (with cached prepared statements) and discarded if
 /// the query fails, so a rebuilt or missing index is reopened next time.
-fn with_read_connection<T>(
+pub(crate) fn with_read_connection<T>(
     db_path: &Path,
     work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
 ) -> Option<T> {
@@ -822,6 +825,7 @@ pub(crate) fn scan_workspace_tree(
     let truncated =
         count >= MAX_TREE_NODES || warnings.iter().any(|warning| warning.kind == "truncated");
     let info = WorkspaceInfo {
+        library: cfg!(mobile),
         id: id.to_owned(),
         name: root
             .file_name()

@@ -1,14 +1,12 @@
 /**
  * Every place where the application shell must read child DOM state.
  *
- * MarkdownView owns the rendered DOM, but the shell has to know whether a
- * visual block is dirty, which element a map id belongs to, and where the pane
+ * MarkdownView owns the rendered DOM, but the shell has to know which
+ * element a map id belongs to, and where the pane
  * roots are. Keeping the selectors in one module means a future exported
  * component method can replace them in one place.
  */
 
-export const VISUAL_EDITOR_SELECTOR = '[data-visual-editable="true"], [data-insertion-zone="true"]';
-export const VISUAL_DIRTY_SELECTOR = '[data-visual-dirty="true"]';
 export const MAP_ID_SELECTOR = '[data-map-id]';
 
 /** Escape a value for use inside a double-quoted CSS attribute selector. */
@@ -45,47 +43,6 @@ export function mappedElementAtPoint(pane: HTMLElement | null, x: number, y: num
   if (!pane) return null;
   const element = document.elementFromPoint(x, y)?.closest<HTMLElement>(MAP_ID_SELECTOR) ?? null;
   return element && pane.contains(element) ? element : null;
-}
-
-export function visualEditorFor(element: Element | null): HTMLElement | null {
-  return element?.closest<HTMLElement>(VISUAL_EDITOR_SELECTOR) ?? null;
-}
-
-/** The focused visual editor inside the rendered pane, if any. */
-export function focusedVisualEditor(): HTMLElement | null {
-  const focused = document.activeElement;
-  if (!(focused instanceof HTMLElement)) return null;
-  const editor = visualEditorFor(focused);
-  return editor && renderedPaneElement()?.contains(editor) ? editor : null;
-}
-
-export function visualEditorIsFocused(): boolean {
-  return visualEditorFor(document.activeElement) !== null;
-}
-
-export function visualEditorIsComposing(editor: HTMLElement | null | undefined): boolean {
-  return editor?.dataset.visualComposing === 'true';
-}
-
-/** First visual block with uncommitted DOM text (preferring the focused one). */
-export function pendingVisualEditor(): HTMLElement | null {
-  const focused = focusedVisualEditor();
-  if (focused?.dataset.visualDirty === 'true') return focused;
-  return renderedPaneElement()?.querySelector<HTMLElement>(VISUAL_DIRTY_SELECTOR) ?? null;
-}
-
-export function hasPendingVisualEdit(): boolean {
-  return renderedPaneElement()?.querySelector(VISUAL_DIRTY_SELECTOR) != null;
-}
-
-/**
- * Commit a dirty contentEditable block by blurring it. This is the contract
- * MarkdownView exposes today (`blur` commits the source-range patch); an
- * exported `flushPendingEdit()` component method would replace this.
- */
-export function blurVisualEditor(editor: HTMLElement): void {
-  if (document.activeElement !== editor) editor.focus();
-  editor.blur();
 }
 
 export function headingElements(pane: ParentNode | null): HTMLElement[] {

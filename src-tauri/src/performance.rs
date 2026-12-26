@@ -29,7 +29,7 @@ pub fn record(
         .map(|value| value.to_string())
         .unwrap_or_else(|| "null".to_owned());
     eprintln!(
-        "[markdown-desktop-perf] operation={operation} duration_ms={:.3} source_bytes={source_bytes} output_bytes={output} mapped_spans={spans}",
+        "[deltos-slate-perf] operation={operation} duration_ms={:.3} source_bytes={source_bytes} output_bytes={output} mapped_spans={spans}",
         duration.as_secs_f64() * 1_000.0,
     );
 }

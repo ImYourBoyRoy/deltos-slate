@@ -293,7 +293,6 @@
   :root:is([data-layout='compact'], [data-layout='short']) .sidebar-heading { align-items: center; min-height: 44px; padding-block: 4px; }
   :root:is([data-layout='compact'], [data-layout='short']) .sidebar-heading > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :root:is([data-layout='compact'], [data-layout='short']) .sidebar-heading .heading-actions { margin-inline-start: auto; }
-  :root:is([data-layout='compact'], [data-layout='short']) .sidebar-heading .depth-control { display: none; }
   :root:is([data-layout='compact'], [data-layout='short']) .sidebar-heading button {
     display: grid;
     place-items: center;

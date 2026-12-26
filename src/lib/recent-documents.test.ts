@@ -6,6 +6,7 @@ import {
   recentDocumentDirectory,
   recentDocumentName,
   recentDocumentSummary,
+  relocateRecentDocuments,
   removeRecentDocumentPath,
   rememberRecentDocument,
 } from './recent-documents';
@@ -48,7 +49,7 @@ describe('recent Markdown documents', () => {
 
   it('recognises private mobile import copies on every platform separator', () => {
     const id = '0123456789abcdef0123456789abcdef';
-    expect(isPrivateImportPath(`/data/data/com.markdownnative.desktop/imports/${id}/Notes.md`)).toBe(true);
+    expect(isPrivateImportPath(`/data/data/com.deltos.slate/imports/${id}/Notes.md`)).toBe(true);
     expect(isPrivateImportPath(`C:\\Users\\me\\AppData\\Local\\app\\imports\\${id}\\Notes.md`)).toBe(true);
     expect(isPrivateImportPath(`imports/${id}/Notes.md`)).toBe(true);
     expect(isPrivateImportPath(`/data/data/app/imports/${id}`)).toBe(false);
@@ -61,10 +62,10 @@ describe('recent Markdown documents', () => {
 
   it('summarises recents without exposing a raw path', () => {
     const id = 'fedcba9876543210fedcba9876543210';
-    expect(recentDocumentSummary(`/data/data/com.markdownnative.desktop/imports/${id}/Trip plan.md`))
-      .toEqual({ name: 'Trip plan', detail: 'Imported copy' });
+    expect(recentDocumentSummary(`/data/data/com.deltos.slate/imports/${id}/Trip plan.md`))
+      .toEqual({ name: 'Trip plan', detail: 'Opened file' });
     expect(recentDocumentSummary(`/data/data/app/imports/${id}/Imported document.md`))
-      .toEqual({ name: 'Imported document', detail: 'Imported copy' });
+      .toEqual({ name: 'Imported document', detail: 'Opened file' });
     expect(recentDocumentSummary('C:\\Docs\\Project\\README.md', 0))
       .toEqual({ name: 'README', detail: 'Project' });
     expect(recentDocumentSummary('/home/roy/notes.final.md'))
@@ -75,5 +76,16 @@ describe('recent Markdown documents', () => {
     expect(recentDocumentSummary('.md')).toEqual({ name: '.md', detail: '' });
     // Literal percent signs in real file names are not URL-decoded.
     expect(recentDocumentSummary('/home/me/a%20b.md').name).toBe('a%20b');
+  });
+});
+
+describe('relocateRecentDocuments', () => {
+  const recent = ['/docs/a.slate', '/docs/plans/b.md', '/docs/plans-old/c.md'];
+  it('follows a renamed file and everything in a moved folder', () => {
+    expect(relocateRecentDocuments(recent, '/docs/a.slate', '/docs/z.slate')).toEqual(['/docs/z.slate', '/docs/plans/b.md', '/docs/plans-old/c.md']);
+    expect(relocateRecentDocuments(recent, '/docs/plans', '/docs/new')).toEqual(['/docs/a.slate', '/docs/new/b.md', '/docs/plans-old/c.md']);
+  });
+  it('drops what was deleted', () => {
+    expect(relocateRecentDocuments(recent, '/docs/plans', null)).toEqual(['/docs/a.slate', '/docs/plans-old/c.md']);
   });
 });

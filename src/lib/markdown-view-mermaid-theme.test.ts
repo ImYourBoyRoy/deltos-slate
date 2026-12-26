@@ -46,7 +46,7 @@ describe('Mermaid diagrams follow the theme', () => {
     expect(render).toHaveBeenCalledTimes(1);
 
     document.documentElement.style.setProperty('--panel-2', '#222222');
-    document.dispatchEvent(new CustomEvent('markdown-desktop:themechange', { detail: { theme: 'ink' } }));
+    document.dispatchEvent(new CustomEvent('deltos-slate:themechange', { detail: { theme: 'ink' } }));
     await vi.waitFor(() => expect(output.querySelector('rect')?.getAttribute('fill')).toBe('#222222'));
 
     expect(render).toHaveBeenCalledTimes(2);
@@ -73,12 +73,12 @@ describe('Mermaid diagrams follow the theme', () => {
     const output = host.querySelector<HTMLElement>('.diagram-output')!;
 
     render.mockRejectedValueOnce(new Error('boom'));
-    document.dispatchEvent(new CustomEvent('markdown-desktop:themechange'));
+    document.dispatchEvent(new CustomEvent('deltos-slate:themechange'));
     await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(2));
     expect(output.querySelector('rect')?.getAttribute('fill')).toBe('#111111');
 
     host.remove();
-    document.dispatchEvent(new CustomEvent('markdown-desktop:themechange'));
+    document.dispatchEvent(new CustomEvent('deltos-slate:themechange'));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(render).toHaveBeenCalledTimes(2);
   });

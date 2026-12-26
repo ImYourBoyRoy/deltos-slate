@@ -40,9 +40,10 @@ interface RootBlock {
 }
 
 function lineStart(source: string, position: number): number {
-  const lastLf = source.lastIndexOf('\n', Math.max(0, position - 1));
-  const lastCr = source.lastIndexOf('\r', Math.max(0, position - 1));
-  return Math.max(lastLf, lastCr) + 1;
+  // Not lastIndexOf: a file without CR would be searched back to its start for every block.
+  let start = Math.max(0, Math.min(source.length, position));
+  while (start > 0 && source[start - 1] !== '\n' && source[start - 1] !== '\r') start -= 1;
+  return start;
 }
 
 function lineContentEnd(source: string, position: number): number {

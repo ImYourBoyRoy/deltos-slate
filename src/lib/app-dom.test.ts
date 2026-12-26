@@ -1,14 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  blurVisualEditor,
   clampMenuPosition,
   cssAttributeValue,
   focusElementById,
-  hasPendingVisualEdit,
   mappedElementById,
-  pendingVisualEditor,
   renderedPaneElement,
-  visualEditorIsComposing,
 } from './app-dom';
 
 afterEach(() => { document.body.innerHTML = ''; });
@@ -51,26 +47,6 @@ describe('mapped element lookup', () => {
     } finally {
       (globalThis as { CSS?: unknown }).CSS = original;
     }
-  });
-});
-
-describe('pending visual edits', () => {
-  it('detects and commits a dirty block by blurring it', () => {
-    document.body.innerHTML = '<div class="rendered-pane"><p id="p" tabindex="0" data-visual-editable="true" data-visual-dirty="true">x</p></div>';
-    const paragraph = document.getElementById('p')!;
-    let blurred = 0;
-    paragraph.addEventListener('blur', () => { blurred += 1; });
-    expect(hasPendingVisualEdit()).toBe(true);
-    expect(pendingVisualEditor()).toBe(paragraph);
-    blurVisualEditor(paragraph);
-    expect(blurred).toBe(1);
-  });
-
-  it('reports no pending edit outside the rendered pane and tracks IME composition', () => {
-    document.body.innerHTML = '<p data-visual-dirty="true" data-visual-composing="true">x</p>';
-    expect(hasPendingVisualEdit()).toBe(false);
-    expect(visualEditorIsComposing(document.querySelector('p'))).toBe(true);
-    expect(visualEditorIsComposing(null)).toBe(false);
   });
 });
 

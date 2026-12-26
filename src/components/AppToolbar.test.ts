@@ -6,63 +6,57 @@ import AppToolbar, { breadcrumbParts } from './AppToolbar.svelte';
 describe('AppToolbar', () => {
   it('keeps the search trigger accessible name and wraps its visible label for compact layouts', () => {
     render(AppToolbar, { props: { paletteShortcut: 'Ctrl+K', onBack: vi.fn(), onForward: vi.fn(), onOpenPalette: vi.fn(), onToggleEditing: vi.fn(), onOpenSettings: vi.fn() } });
-    const trigger = screen.getByRole('button', { name: 'Search or command… Ctrl+K' });
-    expect(trigger.querySelector('.command-label')?.textContent).toBe('Search or command…');
+    const trigger = screen.getByRole('button', { name: 'Search… Ctrl+K' });
+    expect(trigger.querySelector('.command-label')?.textContent).toBe('Search…');
     expect(trigger.querySelector('kbd')?.textContent).toBe('Ctrl+K');
     expect(screen.getByRole('button', { name: 'Open settings' })).toBeTruthy();
   });
 
-  it('desktop bar uses SVG icons (no text glyphs) and a labelled Read/Edit toggle', () => {
+  it('desktop bar uses SVG icons (no text glyphs) and one choice of view', () => {
     const { container } = render(AppToolbar, { props: { paletteShortcut: 'Ctrl+K', hasActiveDocument: true, onBack: vi.fn(), onForward: vi.fn(), onOpenPalette: vi.fn(), onToggleEditing: vi.fn(), onOpenSettings: vi.fn() } });
     expect(container.querySelector('.desktop-toolbar')).toBeTruthy();
     expect(container.querySelector('.nav-glyph, .settings-glyph, .command-glyph')).toBeNull();
     for (const name of ['Go back', 'Go forward', 'Open settings']) expect(screen.getByRole('button', { name }).querySelector('svg.icon')).toBeTruthy();
-    const toggle = screen.getByRole('button', { name: 'Edit — switch to visual editing' });
-    expect(toggle.textContent?.trim()).toBe('Edit');
-    expect(toggle.querySelector('svg.icon')).toBeTruthy();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Read', 'Write', 'Raw', 'Split']);
+    expect(tabs[0]!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('moves through the views with the arrow keys and leaves Split out where there is no room', async () => {
+    const onViewChange = vi.fn();
+    render(AppToolbar, { props: { paletteShortcut: 'Ctrl+K', hasActiveDocument: true, view: 'source', splitAllowed: false, onViewChange, saveState: 'Saved', documentTitle: 'plan', onBack: vi.fn(), onForward: vi.fn(), onOpenPalette: vi.fn(), onToggleEditing: vi.fn(), onOpenSettings: vi.fn() } });
+    expect(screen.queryByRole('tab', { name: 'Split' })).toBeNull();
+    await fireEvent.keyDown(screen.getByRole('tab', { name: 'Raw' }), { key: 'ArrowRight' });
+    expect(onViewChange).toHaveBeenLastCalledWith('read');
+    expect(screen.getByText('Saved')).toBeTruthy();
   });
 
   describe('phone app bar', () => {
-    const handlers = () => ({ onBack: vi.fn(), onForward: vi.fn(), onOpenPalette: vi.fn(), onToggleEditing: vi.fn(), onOpenSettings: vi.fn(), onOpenMenu: vi.fn(), onToggleView: vi.fn(), onOpenSwitcher: vi.fn(), onSave: vi.fn() });
+    const handlers = () => ({ onBack: vi.fn(), onForward: vi.fn(), onOpenPalette: vi.fn(), onToggleEditing: vi.fn(), onOpenSettings: vi.fn(), onOpenMenu: vi.fn(), onOpenSwitcher: vi.fn(), onSave: vi.fn() });
     afterEach(() => { layout.kind = 'regular'; });
 
-    it('renders hamburger, title, search, view toggle and edit toggle instead of the desktop controls', async () => {
+    it('renders hamburger, title, search and the pencil instead of the desktop controls', async () => {
       layout.kind = 'compact';
       const props = handlers();
-      render(AppToolbar, { props: { paletteShortcut: 'Ctrl+K', documentTitle: 'Notes', documentSubtitle: 'Imported copy', hasActiveDocument: true, documentCount: 1, ...props } });
+      render(AppToolbar, { props: { paletteShortcut: 'Ctrl+K', documentTitle: 'Notes', documentSubtitle: 'Opened file', hasActiveDocument: true, documentCount: 1, ...props } });
       expect(screen.queryByRole('button', { name: 'Go back' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Open settings' })).toBeNull();
-      expect(screen.getByText('Imported copy')).toBeTruthy();
+      expect(screen.getByText('Opened file')).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Open files' })).toBeNull();
       expect(document.querySelector('.toolbar-more')).toBeNull();
       await fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
-      await fireEvent.click(screen.getByRole('button', { name: 'Search or command…' }));
-      await fireEvent.click(screen.getByRole('button', { name: 'Switch to Raw view' }));
-      await fireEvent.click(screen.getByRole('button', { name: 'Edit — switch to visual editing' }));
-      expect(props.onToggleView).toHaveBeenCalledTimes(1);
+      await fireEvent.click(screen.getByRole('button', { name: 'Search…' }));
+      await fireEvent.click(screen.getByRole('button', { name: 'Write on the page' }));
       expect(props.onOpenPalette).toHaveBeenCalledTimes(1);
       expect(props.onToggleEditing).toHaveBeenCalledTimes(1);
       expect(props.onOpenMenu).toHaveBeenCalledTimes(1);
     });
 
-    it('names the view a tap switches to, and hides the toggle while editing or without a document', async () => {
-      layout.kind = 'compact';
-      const props = handlers();
-      const view = render(AppToolbar, { props: { paletteShortcut: 'Ctrl+K', documentTitle: 'Notes', hasActiveDocument: true, viewMode: 'source', ...props } });
-      expect(screen.getByRole('button', { name: 'Switch to Rendered view' }).textContent?.trim()).toBe('');
-      await view.rerender({ viewMode: 'split' });
-      expect(screen.getByRole('button', { name: 'Switch to Rendered view' })).toBeTruthy();
-      await view.rerender({ viewMode: 'rendered', editing: true });
-      expect(screen.queryByRole('button', { name: /^Switch to (Raw|Rendered) view/ })).toBeNull();
-      await view.rerender({ editing: false, hasActiveDocument: false });
-      expect(screen.queryByRole('button', { name: /^Switch to (Raw|Rendered) view/ })).toBeNull();
-    });
-
-    it('keeps the Read name while editing and only offers Save when dirty', async () => {
+    it('shows a tick while writing and only offers Save when dirty', async () => {
       layout.kind = 'compact';
       const props = handlers();
       const view = render(AppToolbar, { props: { paletteShortcut: 'Ctrl+K', documentTitle: 'Notes', hasActiveDocument: true, editing: true, dirty: false, ...props } });
-      expect(screen.getByRole('button', { name: 'Read — switch to reading view' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Done writing' })).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
       await view.rerender({ dirty: true });
       await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -83,8 +77,8 @@ describe('AppToolbar', () => {
     it('hides the edit toggle when no document is open', () => {
       layout.kind = 'compact';
       render(AppToolbar, { props: { paletteShortcut: 'Ctrl+K', hasActiveDocument: false, ...handlers() } });
-      expect(screen.queryByRole('button', { name: /switch to/ })).toBeNull();
-      expect(screen.getByText('Markdown')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Write on the page' })).toBeNull();
+      expect(screen.getByText('Deltos Slate')).toBeTruthy();
     });
   });
 

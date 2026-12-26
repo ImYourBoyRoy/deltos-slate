@@ -60,7 +60,7 @@ describe('applyTheme', () => {
   it('sets data-theme, refreshes <meta name="theme-color"> and announces the change', () => {
     document.documentElement.style.setProperty('--status-bar-color', '#101112');
     const seen: string[] = [];
-    document.addEventListener('markdown-desktop:themechange', (event) => seen.push((event as CustomEvent<{ theme: string }>).detail.theme), { once: true });
+    document.addEventListener('deltos-slate:themechange', (event) => seen.push((event as CustomEvent<{ theme: string }>).detail.theme), { once: true });
     applyTheme('slate');
     expect(document.documentElement.dataset.theme).toBe('slate');
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#101112');

@@ -60,7 +60,7 @@ export function* readingBlocksSteps(root: HTMLElement): Steps<HTMLElement[]> {
   if (top.length <= 2000) {
     const nested = [...root.querySelectorAll<HTMLElement>('[data-map-id]')]
       .filter((element) => !element.parentElement?.closest('[data-map-id]') && root.contains(element));
-    if (nested.length) return nested.filter((element) => !element.classList.contains('block-handle-layer'));
+    if (nested.length) return nested;
   }
   return top;
 }

@@ -1,7 +1,33 @@
+/** Open the writing page and leave an edit that is not saved yet. */
+async function writeUnsaved(page) {
+  await page.locator('.markdown-view p').first().waitFor();
+  await page.keyboard.press('Control+e');
+  await page.locator('.cm-live .cm-content').waitFor();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' Unsaved accessibility fixture.');
+}
+
+/**
+ * WCAGate opens its scenes side by side in one browser profile, so a scene in Write mode would change how the
+ * others open. Each scene gets its own settings, with automatic saving off: some are about unsaved edits.
+ */
+async function ownSettings(page) {
+  await page.addInitScript(() => {
+    const values = new Map([['markdown-native-autosave', 'false']]);
+    Object.defineProperty(window, 'localStorage', { value: {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => { values.set(key, String(value)); },
+      removeItem: (key) => { values.delete(key); },
+      clear: () => { values.clear(); },
+    } });
+  });
+  await page.reload();
+}
+
 export default {
   schemaVersion: 1,
   project: {
-    name: 'markdown-desktop',
+    name: 'deltos-slate',
     root: '.',
   },
   profile: 'wcag22-aa',
@@ -19,24 +45,33 @@ export default {
           name: 'source-editor', path: '/scripts/fixtures/app-review.html',
           setup: async (page) => {
             await page.locator('.markdown-view p').first().waitFor();
-            await page.locator('.toolbar-edit').first().waitFor();
-            if (await page.getByRole('button', { name: 'Switch to visual editing' }).count()) await page.getByRole('button', { name: 'Switch to visual editing' }).click();
-            // "Show source" lives in the document header's Actions menu (not a top-level button).
-            await page.getByRole('button', { name: 'Document actions', exact: true }).click();
-            await page.getByRole('menuitem', { name: 'Show source', exact: true }).click();
+            await page.getByRole('tab', { name: 'Raw', exact: true }).click();
             await page.locator('.cm-content').waitFor();
           }, steps: [{ action: 'waitForTimeout', milliseconds: 300 }],
+        },
+        {
+          name: 'writing-page', path: '/scripts/fixtures/app-review.html',
+          setup: async (page) => { await writeUnsaved(page); await page.waitForTimeout(400); }, steps: [],
+        },
+        {
+          name: 'writing-suggestions', path: '/scripts/fixtures/app-review.html',
+          setup: async (page) => {
+            await writeUnsaved(page);
+            await page.keyboard.press('Enter');
+            await page.keyboard.type('/');
+            await page.locator('.cm-tooltip-autocomplete').waitFor();
+            await page.waitForTimeout(300);
+          }, steps: [],
+        },
+        {
+          name: 'home-with-recents', path: '/scripts/fixtures/app-review.html?home',
+          setup: async (page) => { await page.locator('.home-cards button').first().waitFor(); await page.waitForTimeout(300); }, steps: [],
         },
         { name: 'recovery-dialog', path: '/scripts/fixtures/app-review.html?recovery=1', steps: [{ action: 'expectVisible', selector: '.recovery-modal' }] },
         {
           name: 'shutdown-dialog', path: '/scripts/fixtures/app-review.html',
           setup: async (page) => {
-            await page.locator('.markdown-view p').first().waitFor();
-            await page.locator('.toolbar-edit').first().waitFor();
-            if (await page.getByRole('button', { name: 'Switch to visual editing' }).count()) await page.getByRole('button', { name: 'Switch to visual editing' }).click();
-            const paragraph = page.locator('.markdown-view p[data-visual-editable="true"]').first();
-            await paragraph.fill('Unsaved accessibility fixture.');
-            await page.locator('.document-header').click({ position: { x: 4, y: 4 } });
+            await writeUnsaved(page);
             await page.evaluate(() => window.reviewFixture.emit('shutdown-request'));
             await page.locator('#shutdown-dialog').waitFor();
           }, steps: [],
@@ -79,8 +114,8 @@ export default {
         {
           name: 'recent-dialog-pinned', path: '/scripts/fixtures/reader-fixture.html?welcome=1&recent=10&pinned=1,3&stale=1',
           setup: async (page) => {
-            await page.locator('.welcome-recent-list button').first().waitFor();
-            await page.keyboard.press('Control+k');
+            await page.locator('.home-cards button').first().waitFor();
+            await page.keyboard.press('Control+Shift+P');
             await page.locator('.palette-input input').fill('Open Recent');
             await page.keyboard.press('Enter');
             await page.getByRole('dialog', { name: 'Open recent Markdown files' }).waitFor();
@@ -91,7 +126,7 @@ export default {
           name: 'tree-pinned', path: '/scripts/fixtures/reader-fixture.html?read=1&ws=1',
           setup: async (page) => {
             await page.locator('.markdown-view h1').first().waitFor();
-            await page.keyboard.press('Control+k');
+            await page.keyboard.press('Control+Shift+P');
             await page.locator('.palette-input input').fill('Show Files');
             await page.keyboard.press('Enter');
             await page.locator('[role="tree"]').first().waitFor();
@@ -104,7 +139,7 @@ export default {
           name: 'tree-sort-menu-open', path: '/scripts/fixtures/reader-fixture.html?read=1&ws=1',
           setup: async (page) => {
             await page.locator('.markdown-view h1').first().waitFor();
-            await page.keyboard.press('Control+k');
+            await page.keyboard.press('Control+Shift+P');
             await page.locator('.palette-input input').fill('Show Files');
             await page.keyboard.press('Enter');
             await page.locator('[role="tree"]').first().waitFor();
@@ -113,12 +148,61 @@ export default {
             await page.evaluate(() => { document.querySelector('.file-tree')?.setAttribute('style', 'visibility:hidden'); });
           }, steps: [],
         },
-        { name: 'welcome', path: '/', steps: [] },
+        // File management: templates, the row menu, rename, trash, export and cloud folders.
+        ...[
+          ['new-document-dialog', async (page) => { await page.keyboard.press('Control+Shift+N'); await page.getByRole('dialog', { name: 'New document' }).waitFor(); }],
+          ['file-menu', async (page) => {
+            await page.locator('[role="treeitem"][data-node-name="setup.md"]').click({ button: 'right' });
+            await page.getByRole('menu', { name: 'Actions for setup.md' }).waitFor();
+            // The menu floats over the tree, which other scenes cover.
+            await page.evaluate(() => { document.querySelector('.file-tree')?.setAttribute('style', 'visibility:hidden'); });
+          }],
+          ['rename-dialog', async (page) => { await page.locator('[role="treeitem"][data-node-name="setup.md"]').focus(); await page.keyboard.press('F2'); await page.getByRole('dialog', { name: 'Rename setup.md' }).waitFor(); }],
+          ['trash-dialog', async (page) => { await page.locator('[role="treeitem"][data-node-name="setup.md"]').focus(); await page.keyboard.press('Delete'); await page.getByRole('alertdialog').waitFor(); }],
+          ['export-dialog', async (page) => {
+            await page.locator('[role="treeitem"][data-node-name="README.md"]').click();
+            await page.locator('.markdown-view p').first().waitFor();
+            await page.keyboard.press('Control+Shift+E');
+            await page.getByRole('dialog', { name: 'Export for offline use' }).waitFor();
+          }],
+          ['cloud-dialog', async (page) => { await page.getByRole('button', { name: 'Open from cloud storage' }).click(); await page.getByRole('dialog', { name: 'Open from cloud storage' }).waitFor(); }],
+        ].map(([name, open]) => ({
+          name, path: '/scripts/fixtures/app-review.html?workspace=1',
+          setup: async (page) => {
+            await page.locator('[role="treeitem"][data-node-name="setup.md"]').waitFor();
+            await open(page);
+            // Let the entrance animation finish, or axe reads half-faded colours.
+            await page.waitForTimeout(400);
+          }, steps: [],
+        })),
+        // The library with 60 documents: the list, a selection, the move and new-group dialogs, in a light and a dark theme.
+        ...[
+          ['library', 'mist', async () => {}],
+          ['library-dark', 'slate', async () => {}],
+          ['library-selected', 'slate', async (page) => { for (const row of [0, 1]) await page.locator('.lib-row .lib-open').nth(row).click({ modifiers: ['Control'] }); }],
+          ['library-move', 'mist', async (page) => {
+            await page.locator('.lib-row .lib-open').first().click({ modifiers: ['Control'] });
+            await page.getByRole('button', { name: 'Move', exact: true }).click();
+            await page.locator('#library-pick').waitFor();
+          }],
+          ['library-new-group', 'slate', async (page) => { await page.getByRole('button', { name: 'New group', exact: true }).click(); await page.locator('#library-name').waitFor(); }],
+        ].map(([name, theme, open]) => ({
+          name, path: '/scripts/fixtures/app-review.html?workspace=1&many=60',
+          setup: async (page) => {
+            await page.locator('[role="treeitem"]').first().waitFor();
+            await page.evaluate((id) => { document.documentElement.dataset.theme = id; }, theme);
+            await page.keyboard.press('Control+Shift+L');
+            await page.locator('.lib-row').first().waitFor();
+            await open(page);
+            await page.waitForTimeout(450);
+          }, steps: [],
+        })),
+        { name: 'home', path: '/', steps: [] },
         {
-          name: 'welcome-light-theme',
+          name: 'home-light-theme',
           path: '/',
           setup: async (page) => page.evaluate(() => {
-            document.documentElement.dataset.theme = 'light';
+            document.documentElement.dataset.theme = 'mist';
           }),
           steps: [],
         },
@@ -127,7 +211,7 @@ export default {
           path: '/',
           setup: async (page) => {
             await page.mouse.click(600, 400, { button: 'right' });
-            await page.getByRole('menuitem', { name: /About Markdown Desktop/ }).click();
+            await page.getByRole('menuitem', { name: /About Deltos Slate/ }).click();
             await page.locator('#about-dialog').waitFor();
             await page.waitForTimeout(400); // let the 160ms pop-in settle so axe measures final colours
           },
@@ -136,12 +220,7 @@ export default {
         {
           name: 'close-tab-dialog', path: '/scripts/fixtures/app-review.html',
           setup: async (page) => {
-            await page.locator('.markdown-view p').first().waitFor();
-            await page.locator('.toolbar-edit').first().waitFor();
-            if (await page.getByRole('button', { name: 'Switch to visual editing' }).count()) await page.getByRole('button', { name: 'Switch to visual editing' }).click();
-            const paragraph = page.locator('.markdown-view p[data-visual-editable="true"]').first();
-            await paragraph.fill('Unsaved accessibility fixture.');
-            await page.locator('.document-header').click({ position: { x: 4, y: 4 } });
+            await writeUnsaved(page);
             await page.locator('.document-tab.active .tab-close').click({ force: true });
             await page.locator('#close-tab-dialog').waitFor();
             await page.waitForTimeout(400);
@@ -151,7 +230,7 @@ export default {
           name: 'command-palette',
           path: '/',
           steps: [
-            { action: 'click', selector: '.command-trigger' },
+            { action: 'press', selector: 'body', key: 'Control+Shift+P' },
             { action: 'expectVisible', selector: '.palette' },
           ],
         },
@@ -159,7 +238,7 @@ export default {
           name: 'settings-light-theme',
           path: '/',
           setup: async (page) => page.evaluate(() => {
-            document.documentElement.dataset.theme = 'light';
+            document.documentElement.dataset.theme = 'mist';
           }),
           steps: [
             { action: 'click', selector: '[aria-label="Open settings"]' },
@@ -181,7 +260,7 @@ export default {
             { action: 'setViewport', width: 900, height: 600 },
           ],
         },
-      ],
+      ].map((scenario) => ({ ...scenario, setup: async (page) => { await ownSettings(page); await scenario.setup?.(page); } })),
       runOnly: ['wcag2a', 'wcag21a', 'wcag22a', 'wcag2aa', 'wcag21aa', 'wcag22aa'],
       probes: {
         targetSizeEnhanced: { enabled: false, minimum: 44 },
@@ -203,6 +282,18 @@ export default {
     { type: 'results', file: 'results.html' },
   ],
   suppressions: [
+    ...[
+      ['wcagate/runtime/focus-indicator-review', 'writing-page', 'The document text shows focus with the text caret. The probe hides the caret in its screenshots, so it cannot see it.'],
+      ['wcagate/runtime/focus-indicator-review', 'writing-suggestions', 'The document text shows focus with the text caret. The probe hides the caret in its screenshots, so it cannot see it.'],
+      ['axe/scrollable-region-focusable', 'writing-suggestions', 'The suggestion list is worked from the text with the arrow keys (aria-activedescendant), and the active row is scrolled into view. Focus stays in the text on purpose.'],
+    ].map(([ruleId, routeOrScene, justification]) => ({
+      ruleId, routeOrScene, justification,
+      outcomes: ['failed'],
+      owner: 'Deltos Slate project',
+      ticket: 'A11Y-WRITING-PAGE',
+      createdAt: '2026-12-25T15:00:00.000Z',
+      expiresAt: '2027-06-25T15:00:00.000Z',
+    })),
     {
       fingerprint: '7190eeab8156236bcc194768',
       ruleId: 'axe/color-contrast',

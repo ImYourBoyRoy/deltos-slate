@@ -7,7 +7,7 @@
   import { uniqueKeyed } from '../lib/keyed-list';
   import { loadOpenedTimes, readingKey } from '../lib/reading-store';
   import { formatLastOpened } from '../lib/relative-time';
-  import { groupRecent, RECENT_SHOWN, sortTree, workspaceFilePath } from '../lib/library';
+  import { groupRecent, RECENT_SHOWN, sortTree, withDeletedLast, workspaceFilePath } from '../lib/library';
   import { library } from '../lib/library.svelte';
   import LibrarySortMenu from './LibrarySortMenu.svelte';
 
@@ -51,6 +51,11 @@
     onClearRecent,
     onOpenFile,
     onNotice,
+    onFileMenu,
+    onRenameFile,
+    onTrashFile,
+    onNewFile,
+    onShowLibrary,
   }: {
     panel?: Panel;
     workspace: WorkspaceInfo | null;
@@ -77,11 +82,18 @@
     onOpenFile?: VoidAction;
     /** Quiet confirmation for pin changes (the status line). */
     onNotice?: (message: string) => void;
+    /** File management in the open workspace. */
+    onFileMenu?: ((node: FileNode, x: number, y: number) => void) | undefined;
+    onRenameFile?: ((node: FileNode) => void) | undefined;
+    onTrashFile?: ((node: FileNode) => void) | undefined;
+    onNewFile?: VoidAction | undefined;
+    /** Every document in one list, for folders too large for a tree. */
+    onShowLibrary?: VoidAction | undefined;
   } = $props();
 
   const phone = $derived(layout.sidebarsAreDrawers);
   // The tree in the reader's chosen order (the scan order is the default).
-  const sortedRoot = $derived(workspace ? sortTree(workspace.root, library.prefs) : null);
+  const sortedRoot = $derived(workspace ? withDeletedLast(sortTree(workspace.root, library.prefs), workspace.library === true) : null);
   const groups = $derived(groupRecent(recentDocuments, library.pinned));
   const shownRecent = $derived(library.showAllRecent ? groups.recent : groups.recent.slice(0, RECENT_SHOWN));
   const hiddenRecent = $derived(groups.recent.length - shownRecent.length);
@@ -143,14 +155,8 @@
     <div id="left-files-panel" class="sidebar-heading" class:workspace-heading={Boolean(workspace)} role="tabpanel" aria-labelledby="left-files-tab" tabindex="0">
       <span class="heading-name">{workspace?.name ?? 'Recent documents'}</span>
       <span class="heading-actions">
-        {#if workspace}
-          <div class="depth-control" role="group" aria-label="Scan depth">
-            <span class="depth-label" aria-hidden="true">Depth</span>
-            <button type="button" aria-label="Decrease scan depth" title="Decrease scan depth" disabled={scanDepth <= 1 || treeScanning} onclick={() => onDepthChange(scanDepth - 1)}><Icon name="minus" size={12} strokeWidth={2} /></button>
-            <strong aria-live="polite">{scanDepth}</strong>
-            <button type="button" aria-label="Increase scan depth" title="Increase scan depth" disabled={scanDepth >= 12 || treeScanning} onclick={() => onDepthChange(scanDepth + 1)}><Icon name="plus" size={12} strokeWidth={2} /></button>
-          </div>
-        {/if}
+        {#if workspace && onShowLibrary}<button type="button" aria-label="Open the library" title="Library: every document, with groups, tags and search" onclick={onShowLibrary}><Icon name="documents" size={phone ? 22 : 15} /></button>{/if}
+        {#if workspace && onNewFile}<button type="button" aria-label="New document" title="New document" onclick={onNewFile}><Icon name="plus" size={phone ? 22 : 15} /></button>{/if}
         {#if workspace}<LibrarySortMenu size={phone ? 22 : 15} />{/if}
         {#if phone || workspace}<button type="button" aria-label="Refresh workspace" title="Refresh workspace" onclick={onRefresh}>{#if phone}<Icon name="refresh" size={22} />{:else}<Icon name="refresh" size={15} />{/if}</button>{/if}
       </span>
@@ -159,12 +165,12 @@
       {#if workspace.indexedFiles > 0}
         <div class="file-tree-shell" class:scanning={treeScanning} aria-busy={treeScanning}>
           {#if treeScanning}
-            <div class="tree-scan-overlay" role="status"><span class="loading-spinner" aria-hidden="true"></span><span>Scanning to depth {scanDepth}…</span></div>
+            <div class="tree-scan-overlay" role="status"><span class="loading-spinner" aria-hidden="true"></span><span>{'Looking for documents…'}</span></div>
           {/if}
-          <div class="file-tree"><FileTree node={sortedRoot ?? workspace.root} onOpen={onOpenTreeNode} isPinned={isTreeFilePinned} onTogglePin={togglePin} /></div>
+          <div class="file-tree"><FileTree node={sortedRoot ?? workspace.root} onOpen={onOpenTreeNode} isPinned={isTreeFilePinned} onTogglePin={togglePin} onMenu={onFileMenu} onRename={onRenameFile} onTrash={onTrashFile} /></div>
         </div>
       {:else}
-        <div class="empty-sidebar"><span class="empty-symbol" aria-hidden="true"><Icon name="documents" size={28} strokeWidth={1.5} /></span><p>No supported Markdown files were found at depth {scanDepth}.</p><button type="button" onclick={onOpenFolder}>Open Another Folder</button></div>
+        <div class="empty-sidebar"><span class="empty-symbol" aria-hidden="true"><Icon name="documents" size={28} strokeWidth={1.5} /></span><p>{workspace.library ? 'Documents you create or keep here stay on this device, ready offline.' : `No supported Markdown files were found at depth ${scanDepth}.`}</p>{#if onNewFile}<button type="button" onclick={onNewFile}>New document</button>{/if}{#if !workspace.library}<button type="button" onclick={onOpenFolder}>Open Another Folder</button>{/if}</div>
       {/if}
       {#if workspace.warnings.length}
         <div class="scan-warnings" role="status">
@@ -203,7 +209,7 @@
           {#if hiddenRecent > 0 || library.showAllRecent && groups.recent.length > RECENT_SHOWN}
             <button class="recent-show-all" type="button" aria-expanded={library.showAllRecent} onclick={() => { library.showAllRecent = !library.showAllRecent; }}>{library.showAllRecent ? 'Show fewer' : `Show all ${groups.recent.length}`}</button>
           {/if}
-          <button class="recent-sidebar-open" type="button" onclick={onOpenFolder}>Open Folder</button>
+          {#if !phone}<button class="recent-sidebar-open" type="button" onclick={onOpenFolder}>Open Folder</button>{/if}
         </div>
       {:else}
         {#if phone}
@@ -215,7 +221,7 @@
     {/if}
   {:else}
     <div id="left-search-panel" class="search-panel" role="tabpanel" aria-labelledby="left-search-tab" tabindex="0">
-      <label for="workspace-search">Search in workspace</label>
+      <label for="workspace-search">{workspace?.library ? 'Search my documents' : 'Search in workspace'}</label>
       <div class="search-input">{#if phone}<span class="search-input-icon" aria-hidden="true"><Icon name="search" size={20} /></span>{:else}<span class="search-input-icon" aria-hidden="true"><Icon name="search" size={15} /></span>{/if}<input id="workspace-search" value={searchQuery} oninput={(event) => onSearch(event.currentTarget.value)} placeholder="Search files and content" /></div>
       {#if !workspace}
         <div class="search-empty-state"><span class="empty-symbol" aria-hidden="true"><Icon name="search" size={24} strokeWidth={1.5} /></span><p>Open a workspace to search file names and Markdown content.</p><button class="secondary-button" type="button" onclick={onOpenFolder}>Open Workspace</button></div>

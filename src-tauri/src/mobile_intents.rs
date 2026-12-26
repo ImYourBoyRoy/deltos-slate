@@ -14,9 +14,10 @@
 //! 3. hands the private copy to the webview as an ordinary one-use document
 //!    path grant, exactly like a launch argument on desktop.
 //!
-//! The same Kotlin plugin also owns the Android **Open Markdown** picker
-//! (`pickMarkdown`, `ACTION_OPEN_DOCUMENT` limited to Markdown-capable MIME
-//! types). The dialog plugin cannot express that filter on Android (see
+//! The same Kotlin plugin also owns the Android **Open file** picker
+//! (`pickMarkdown`, `ACTION_OPEN_DOCUMENT` limited to the types the app opens or
+//! converts) and exports documents that have no file of their own, such as
+//! Google Docs, to an Office file (`describeDocument`). The dialog plugin cannot express that filter on Android (see
 //! [`platform::pick_markdown_document`]). The picked URI is imported through the
 //! same private-copy flow, after a strict display-name check in Rust.
 //!
@@ -203,6 +204,63 @@ mod platform {
         mobile_files::import_picked_markdown(app, url, picked.name).map(Some)
     }
 
+    /// What the provider says about a document, from the Kotlin
+    /// `describeDocument` command.
+    #[derive(Deserialize)]
+    pub(crate) struct DescribedDocument {
+        pub(crate) mime: Option<String>,
+        /// Set for a document without a file of its own, such as a Google Doc:
+        /// the private file the provider exported it to, and its extension.
+        pub(crate) path: Option<PathBuf>,
+        pub(crate) extension: Option<String>,
+    }
+
+    /// Ask for a document's type and, when it has no bytes of its own, for an
+    /// Office copy of it. Blocks while the provider exports.
+    pub(crate) fn describe_document(
+        app: &AppHandle,
+        url: &url::Url,
+    ) -> Result<DescribedDocument, CommandError> {
+        let plugin = app
+            .try_state::<MarkdownPicker>()
+            .ok_or_else(|| CommandError::Unavailable("The app is still starting.".into()))?;
+        let described: DescribedDocument = plugin
+            .0
+            .run_mobile_plugin(
+                "describeDocument",
+                serde_json::json!({ "uri": url.as_str() }),
+            )
+            .map_err(|error| CommandError::Message(error.to_string()))?;
+        Ok(described)
+    }
+
+    /// Run one of the plugin's commands that only reports success.
+    pub(crate) fn run(
+        app: &AppHandle,
+        command: &str,
+        args: serde_json::Value,
+    ) -> Result<(), CommandError> {
+        app.try_state::<MarkdownPicker>()
+            .ok_or_else(|| CommandError::Unavailable("The app is still starting.".into()))?
+            .0
+            .run_mobile_plugin::<()>(command, args)
+            .map_err(|error| CommandError::Message(error.to_string()))
+    }
+
+    /// Ask Android to keep read and write access to a chosen document across
+    /// restarts. Providers may refuse; the document then works until the app
+    /// closes, and a later save reports that the original is unavailable.
+    pub(crate) fn persist_access(app: &AppHandle, url: &url::Url) {
+        if let Some(plugin) = app.try_state::<MarkdownPicker>()
+            && let Err(error) = plugin.0.run_mobile_plugin::<()>(
+                "persistAccess",
+                serde_json::json!({ "uri": url.as_str() }),
+            )
+        {
+            log::warn!("document access will not outlive this session: {error}");
+        }
+    }
+
     pub(crate) fn init() -> TauriPlugin<tauri::Wry> {
         Builder::new("file-intents")
             .setup(|app, api| {
@@ -266,7 +324,7 @@ mod platform {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) use platform::{init, pick_markdown_document};
+pub(crate) use platform::{describe_document, init, persist_access, pick_markdown_document, run};
 
 #[cfg(test)]
 mod tests {

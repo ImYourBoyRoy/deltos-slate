@@ -1,0 +1,84 @@
+/*
+ * ./src/styles/places.css
+ * Settings > Backup and sync (PlacesPanel) and its set-up dialog (PlaceDialog).
+ * Unlayered and scoped like the other settings styles, so it wins over
+ * `.settings-section p`. Colours come from the theme tokens only.
+ */
+.places .places-list { display: grid; gap: 12px; margin: 12px 0; padding: 0; list-style: none; }
+.places .place { display: grid; gap: 8px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--app-bg); }
+.places .place-head { display: grid; gap: 2px; min-width: 0; }
+.places .place h4 { margin: 0; color: var(--heading); font-size: .875rem; font-weight: 600; overflow-wrap: anywhere; }
+.places .place-where { color: var(--muted); font-size: .75rem; line-height: 1.5; overflow-wrap: anywhere; }
+.places .place-status { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.places .place-status[data-tone='good'] .icon { color: var(--positive); }
+.places .place-status[data-tone='warning'] .icon { color: var(--warning); }
+.places .place-status[data-tone='neutral'] .icon { color: var(--muted); }
+.places .place-status[data-tone='busy'] .icon { color: var(--accent); animation: place-turn 1.6s linear infinite; }
+.places progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.places .place p, .places .places-note, .places .places-error { margin: 0; background: none; font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.places .place .place-result { color: var(--muted); }
+.places .place .place-problem, .places .place .place-question p, .places .places-note { color: var(--text); }
+.places .places-error { margin-block: 8px; color: var(--danger); }
+.places .places-note { margin-block: 8px; }
+.places .place-question { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--warning); border-radius: 8px; background: var(--warning-surface, var(--hover)); }
+.places .place-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.places .place details { color: var(--muted); font-size: .75rem; line-height: 1.5; }
+.places .place summary { padding-block: 4px; color: var(--text); cursor: pointer; }
+.places .place details ul { max-height: 200px; margin: 4px 0 0; padding-inline-start: 20px; overflow: auto; overflow-wrap: anywhere; }
+.places .place details strong { color: var(--text); font-weight: 500; }
+.places .place-check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: .8125rem; cursor: pointer; }
+.places .place-check input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+
+.place-dialog .place-cards { grid-template-columns: minmax(0, 1fr); }
+.place-dialog .place-pick { justify-self: start; }
+.place-dialog .place-chosen, .place-dialog .folder-path { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text); font-size: .8125rem; overflow-wrap: anywhere; }
+.place-dialog :is(.place-chosen, .folder-path) span { min-width: 0; }
+.place-dialog .folder-path { font-weight: 600; }
+.place-dialog .folder-path:focus { outline: 0; }
+.place-dialog .dlg-body:focus { outline: 0; }
+.place-dialog .place-source { display: grid; gap: 8px; color: var(--text); font-size: .75rem; font-weight: 500; }
+.place-dialog .place-identity { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-size: .8125rem; line-height: 1.5; }
+.place-dialog .place-identity[data-changed='true'] { border-color: var(--warning); background: var(--warning-surface, var(--hover)); }
+.place-dialog .place-identity[data-changed='true'] > .icon { color: var(--warning); }
+.place-dialog .place-identity p { margin: 4px 0 0; }
+.place-dialog .place-identity .checkbox { margin-block-start: 8px; font-size: .8125rem; }
+.place-dialog .place-fingerprint { display: grid; gap: 4px; color: var(--muted); font-size: .75rem; }
+.place-dialog .place-fingerprint code { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--app-bg); font-size: .8125rem; line-height: 1.6; overflow-wrap: anywhere; user-select: text; }
+.place-dialog .folder-list { max-height: 240px; margin: 0; padding: 4px; border: 1px solid var(--border); border-radius: 8px; overflow: auto; list-style: none; }
+.place-dialog .folder-list button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 6px; color: var(--text); background: transparent; font-size: .8125rem; text-align: start; cursor: pointer; }
+.place-dialog .folder-list button:hover:not(:disabled) { background: var(--hover); }
+.place-dialog .folder-list button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.place-dialog .folder-list button span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.place-dialog .folder-empty { padding: 8px; color: var(--muted); font-size: .8125rem; }
+.place-dialog .folder-new { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+
+@keyframes place-turn { to { transform: rotate(1turn); } }
+
+@media (pointer: coarse) {
+  .places :is(.place-check, .place summary, .secondary-button) { min-height: 44px; }
+  .places .place summary { padding-block: 12px; }
+  .places .place-check input { width: 24px; height: 24px; }
+  .place-dialog :is(.folder-list button, .place-pick, .folder-new button, .cloud-list button) { min-height: 44px; }
+  .place-dialog .dlg-fields :is(input:not([type='checkbox'], [type='radio']), select) { min-height: 44px; font-size: 1rem; }
+  .place-dialog .dlg-fields textarea { font-size: 1rem; }
+  .place-dialog .dlg-fields .checkbox { min-height: 44px; }
+  .place-dialog .dlg-fields .checkbox input { flex: none; width: 24px; height: 24px; }
+}
+/* A phone on its side: the page scrolls, not a list inside it. */
+:root[data-layout='short'] .place-dialog .folder-list { max-height: none; overflow: visible; }
+/* Focusing a field keeps its label in view. */
+.place-dialog .dlg-fields :is(input, select, textarea) { scroll-margin-block: 32px 8px; }
+/* Phone text sizes, like the other settings and sheets there. */
+:root:is([data-layout='compact'], [data-layout='short']) .places .place h4 { font-size: 1rem; }
+:root:is([data-layout='compact'], [data-layout='short']) :is(
+  .places .place :is(p, .place-where, .place-status, .place-check, details),
+  .places :is(.places-note, .places-error),
+  .place-dialog :is(label, .template-card small, .place-identity, .place-chosen, .folder-path, .folder-list button, .folder-empty, .place-source, .place-fingerprint, .dialog-error)
+) { font-size: .875rem; }
+:root:is([data-layout='compact'], [data-layout='short']) .place-dialog .template-card strong { font-size: 1rem; }
+@media (prefers-reduced-motion: reduce) {
+  .places .place-status[data-tone='busy'] .icon { animation: none; }
+}
+/* Below the sticky title of Settings. */
+#places-heading { scroll-margin-top: 76px; }
+#places-heading:focus { outline: 0; }

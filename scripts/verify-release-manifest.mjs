@@ -43,7 +43,7 @@ import {
 } from './lib/updater-manifest.mjs';
 
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const USER_AGENT = 'markdown-desktop-release-verifier';
+const USER_AGENT = 'deltos-slate-release-verifier';
 
 /** GitHub API asset URLs need an octet-stream Accept header; a token (if any) only raises rate limits. */
 function requestHeaders(url) {

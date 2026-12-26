@@ -249,13 +249,13 @@ fn remembered_markdown(raw: &str) -> Option<PathBuf> {
         return Some(path);
     }
     let candidate = PathBuf::from(raw);
-    (candidate.is_absolute() && crate::security::is_markdown(&candidate) && !candidate.exists())
+    (candidate.is_absolute() && crate::security::is_document(&candidate) && !candidate.exists())
         .then_some(candidate)
 }
 
 fn existing_markdown(raw: &str) -> Option<PathBuf> {
     let path = crate::security::canonical_existing(raw).ok()?;
-    crate::security::is_markdown(&path).then_some(path)
+    crate::security::is_document(&path).then_some(path)
 }
 
 fn same_file(left: &Path, right: &Path) -> bool {
@@ -553,6 +553,13 @@ pub async fn get_recent_documents(app: AppHandle) -> Result<Vec<String>, Command
     .await
 }
 
+/// The remembered documents, for native code that reads them.
+pub(crate) fn recent_paths(app: &AppHandle) -> Result<Vec<PathBuf>, CommandError> {
+    app.state::<SettingsStore>().with(app, |loaded| {
+        Ok(loaded.recent.iter().map(PathBuf::from).collect())
+    })
+}
+
 /// Reorder or remove recent entries. Paths that are not already in the
 /// native list are ignored, so this cannot add a document.
 #[tauri::command]
@@ -816,7 +823,7 @@ pub(crate) fn resume_document(app: &AppHandle) -> Result<Option<PathBuf>, Comman
 /// the entry exists before the webview asks to persist its own ordering.
 pub(crate) async fn remember_recent(app: &AppHandle, path: &Path) {
     let app = app.clone();
-    let path = path.to_path_buf();
+    let path = crate::textpack::user_path(path);
     let result = run_blocking(move || {
         let settings = settings_path(&app)?;
         let store = app.state::<SettingsStore>();

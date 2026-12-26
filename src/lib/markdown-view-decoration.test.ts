@@ -28,11 +28,11 @@ describe('decorateRenderedRoot', () => {
     const sequential = mount();
     const reveal = vi.fn();
     decorateTaskCheckboxes(sequential);
-    decorateFenceChrome(sequential, sourceMap, false, reveal);
+    decorateFenceChrome(sequential, sourceMap, reveal);
     applyMapTooltips(sequential, sourceMap);
 
     const merged = mount();
-    decorateRenderedRoot(merged, sourceMap, false, reveal);
+    decorateRenderedRoot(merged, sourceMap, reveal);
     // Attribute order may differ (tooltip is now set before wrapping); the trees must be equal.
     expect(merged.isEqualNode(sequential)).toBe(true);
     expect(merged.querySelector('.fence-source-button')).toBeTruthy();
@@ -41,13 +41,13 @@ describe('decorateRenderedRoot', () => {
 
   it('is idempotent and accepts a root element that itself matches', () => {
     const host = mount();
-    decorateRenderedRoot(host, sourceMap, true, vi.fn());
+    decorateRenderedRoot(host, sourceMap, vi.fn());
     const once = host.innerHTML;
-    decorateRenderedRoot(host, sourceMap, true, vi.fn());
+    decorateRenderedRoot(host, sourceMap, vi.fn());
     expect(host.innerHTML).toBe(once);
     const paragraph = host.querySelector<HTMLElement>('p')!;
     delete paragraph.dataset.mapTooltip;
-    decorateRenderedRoot(paragraph, sourceMap, true, vi.fn());
+    decorateRenderedRoot(paragraph, sourceMap, vi.fn());
     expect(paragraph.dataset.mapTooltip ?? '').toBe(host.querySelector<HTMLElement>('p')!.dataset.mapTooltip ?? '');
   });
 });

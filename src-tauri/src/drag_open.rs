@@ -22,7 +22,8 @@ const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", 
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DropKind {
-    /// A Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdown`).
+    /// A Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdown`), or a file of
+    /// another app that opens by being converted.
     Document,
     /// A directory, opened as a workspace.
     Folder,
@@ -36,11 +37,14 @@ pub(crate) enum DropKind {
 /// the grant step re-checks that it is a real file. Only other paths are asked whether they are
 /// directories.
 pub(crate) fn classify(path: &Path, is_dir: impl Fn(&Path) -> bool) -> DropKind {
-    if security::is_markdown(path) {
+    if security::is_document(path) {
         return DropKind::Document;
     }
     if is_dir(path) {
         return DropKind::Folder;
+    }
+    if crate::convert_commands::is_convertible(path) {
+        return DropKind::Document;
     }
     let extension = path
         .extension()
@@ -118,13 +122,11 @@ pub(crate) fn plan_drop(paths: &[PathBuf], is_dir: impl Fn(&Path) -> bool) -> Dr
     plan
 }
 
-/// A one-use grant for a dropped Markdown file, re-checked as an existing file now.
+/// A one-use grant for a dropped document, re-checked as an existing file now.
 fn grant_document(state: &store::SharedState, path: &Path) -> Option<store::PathGrant> {
     let canonical = security::canonical_existing(&path.to_string_lossy()).ok()?;
-    if !security::is_markdown(&canonical) {
-        return None;
-    }
-    store::issue_path_grant(state, canonical, store::PathGrantKind::Document).ok()
+    let kind = crate::convert_commands::grant_kind(&canonical)?;
+    store::issue_path_grant(state, canonical, kind).ok()
 }
 
 /// A one-use grant for a dropped folder, re-checked as an existing directory now.

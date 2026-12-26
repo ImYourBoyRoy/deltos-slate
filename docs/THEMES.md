@@ -2,7 +2,7 @@
 
 Updated: 2026-12-20
 
-Markdown Desktop is mostly a reader, so the look of the page matters more than
+Deltos Slate is mostly a reader, so the look of the page matters more than
 the chrome around it. Themes and reading preferences are applied to
 `<html>` and read by every layout (desktop and phone) through CSS custom
 properties; nothing is fetched from the network.
@@ -11,12 +11,12 @@ properties; nothing is fetched from the network.
 
 | Id | Label | Group | Notes |
 | --- | --- | --- | --- |
-| `system` | System | Automatic | Follows the operating system: Paper by day, Ink at night. |
-| `paper` | Paper | Light | Warm off-white with soft ink. The default light theme. |
+| `system` | System | Automatic | Follows your device: Mist by day, Slate at night. |
+| `paper` | Paper | Light | Warm off-white with soft ink. |
 | `sepia` | Sepia | Light | Cream pages and brown ink for long reading sessions. |
-| `mist` | Mist | Light | Cool, quiet grey-blue light theme. |
-| `ink` | Ink | Dark | Warm charcoal. The default dark theme and the fallback for an unknown id. |
-| `slate` | Slate | Dark | Cool blue-grey dark theme. |
+| `mist` | Mist | Light | Cool, quiet grey-blue light theme. The default light theme. |
+| `ink` | Ink | Dark | Warm charcoal. |
+| `slate` | Slate | Dark | Cool blue-grey dark theme. The default dark theme and the fallback for an unknown id. |
 | `black` | Black | Dark | True black for OLED screens. |
 | `contrast-light` | High contrast light | High contrast | Black on white, strong borders, AAA text contrast. |
 | `contrast-dark` | High contrast dark | High contrast | White on black, strong borders, AAA text contrast. |
@@ -103,7 +103,7 @@ Sources: the `@fontsource-variable/literata` and `@fontsource/atkinson-hyperlegi
 
 - `pnpm themes:check` (`scripts/check-theme-parity.mjs`): every id and label agrees
   across `themes.css`, `themes.ts`, `static/theme-boot.js`, `settings.rs` and this
-  document; every theme defines the full token set; `system` matches Paper; the
+  document; every theme defines the full token set; `system` matches Mist by day; the
   font files referenced by `fonts.css` exist and ship with their licences.
 - `pnpm themes:contrast` (`scripts/check-theme-contrast.mjs`): WCAG 2.2 AA pairs
   for every theme (text on every surface, accent, link, status, syntax on code

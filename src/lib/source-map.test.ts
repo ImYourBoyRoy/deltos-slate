@@ -259,12 +259,12 @@ describe('source map coordinate adapter', () => {
   });
 
   it('keeps ATX markers when the full visible heading text is selected', () => {
-    const markdown = '# <img src="./icon.png" alt="" width="40" /> Markdown Desktop';
-    const visible = ' Markdown Desktop';
+    const markdown = '# <img src="./icon.png" alt="" width="40" /> Deltos Slate';
+    const visible = ' Deltos Slate';
     expect(visibleTextSourceSelectionInMarkdown('heading', markdown, visible, 0, visible.length))
       .toEqual({ from: 0, to: markdown.length });
     expect(visibleTextSourceSelectionInMarkdown('heading', markdown, visible, 1, visible.length))
-      .toEqual({ from: markdown.indexOf('Markdown'), to: markdown.length });
+      .toEqual({ from: markdown.indexOf('Deltos'), to: markdown.length });
   });
 
   it('projects HTML image alt text inside headings without selecting the tag markup', () => {
@@ -517,5 +517,25 @@ describe('indexed span resolution on large documents', () => {
     expect(resolved).toBe(20_000);
     // Re-encoding and re-walking the source per span took tens of seconds.
     expect(elapsed).toBeLessThan(5_000);
+  });
+});
+
+describe('emphasis marks that are plain text', () => {
+  it.each([
+    ['my_file_name is here', 'my_file_name is here', 'file', 'file'],
+    ['PACKAGED_VISUAL_PROBE edited', 'PACKAGED_VISUAL_PROBE edited', 'VISUAL', 'VISUAL'],
+    ['a__b__c and _real_ one', 'a__b__c and real one', 'real', 'real'],
+    ['5 * 3 * 2 = 30', '5 * 3 * 2 = 30', '3', '3'],
+    ['_my_file_ ends', 'my_file ends', 'my_file', 'my_file'],
+    ['*a **b*** c', 'a b c', 'b', 'b'],
+    ['**a *b*** c', 'a b c', 'b', 'b'],
+    ['größe_über_alles', 'größe_über_alles', 'über', 'über'],
+  ])('%s', (markdown, visible, word, source) => {
+    const projection = createVisibleTextSourceSelectionProjection('paragraph', markdown, visible);
+    const from = visible.indexOf(word);
+    const range = projection.visibleToSource(from, from + word.length);
+    expect(range && markdown.slice(range.from, range.to)).toBe(source);
+    const back = markdown.indexOf(word);
+    expect(projection.sourceToVisible(back, back + word.length)).toEqual({ from, to: from + word.length });
   });
 });

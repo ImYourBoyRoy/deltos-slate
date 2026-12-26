@@ -22,7 +22,6 @@ export interface OpenerHost {
   tabs: OpenerTabs;
   loading: OpenerLoading;
   /** Commit a focused visual block; false when an IME composition blocks it. */
-  flushPendingVisualEdit(): boolean;
   setStatus(message: string): void;
   clearPaneSelection(): void;
   cacheSnapshot(tabId: string, source: string, rendered: OpenedDocument): void;
@@ -75,7 +74,6 @@ export class DocumentOpener {
 
   async open(request: OpenRequest): Promise<OpenOutcome> {
     const host = this.#host;
-    if (!host.flushPendingVisualEdit()) return 'blocked';
     performanceCount('document-open.requested');
     const finishMeasure = performanceSpan('document-open.total');
     const operation = ++this.#generation;

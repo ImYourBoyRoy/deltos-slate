@@ -59,6 +59,7 @@
   .breadcrumb .crumb-separator { display: inline-grid; flex: none; place-items: center; padding: 0 2px; color: var(--subtle); }
   .breadcrumb .crumb-current { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .dirty-dot { flex: none; width: 8px; height: 8px; margin-block-end: 0; margin-inline-start: 8px; }
+  .save-state { flex: none; margin-inline-start: 10px; color: var(--muted); font-size: .8125rem; font-weight: 400; }
 
   /* ---------------------------------------------------------------------- tabs
      A sunken tray with 32px tabs. The selected tab is a raised page-coloured
@@ -124,23 +125,6 @@
   .left-restore .restore-chevron::before, .right-restore .restore-chevron::before { content: none; }
   .right-restore .restore-chevron > .icon { transform: scaleX(-1); }
 
-  /* ---------------------------------------------------------------- welcome */
-  .desk-welcome { align-items: center; justify-content: safe center; width: 100%; max-width: none; margin: 0; padding: 48px 24px; text-align: center; }
-  .desk-welcome .welcome-logo { width: 64px; height: 64px; margin-block-end: var(--sp-5); }
-  .desk-welcome h1 { font-size: var(--fs-28); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
-  .desk-welcome .welcome-actions { justify-content: center; margin-block-start: var(--sp-6); }
-  .desk-welcome .welcome-actions .primary-button, .desk-welcome .welcome-actions .secondary-button { min-width: 112px; }
-  .desk-welcome .welcome-recent { width: min(440px, 100%); margin-block-start: var(--sp-8); text-align: start; }
-  .desk-welcome .welcome-recent h2 { margin: 0 0 var(--sp-1); padding-inline: 10px; font-size: var(--fs-12); }
-  .desk-welcome .welcome-recent-list { gap: 0; }
-  .desk-welcome .welcome-recent-list button { display: grid; grid-template-columns: 16px minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 10px; min-height: 32px; padding: 4px 10px; }
-  .welcome-recent-icon { display: grid; place-items: center; color: var(--subtle); }
-  .welcome-recent-name { min-width: 0; overflow: hidden; font-size: var(--fs-13); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-  .welcome-recent-dir { max-width: 26ch; text-align: end; overflow: hidden; color: var(--muted); font-size: var(--fs-12); text-overflow: ellipsis; white-space: nowrap; }
-  .desk-welcome .welcome-hints { justify-content: center; gap: var(--sp-2) var(--sp-5); margin-block: var(--sp-8) 0; }
-  .desk-welcome .welcome-hints span { display: inline-flex; align-items: center; gap: 6px; }
-  .desk-welcome .welcome-hints kbd { margin: 0; }
-
   /* Sidebars slide open and shut on desktop; phones use drawers instead. The blanket
      reduced-motion reset in app-shell.css removes this transition entirely. */
   :root[data-layout='regular'] .workspace-grid { transition: grid-template-columns var(--dur-slow) var(--ease-out); }
@@ -182,12 +166,8 @@
   .compatibility-indicator.compatibility-warning .compatibility-indicator-dot,
   .compatibility-indicator.compatibility-info .compatibility-indicator-dot,
   .compatibility-indicator.compatibility-off .compatibility-indicator-dot { flex: none; width: 8px; height: 8px; background: var(--dot); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot) 20%, transparent); }
-
-  /* ------------------------------------------------------- depth stepper */
-  .depth-control { gap: 0; height: 24px; padding-inline: 8px 2px; border: 1px solid var(--border); border-radius: var(--ctl-radius); }
-  .depth-control .depth-label { margin-inline-end: 4px; }
-  .sidebar-heading .depth-control button { width: 20px; height: 20px; border-radius: var(--radius-sm); }
-  .depth-control strong { min-width: 1.5em; font-variant-numeric: tabular-nums; }
+  /* The folder name matters more than the word "Depth" in a narrow sidebar. */
+  .workspace-heading { container-type: inline-size; }
 
   /* -------------------------------------------------------------- palette */
   .palette { animation: chrome-pop var(--dur) var(--ease-out); }

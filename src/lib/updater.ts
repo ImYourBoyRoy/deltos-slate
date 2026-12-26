@@ -142,7 +142,7 @@ export async function checkForAppUpdate(options?: {
   if (!isTauri) {
     return {
       state: 'error',
-      message: 'Update checks are available in the desktop build',
+      message: 'Update checks work in the installed app only',
     };
   }
 
@@ -153,7 +153,7 @@ export async function checkForAppUpdate(options?: {
     if (!update) {
       return {
         state: 'current',
-        message: 'Markdown Desktop is up to date',
+        message: 'Deltos Slate is up to date',
       };
     }
     return {

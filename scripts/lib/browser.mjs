@@ -18,7 +18,8 @@ export async function startViteServer({ root = projectRoot, host = '127.0.0.1' }
     root,
     configFile: resolve(root, 'vite.config.ts'),
     logLevel: 'error',
-    server: { host, port: 0, strictPort: false, open: false },
+    // A gate must finish on the page it opened, even when a file is edited meanwhile.
+    server: { host, port: 0, strictPort: false, open: false, hmr: false, watch: null },
   });
   await server.listen();
   const address = server.httpServer?.address();

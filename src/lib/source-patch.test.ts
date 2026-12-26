@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applySourcePatch, applySourcePatches } from './source-patch';
+import { applySourcePatch, applySourcePatches, replaceExpectedText } from './source-patch';
 
 describe('source-range editing transaction', () => {
   it('splices only the requested range and preserves surrounding line endings', () => {
@@ -63,5 +63,34 @@ describe('source-range editing transaction', () => {
     expect(applySourcePatches(source, 'sha256:new', [
       { baseSourceHash: 'sha256:old', from: 1, to: 2, replacement: 'x' },
     ])).toBeNull();
+  });
+});
+
+describe('guarded replacements', () => {
+  it('patches the expected mapped range without rewriting surrounding source', () => {
+    expect(replaceExpectedText(
+      '# Title\n\nBody',
+      { from: 0, to: 7 },
+      '# Title',
+      '# New title',
+    )).toEqual({
+      source: '# New title\n\nBody',
+      selection: { from: 0, to: 11 },
+    });
+  });
+
+  it('rejects a stale or unsafe range', () => {
+    expect(replaceExpectedText(
+      '# Changed\n\nBody',
+      { from: 0, to: 7 },
+      '# Title',
+      '# New title',
+    )).toBeNull();
+    expect(replaceExpectedText(
+      '😀',
+      { from: 1, to: 1 },
+      '',
+      'x',
+    )).toBeNull();
   });
 });

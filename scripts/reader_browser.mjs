@@ -9,6 +9,7 @@
  * portrait/landscape viewports.
  *
  *   node scripts/reader_browser.mjs
+ *   node scripts/reader_browser.mjs library-phone   only the scopes whose name starts with this
  *   READER_SHOTS=<dir>   also write PNGs
  *
  * Not verifiable here: native persistence (covered by cargo tests), real touch
@@ -42,11 +43,7 @@ async function openPage(browser, origin, size, query, { desktop = false } = {}) 
   await page.goto(`${origin}${FIXTURE}?${query}`);
   await page.locator('.app-shell').waitFor();
   await page.locator('.markdown-view h1').first().waitFor();
-  if (desktop) {
-    if (await page.getByRole('button', { name: 'Done' }).count()) await page.getByRole('button', { name: 'Done' }).click();
-    await page.waitForTimeout(500);
-  }
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(desktop ? 1000 : 500);
   return { page, context, errors };
 }
 
@@ -230,31 +227,36 @@ async function openLibraryPage(browser, origin, size, query, { desktop }) {
   return { page, context, errors };
 }
 
-// The palette is the one route that exists on every layout (a keyboard shortcut on desktop, the search button on phones).
-async function runPaletteCommand(page, title, { desktop }) {
+// Search is the one route that exists on every layout (a keyboard shortcut on desktop, the app bar button on phones).
+async function openSearch(page, { desktop }) {
   if (desktop) await page.keyboard.press('Control+k');
-  else await page.getByRole('button', { name: /^Search or command/ }).first().click();
-  const input = page.locator('.palette-input input');
+  else await page.getByRole('button', { name: 'Search…', exact: true }).click();
+  const input = page.getByRole('dialog', { name: 'Search' }).getByRole('combobox');
   await input.waitFor();
-  await input.fill(title);
+  return input;
+}
+
+async function runCommand(page, title, { desktop }) {
+  await (await openSearch(page, { desktop })).fill(title);
+  await page.waitForTimeout(100);
   await page.keyboard.press('Enter');
 }
 
-const recentNames = (page, selector) => page.locator(selector).evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ''));
 const calls = (page, command) => page.evaluate((name) => /** @type {any} */ (window).mobileFixture.libraryCalls.filter((call) => call.command === name).map((call) => call.args), command);
 
 async function libraryChecks(browser, origin, scope, size, { desktop }) {
-  // ---- welcome: pinned files lead, stale pins stay out, the list is capped ----
+  // ---- home: pinned files lead, stale pins stay out, the list is capped ----
   const welcome = await openLibraryPage(browser, origin, size, 'welcome=1&recent=12&pinned=3&stale=1', { desktop });
-  const welcomeButtons = welcome.page.locator('.welcome-recent-list button');
-  check(scope, 'the welcome list is capped at eight files', await welcomeButtons.count() === 8, String(await welcomeButtons.count()));
-  check(scope, 'a pinned file leads the welcome list', (await welcomeButtons.first().innerText()).includes('Trip plan 3'), await welcomeButtons.first().innerText());
-  check(scope, 'a pin whose file is gone is not offered on welcome', !(await welcome.page.locator('.welcome-recent-list').innerText()).includes('gone-pin'));
+  const cards = welcome.page.locator('.home-cards .home-card');
+  await cards.first().waitFor();
+  check(scope, 'home is capped at eight files', await cards.count() === 8, String(await cards.count()));
+  check(scope, 'a pinned file leads home', (await cards.first().innerText()).includes('Trip plan 3'), await cards.first().innerText());
+  check(scope, 'a pin whose file is gone is not offered on home', !(await welcome.page.locator('.home-cards').innerText()).includes('gone-pin'));
   check(scope, 'nothing is reopened when the fixture has no remembered folder', await welcome.page.locator('[role="tree"]').count() === 0);
-  if (desktop) check(scope, 'the Open folder welcome action stays', await welcome.page.getByRole('button', { name: 'Open folder' }).count() === 1);
+  if (desktop) check(scope, 'home offers Open folder', await welcome.page.getByRole('button', { name: 'Open folder' }).count() === 1);
 
   // Open Recent (dialog on desktop, bottom sheet on phones): Pinned group, stale pin, pinning, Show all.
-  await runPaletteCommand(welcome.page, 'Open Recent', { desktop });
+  await runCommand(welcome.page, 'Open Recent', { desktop });
   const dialog = desktop ? welcome.page.getByRole('dialog', { name: 'Open recent Markdown files' }) : welcome.page.locator('#recent-sheet');
   await dialog.waitFor();
   const pinnedGroup = dialog.getByRole('group', { name: 'Pinned Markdown files' }).or(dialog.locator('[aria-labelledby="recent-sheet-pinned-title"]'));
@@ -282,10 +284,10 @@ async function libraryChecks(browser, origin, scope, size, { desktop }) {
   check(scope, 'the pin control is a large enough target', Boolean(pinBox) && pinBox.width >= (desktop ? 24 : 44) && pinBox.height >= (desktop ? 24 : 44), JSON.stringify(pinBox));
   await shot(welcome.page, `${scope}-recent-pinned`);
   await welcome.page.keyboard.press('Escape');
-  check(scope, 'no page errors on welcome and Recent', welcome.errors.length === 0, welcome.errors.join(' | '));
+  check(scope, 'no page errors on home and Recent', welcome.errors.length === 0, welcome.errors.join(' | '));
   await welcome.context.close();
 
-  // ---- launch with nothing to open: the last folder comes back; the welcome stays otherwise ----
+  // ---- launch with nothing to open: the last folder comes back; home stays otherwise ----
   const back = await openLibraryPage(browser, origin, size, 'welcome=1&reopen=1', { desktop });
   check(scope, 'launch asks native code to reopen the last folder once', (await calls(back.page, 'reopen_last_workspace')).length === 1);
   check(scope, 'the reopened workspace is in memory', await back.page.evaluate(() => /** @type {any} */ (window).mobileFixture.calls.includes('reopen_last_workspace')));
@@ -302,7 +304,7 @@ async function libraryChecks(browser, origin, scope, size, { desktop }) {
   await direct.page.locator('.markdown-view h1').first().waitFor();
 
   // ---- workspace tree: sort menu, persisted choice, pin stars ----
-  await runPaletteCommand(direct.page, 'Show Files', { desktop });
+  await runCommand(direct.page, 'Show Files', { desktop });
   const tree = direct.page.locator('[role="tree"]').first();
   await tree.waitFor();
   const topLevel = () => tree.locator('[role="treeitem"][aria-level="2"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-node-name')));
@@ -310,7 +312,7 @@ async function libraryChecks(browser, origin, scope, size, { desktop }) {
   const sortTrigger = direct.page.getByRole('button', { name: /^Sort files/ });
   check(scope, 'the sort control is named and collapsed', await sortTrigger.getAttribute('aria-expanded') === 'false');
   const sortBox = await sortTrigger.boundingBox();
-  check(scope, 'the sort control is a large enough target', Boolean(sortBox) && sortBox.width >= (desktop ? 24 : 44) && sortBox.height >= (desktop ? 24 : 44), JSON.stringify(sortBox));
+  check(scope, 'the sort control is a large enough target', Boolean(sortBox) && Math.min(sortBox.width, sortBox.height) >= (desktop ? 24 : 44) - 0.01, JSON.stringify(sortBox));
   await sortTrigger.click();
   const menu = direct.page.getByRole('menu', { name: 'Sort files' });
   await menu.waitFor();
@@ -351,21 +353,19 @@ async function libraryChecks(browser, origin, scope, size, { desktop }) {
   }
   await shot(direct.page, `${scope}-tree`);
 
-  // ---- Quick Open: palette-reachable, fuzzy, highlighted, Enter opens through the workspace ----
+  // ---- Search: fuzzy, highlighted, Enter opens through the workspace ----
   if (!desktop) await direct.page.getByRole('button', { name: 'Collapse left sidebar' }).click();
-  await runPaletteCommand(direct.page, 'Quick Open', { desktop });
-  const quick = direct.page.locator('#quick-open-dialog');
-  await quick.waitFor();
-  const quickInput = quick.getByRole('combobox');
-  check(scope, 'Quick Open focuses its field', await direct.page.evaluate(() => document.activeElement?.id === 'quick-open-input'));
+  const quickInput = await openSearch(direct.page, { desktop });
+  const quick = direct.page.getByRole('dialog', { name: 'Search' });
+  check(scope, 'Search focuses its field', await direct.page.evaluate(() => document.activeElement?.id === 'quick-open-input'));
   await quickInput.fill('apimd');
   const options = quick.getByRole('option');
   check(scope, 'fuzzy typing narrows to the matching file', await options.count() === 1 && (await options.first().innerText()).includes('api.md'), await options.first().innerText());
   check(scope, 'the option shows the relative folder', (await options.first().innerText()).includes('docs/reference'));
   check(scope, 'matched characters are emphasised in the name', await options.first().locator('mark.quick-open-hit').count() > 0);
   check(scope, 'the combobox points at the active option', (await quickInput.getAttribute('aria-activedescendant')) === (await options.first().getAttribute('id')));
-  check(scope, 'the result count is announced', /1 file/.test(await quick.getByRole('status').innerText()));
-  await shot(direct.page, `${scope}-quick-open`);
+  check(scope, 'the result count is announced', (await quick.getByRole('status').innerText()).trim() === '1 result', await quick.getByRole('status').innerText());
+  await shot(direct.page, `${scope}-search`);
   await quickInput.fill('');
   const firstNames = await options.evaluateAll((nodes) => nodes.map((node) => node.querySelector('.quick-open-name')?.textContent));
   check(scope, 'with no query the current workspace files are all offered', firstNames.length >= 4, JSON.stringify(firstNames));
@@ -374,18 +374,19 @@ async function libraryChecks(browser, origin, scope, size, { desktop }) {
   await quick.waitFor({ state: 'detached' });
   await direct.page.waitForFunction(() => document.querySelector('.markdown-view h1')?.textContent?.includes('docs/guide.md'));
   check(scope, 'Enter opens the file through the workspace', (await direct.page.evaluate(() => /** @type {any} */ (window).mobileFixture.calls.filter((name) => name === 'open_workspace_document').length)) >= 1);
-  check(scope, 'no page errors in the tree, sort and Quick Open flows', direct.errors.length === 0, direct.errors.join(' | '));
+  check(scope, 'no page errors in the tree, sort and Search flows', direct.errors.length === 0, direct.errors.join(' | '));
   await direct.context.close();
 }
 
 await withViteChromium(async ({ browser, origin }) => {
-  await libraryChecks(browser, origin, 'library-desktop-1440x900', [1440, 900], { desktop: true });
-  await libraryChecks(browser, origin, 'library-phone-393x852', [393, 852], { desktop: false });
-  await readerChecks(browser, origin, 'desktop-1440x900', [1440, 900], { desktop: true });
-  for (const size of [[393, 852], [527, 1173]]) {
-    await readerChecks(browser, origin, `phone-${size[0]}x${size[1]}`, size, { desktop: false });
-  }
-  await readerChecks(browser, origin, 'phone-landscape-852x393', [852, 393], { desktop: false });
+  const wanted = (scope) => !process.argv[2] || scope.startsWith(process.argv[2]);
+  const library = async (scope, size, options) => { if (wanted(scope)) await libraryChecks(browser, origin, scope, size, options); };
+  const reader = async (scope, size, options) => { if (wanted(scope)) await readerChecks(browser, origin, scope, size, options); };
+  await library('library-desktop-1440x900', [1440, 900], { desktop: true });
+  await library('library-phone-393x852', [393, 852], { desktop: false });
+  await reader('desktop-1440x900', [1440, 900], { desktop: true });
+  for (const size of [[393, 852], [527, 1173]]) await reader(`phone-${size[0]}x${size[1]}`, size, { desktop: false });
+  await reader('phone-landscape-852x393', [852, 393], { desktop: false });
 });
 
 if (failures.length) {

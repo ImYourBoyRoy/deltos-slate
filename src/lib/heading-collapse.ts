@@ -28,7 +28,7 @@ export function headingLevel(element: Element): number {
 
 /** Blocks in document order, looking through the chunk wrappers of large read-only mounts. */
 export function topLevelBlocks(root: HTMLElement): HTMLElement[] {
-  return mountedTopLevelBlocks(root).filter((child) => !child.classList.contains('block-handle-layer'));
+  return mountedTopLevelBlocks(root);
 }
 
 /** The same list as `topLevelBlocks`, produced in steps (a 5 MiB article has tens of thousands). */
@@ -39,11 +39,11 @@ export function* topLevelBlocksSteps(root: HTMLElement): Steps<HTMLElement[]> {
     if (!(child instanceof HTMLElement)) continue;
     if (child.hasAttribute(MOUNT_CHUNK_ATTRIBUTE)) {
       for (const inner of child.children) {
-        if (inner instanceof HTMLElement && !inner.classList.contains('block-handle-layer')) blocks.push(inner);
+        if (inner instanceof HTMLElement) blocks.push(inner);
       }
       sinceYield += child.childElementCount;
     } else {
-      if (!child.classList.contains('block-handle-layer')) blocks.push(child);
+      blocks.push(child);
       sinceYield += 1;
     }
     if (sinceYield >= 256) {

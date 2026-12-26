@@ -19,7 +19,6 @@ function host(overrides: Partial<UpdaterHost> = {}): UpdaterHost & { status: str
     showAbout: vi.fn(),
     hideAbout: vi.fn(),
     dirtyTabIds: () => [],
-    flushPendingVisualEdit: () => true,
     settleSaves: async () => undefined,
     nextTick: async () => undefined,
     drainRecovery: async () => undefined,
@@ -29,7 +28,7 @@ function host(overrides: Partial<UpdaterHost> = {}): UpdaterHost & { status: str
 
 function api(overrides: Partial<UpdaterApi> = {}): UpdaterApi {
   return {
-    check: vi.fn().mockResolvedValue({ state: 'current', message: 'Markdown Desktop is up to date' }),
+    check: vi.fn().mockResolvedValue({ state: 'current', message: 'Deltos Slate is up to date' }),
     install: vi.fn().mockResolvedValue({ installed: true, relaunched: true }),
     ...overrides,
   };
@@ -46,7 +45,7 @@ describe('UpdaterController checks', () => {
     expect(controller.checkState).toBe('idle');
     await controller.check({ manual: true });
     expect(controller.checkState).toBe('error');
-    expect(h.status).toEqual(['Update checks are available in the desktop build']);
+    expect(h.status).toEqual(['Update checks work in the installed app only']);
   });
 
   it('shows the banner for a new version and opens About for manual checks', async () => {
@@ -124,7 +123,7 @@ describe('UpdaterController install flow', () => {
     expect(order).toEqual(['drain:a', 'install']);
     expect(controller.checkState).toBe('current');
     expect(controller.pending).toBeUndefined();
-    expect(h.status.at(-1)).toBe('Update installed. Restart Markdown Desktop to finish.');
+    expect(h.status.at(-1)).toBe('Update installed. Restart Deltos Slate to finish.');
   });
 
   it('refuses to install while a recovery snapshot cannot be written', async () => {
@@ -151,15 +150,6 @@ describe('UpdaterController install flow', () => {
     expect(controller.pending).toBe(found);
     expect(controller.showConfirm).toBe(true);
     expect(controller.errorMessage).toBe('network down');
-  });
-
-  it('stops before changing state when a visual edit cannot be flushed', async () => {
-    const install = vi.fn();
-    const h = host({ flushPendingVisualEdit: () => false });
-    const { controller } = await available(h, { install });
-    await controller.confirmInstall();
-    expect(controller.checkState).toBe('available');
-    expect(install).not.toHaveBeenCalled();
   });
 
   it('records dismissals and releases the pending resource on dispose', async () => {

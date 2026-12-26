@@ -1,4 +1,4 @@
-use comrak::{Arena, Options, nodes::NodeValue, parse_document};
+use comrak::{Arena, Options, html::Anchorizer, nodes::NodeValue, parse_document};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -93,11 +93,17 @@ fn render_with_context(
     // Disallowed raw HTML (script, arbitrary iframe, xmp, …) is stripped by
     // the renderer boundary instead of relying on Comrak's escape-at-render
     // tagfilter. Approved provider frames are allowlisted separately.
-    options.extension.front_matter_delimiter = extended.then(|| "---".to_owned());
+    // GitHub shows YAML front matter as a table above the document. Only take
+    // a leading `---` block for that when it really holds `key:` lines, so a
+    // file that opens with a thematic break keeps its text.
+    options.extension.front_matter_delimiter =
+        (extended || (github && has_yaml_front_matter(source))).then(|| "---".to_owned());
+    // `:tada:` and friends (the gemoji set GitHub uses).
+    options.extension.shortcodes = github;
     // GitHub documents both dollar-delimited math and reference footnotes in
     // Markdown files. Keep them enabled for the GitHub profile while leaving
     // CommonMark Strict genuinely strict.
-    options.extension.math_dollars = github;
+    options.extension.math_dollars = github || extended;
     options.extension.math_code = github;
     options.extension.footnotes = github;
     // GitHub READMEs support the [!NOTE] family; strict CommonMark does not.
@@ -168,11 +174,9 @@ fn render_with_context(
         .collect();
 
     let mut headings = Vec::new();
-    let mut used_slugs = HashSet::new();
-    // Next duplicate suffix to try per base slug. Every smaller suffix is
-    // already taken, so resuming there keeps repeated headings linear
-    // instead of rescanning `base-2`, `base-3`, ... for each duplicate.
-    let mut next_suffix: HashMap<String, usize> = HashMap::new();
+    // The same algorithm github.com uses, so a link that works there works
+    // here: `A & B` is `a--b` and a repeated heading gets `-1`, `-2`, …
+    let mut anchorizer = Anchorizer::new();
     let mut heading_bases = HashSet::new();
     let mut links = Vec::new();
     let mut issues = Vec::new();
@@ -183,7 +187,7 @@ fn render_with_context(
         match value {
             NodeValue::Heading(heading) => {
                 let text = collect_text(node).trim().to_owned();
-                let base = slugify(&text);
+                let base = Anchorizer::new().anchorize(&text);
                 if compatibility_target == GITHUB_README_TARGET
                     && !heading_bases.insert(base.clone())
                 {
@@ -202,17 +206,7 @@ fn render_with_context(
                         },
                     ));
                 }
-                let mut slug = base.clone();
-                if !used_slugs.insert(slug.clone()) {
-                    let suffix = next_suffix.entry(base.clone()).or_insert(1);
-                    loop {
-                        *suffix += 1;
-                        slug = format!("{base}-{suffix}");
-                        if used_slugs.insert(slug.clone()) {
-                            break;
-                        }
-                    }
-                }
+                let slug = anchorizer.anchorize(&text);
                 headings.push(Heading {
                     level: heading.level,
                     text,
@@ -990,21 +984,27 @@ fn apply_compatibility_target(issues: &mut Vec<Issue>, compatibility_target: &st
     issues.retain(|issue| issue.scope != "compatibility" || target_enabled);
 }
 
-pub fn slugify(input: &str) -> String {
-    let mut slug = String::new();
-    let mut pending_dash = false;
-    for ch in input.chars().flat_map(char::to_lowercase) {
-        if ch.is_alphanumeric() {
-            if pending_dash && !slug.is_empty() {
-                slug.push('-');
-            }
-            pending_dash = false;
-            slug.push(ch);
-        } else if ch.is_whitespace() || ch == '-' {
-            pending_dash = true;
-        }
+/// Whether the document opens with `---`, `key: value` lines and `---`.
+fn has_yaml_front_matter(source: &str) -> bool {
+    let mut lines = source.trim_start_matches('\u{feff}').lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return false;
     }
-    slug.trim_matches('-').to_owned()
+    let mut first = true;
+    for line in lines {
+        let line = line.trim_end();
+        if line == "---" {
+            return !first;
+        }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if first && crate::markdown_incremental::front_matter_entry(line).is_none() {
+            return false;
+        }
+        first = false;
+    }
+    false
 }
 
 fn link_kind(target: &str) -> &str {
@@ -1026,36 +1026,182 @@ fn supported_fence(info: &str) -> bool {
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    matches!(
-        language.as_str(),
-        "" | "text"
-            | "plaintext"
-            | "md"
-            | "markdown"
-            | "js"
-            | "javascript"
-            | "ts"
-            | "typescript"
-            | "rust"
-            | "rs"
-            | "python"
-            | "py"
-            | "bash"
-            | "sh"
-            | "shell"
-            | "powershell"
-            | "ps"
-            | "json"
-            | "yaml"
-            | "toml"
-            | "html"
-            | "css"
-            | "sql"
-            | "mermaid"
-            | "dot"
-            | "graphviz"
-    )
+    language.is_empty() || KNOWN_FENCES.binary_search(&language.as_str()).is_ok()
 }
+
+/// Fence names that readers highlight or treat as plain text on purpose.
+/// Sorted: looked up with a binary search.
+const KNOWN_FENCES: &[&str] = &[
+    "asciidoc",
+    "asm",
+    "awk",
+    "bash",
+    "bat",
+    "batch",
+    "c",
+    "c++",
+    "cc",
+    "cjs",
+    "clj",
+    "clojure",
+    "cmake",
+    "cmd",
+    "coffee",
+    "coffeescript",
+    "console",
+    "cpp",
+    "cs",
+    "csharp",
+    "css",
+    "csv",
+    "dart",
+    "diff",
+    "docker",
+    "dockerfile",
+    "dot",
+    "dotenv",
+    "ejs",
+    "elixir",
+    "env",
+    "erb",
+    "erl",
+    "erlang",
+    "ex",
+    "exs",
+    "fish",
+    "fortran",
+    "fs",
+    "fsharp",
+    "geojson",
+    "git-commit",
+    "gitignore",
+    "go",
+    "golang",
+    "gql",
+    "graphql",
+    "graphviz",
+    "groovy",
+    "h",
+    "handlebars",
+    "haskell",
+    "hcl",
+    "hpp",
+    "hs",
+    "html",
+    "http",
+    "ini",
+    "java",
+    "javascript",
+    "jinja",
+    "jl",
+    "js",
+    "json",
+    "json5",
+    "jsonc",
+    "jsonl",
+    "jsx",
+    "julia",
+    "kotlin",
+    "kt",
+    "latex",
+    "less",
+    "liquid",
+    "lisp",
+    "log",
+    "lua",
+    "make",
+    "makefile",
+    "markdown",
+    "math",
+    "matlab",
+    "md",
+    "mermaid",
+    "mjs",
+    "ml",
+    "mysql",
+    "nasm",
+    "nginx",
+    "nim",
+    "nix",
+    "none",
+    "objc",
+    "objective-c",
+    "objectivec",
+    "ocaml",
+    "octave",
+    "pascal",
+    "patch",
+    "perl",
+    "php",
+    "pl",
+    "plain",
+    "plaintext",
+    "plsql",
+    "postgresql",
+    "powershell",
+    "prolog",
+    "properties",
+    "proto",
+    "protobuf",
+    "ps",
+    "ps1",
+    "pug",
+    "pwsh",
+    "py",
+    "python",
+    "r",
+    "racket",
+    "rb",
+    "regex",
+    "rs",
+    "rst",
+    "ruby",
+    "rust",
+    "sass",
+    "scala",
+    "scheme",
+    "scss",
+    "sed",
+    "sh",
+    "sh-session",
+    "shell",
+    "shell-session",
+    "sol",
+    "solidity",
+    "sql",
+    "sqlite",
+    "stl",
+    "stylus",
+    "svelte",
+    "svg",
+    "swift",
+    "tcl",
+    "terraform",
+    "tex",
+    "text",
+    "tf",
+    "toml",
+    "topojson",
+    "ts",
+    "tsv",
+    "tsx",
+    "twig",
+    "txt",
+    "typescript",
+    "vb",
+    "vbnet",
+    "verilog",
+    "vhdl",
+    "vim",
+    "viml",
+    "vue",
+    "wasm",
+    "xml",
+    "yaml",
+    "yml",
+    "zig",
+    "zsh",
+];
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -1093,6 +1239,14 @@ pub(crate) mod tests {
 
         let strict = render("$x$[^x]\n\n[^x]: note\n", "commonmarkStrict");
         assert!(!strict.html.contains("data-math-style"));
+        // Prices are not formulas, escaped or not.
+        for source in ["Cost: \\$5 or \\$6.", "Cost: $5 or $6."] {
+            for profile in ["github", "extended"] {
+                let html = render(source, profile).html;
+                assert!(!html.contains("data-math-style"), "{html}");
+                assert!(html.contains("$5 or $6"), "{html}");
+            }
+        }
         assert!(!strict.html.contains("data-footnote-ref"));
     }
 
@@ -1148,7 +1302,7 @@ pub(crate) mod tests {
     fn duplicate_heading_slugs_are_distinct() {
         let rendered = render("# Same\n\n## Same\n", "github");
         assert_eq!(rendered.headings[0].slug, "same");
-        assert_eq!(rendered.headings[1].slug, "same-2");
+        assert_eq!(rendered.headings[1].slug, "same-1");
     }
 
     #[test]
@@ -2119,8 +2273,8 @@ pub(crate) mod tests {
 
         assert_eq!(rendered.headings.len(), 20_000);
         assert_eq!(rendered.headings[0].slug, "same");
-        assert_eq!(rendered.headings[1].slug, "same-2");
-        assert_eq!(rendered.headings[19_999].slug, "same-20000");
+        assert_eq!(rendered.headings[1].slug, "same-1");
+        assert_eq!(rendered.headings[19_999].slug, "same-19999");
         let unique: std::collections::HashSet<_> = rendered
             .headings
             .iter()
@@ -2131,10 +2285,64 @@ pub(crate) mod tests {
 
     #[test]
     fn duplicate_heading_slugs_skip_suffixes_that_are_already_taken() {
-        // A literal "A 2" heading already owns `a-2`; the duplicate "A" must
-        // move on to `a-3`, and a later duplicate of "A 2" gets `a-2-2`.
+        // A literal "A 2" heading already owns `a-2`; the third "A" must move
+        // on to `a-3`, and a later duplicate of "A 2" gets `a-2-1`.
         let rendered = render("# A\n\n# A 2\n\n# A\n\n# A\n\n# A 2\n", "github");
         let slugs: Vec<_> = rendered.headings.iter().map(|h| h.slug.as_str()).collect();
-        assert_eq!(slugs, ["a", "a-2", "a-3", "a-4", "a-2-2"]);
+        assert_eq!(slugs, ["a", "a-2", "a-1", "a-3", "a-2-1"]);
+    }
+
+    #[test]
+    fn heading_anchors_match_github() {
+        let rendered = render(
+            "# A & B\n\n# snake_case `code`\n\n# What's new? (v1.2)\n\n# Über Größe\n",
+            "github",
+        );
+        let slugs: Vec<_> = rendered.headings.iter().map(|h| h.slug.as_str()).collect();
+        assert_eq!(
+            slugs,
+            ["a--b", "snake_case-code", "whats-new-v12", "über-größe"]
+        );
+    }
+
+    #[test]
+    fn github_front_matter_is_a_table_and_a_leading_rule_stays_text() {
+        let rendered = render(
+            "---\ntitle: Hi <b>x</b>\ntags:\n  - a\n  - b\n---\n\n# T\n",
+            "github",
+        );
+        assert!(
+            rendered.html.contains("<th scope=\"col\">title</th>"),
+            "{}",
+            rendered.html
+        );
+        assert!(rendered.html.contains("Hi &lt;b&gt;x&lt;/b&gt;"));
+        assert!(rendered.html.contains("<td>a, b</td>"));
+        // Linked scrolling and selection find the table through this position.
+        assert!(rendered.html.contains("data-sourcepos=\"1:1-6:3\""));
+        assert_eq!(rendered.headings.len(), 1);
+        let rule = render("---\n\nplain words\n\n---\n", "github");
+        assert!(rule.html.contains("plain words"));
+        let strict = render("---\ntitle: Hi\n---\n", "commonmarkStrict");
+        assert!(strict.html.contains("title: Hi"));
+    }
+
+    #[test]
+    fn github_shortcodes_code_languages_and_pictures_render() {
+        let rendered = render(
+            ":tada: `:tada:`\n\n```rust\nfn a() {}\n```\n\n<code class=\"language-x evil\">c</code>\n\n\
+             <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"d.png\"><img src=\"l.png\" alt=\"a\"></picture>\n",
+            "github",
+        );
+        assert!(rendered.html.contains('🎉'));
+        assert!(rendered.html.contains(":tada:</code>"));
+        assert!(
+            rendered.html.contains("class=\"language-rust\""),
+            "{}",
+            rendered.html
+        );
+        assert!(!rendered.html.contains("evil"));
+        assert!(rendered.html.contains("<picture>") && rendered.html.contains("srcset=\"d.png\""));
+        assert!(KNOWN_FENCES.is_sorted());
     }
 }

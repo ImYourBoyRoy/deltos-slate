@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the iPhone and iPad app by `tauri ios`. Not built or tried yet: see docs/STORE-RELEASE.md. -->
+<plist version="1.0">
+<dict>
+  <!-- "My documents" is the app's Documents folder: show it in the Files app. -->
+  <key>UIFileSharingEnabled</key>
+  <true/>
+  <!-- Edit a document where it is (iCloud Drive, Google Drive), not in a copy. -->
+  <key>LSSupportsOpeningDocumentsInPlace</key>
+  <true/>
+  <!-- Shown when a person connects to a NAS or server at home. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>To copy your documents to storage in your own network, such as a NAS.</string>
+  <!-- The backups in iCloud Drive show in the Files app. Needs the iCloud entitlement. -->
+  <key>NSUbiquitousContainers</key>
+  <dict>
+    <key>iCloud.com.deltos.slate</key>
+    <dict>
+      <key>NSUbiquitousContainerIsDocumentScopePublic</key><true/>
+      <key>NSUbiquitousContainerName</key><string>Deltos Slate</string>
+      <key>NSUbiquitousContainerSupportedFolderLevels</key><string>Any</string>
+    </dict>
+  </dict>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Slate document</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>LSItemContentTypes</key><array><string>com.deltos.slate.document</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Markdown document</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>TextPack document</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>org.textbundle.package</string></array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.deltos.slate.document</string>
+      <key>UTTypeDescription</key><string>Slate document</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>slate</string></array></dict>
+    </dict>
+  </array>
+  <key>UTImportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>net.daringfireball.markdown</string>
+      <key>UTTypeDescription</key><string>Markdown document</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>md</string><string>markdown</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.textbundle.package</string>
+      <key>UTTypeDescription</key><string>TextPack document</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>textpack</string></array></dict>
+    </dict>
+  </array>
+</dict>
+</plist>

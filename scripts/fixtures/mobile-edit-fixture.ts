@@ -41,6 +41,9 @@ for (let index = 1; index <= Math.max(docCount, 1); index += 1) {
 const workspaceFiles = ['README.md', 'docs/guide.md', 'docs/reference/api.md', 'journal/2026-01-01.md'];
 
 const fixture = {
+  /** The document as it was opened, and the last text the app saved. */
+  source: PLAIN,
+  saved: '',
   calls: [] as string[],
   unknown: [] as string[],
   emit(name: string, payload: unknown = null) {
@@ -153,6 +156,10 @@ Object.assign(window, {
       if (command === 'acceptance_context') return { enabled: false };
       if (command === 'list_recovery') return [];
       if (command === 'get_recent_documents') return recentPaths;
+      if (command === 'get_recent_previews') return [];
+      if (command === 'list_versions') return [];
+      if (command === 'resolve_asset') return { assetId: 'art', dataUri: ART_SVG, mime: 'image/svg+xml' };
+      if (command === 'create_untitled_document') { const blank = await opened('doc-1', String(args.source ?? '')); return { ...blank, id: 'untitled:1', title: 'Untitled', meta: { ...blank.meta, path: '', fileName: 'Untitled.md' } }; }
       if (command === 'set_recent_documents') return args.paths;
       if (command === 'validate_recent_document_paths') return args.paths ?? recentPaths;
       if (command === 'get_app_setting') return null;
@@ -160,6 +167,7 @@ Object.assign(window, {
       if (command === 'render_source') return render(args.source as string);
       if (command === 'lint_document_references') return [];
       if (command === 'save_recovery' || command === 'clear_recovery' || command === 'discard_recovery' || command === 'close_document' || command === 'set_update_shutdown_approval' || command === 'complete_shutdown') return;
+      if (command === 'save_document') fixture.saved = String(args.source);
       if (command === 'save_document') return { revision: 'saved', meta: (await opened('doc-1', String(args.source))).meta };
       if (command === 'inspect_document') return { diskSource: documents.get('doc-1')!.source, currentRevision: 'baseline', diskMeta: (await opened('doc-1')).meta };
       if (command === 'plugin:updater|check') return null;

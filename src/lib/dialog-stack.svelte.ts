@@ -83,7 +83,7 @@ export class DialogStack {
   }
 }
 
-export const DIALOG_STACK_CONTEXT = Symbol('markdown-desktop.dialog-stack');
+export const DIALOG_STACK_CONTEXT = Symbol('deltos-slate.dialog-stack');
 const fallbackStack = new DialogStack();
 
 export function provideDialogStack(stack: DialogStack = new DialogStack()): DialogStack {

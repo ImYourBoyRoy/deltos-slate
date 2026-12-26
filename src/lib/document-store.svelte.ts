@@ -107,7 +107,7 @@ export class DocumentStore {
   }
 }
 
-const DOCUMENT_STORE = Symbol('markdown-desktop.document-store');
+const DOCUMENT_STORE = Symbol('deltos-slate.document-store');
 
 export function provideDocumentStore(store: DocumentStore = new DocumentStore()): DocumentStore {
   setContext(DOCUMENT_STORE, store);

@@ -13,3 +13,24 @@ export function pageCspNonce(root: ParentNode = document): string {
   }
   return '';
 }
+
+/**
+ * Put already sanitized markup into `target` with its own styles intact.
+ *
+ * The same nonce makes the browser drop `<style>` elements and `style="…"` attributes that arrive as
+ * markup, which turns a Mermaid drawing into black boxes. The markup is parsed in an inert document,
+ * its `<style>` elements get the page nonce, and its style attributes are applied through the CSSOM,
+ * which the policy allows. This only styles markup the caller has sanitized; it runs no script.
+ */
+export function setStyledMarkup(target: Element, markup: string, nonce = pageCspNonce()) {
+  const holder = document.implementation.createHTMLDocument('').createElement('div');
+  holder.innerHTML = markup;
+  if (nonce) {
+    for (const style of holder.querySelectorAll('style')) style.setAttribute('nonce', nonce);
+  }
+  const inline = [...holder.querySelectorAll<HTMLElement | SVGElement>('[style]')].map(
+    (element) => [element, element.getAttribute('style') ?? ''] as const,
+  );
+  target.replaceChildren(...holder.childNodes);
+  for (const [element, css] of inline) element.style.cssText = css;
+}

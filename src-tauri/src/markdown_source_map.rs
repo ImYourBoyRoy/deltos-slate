@@ -190,7 +190,8 @@ fn map_kind(value: &NodeValue) -> Option<&'static str> {
         NodeValue::Table(_) => Some("table"),
         NodeValue::TableRow(_) => Some("table_row"),
         NodeValue::TableCell => Some("table_cell"),
-        NodeValue::Text(_) => Some("text"),
+        // An emoji shortcode is text the reader sees; its span covers `:name:`.
+        NodeValue::Text(_) | NodeValue::ShortCode(_) => Some("text"),
         NodeValue::TaskItem(_) => Some("task_item"),
         NodeValue::SoftBreak => Some("soft_break"),
         NodeValue::LineBreak => Some("line_break"),
@@ -767,7 +768,7 @@ mod tests {
 
     #[test]
     fn readme_heading_with_inline_image_keeps_atx_markers_in_heading_span() {
-        let markdown = "# <img src=\"./src-tauri/icons/icon.png\" alt=\"\" width=\"40\" /> Markdown Desktop\n\nA focused desktop viewer and editor for ordinary Markdown files.\n";
+        let markdown = "# <img src=\"./src-tauri/icons/icon.png\" alt=\"\" width=\"40\" /> Deltos Slate\n\nA focused desktop viewer and editor for ordinary Markdown files.\n";
         let source_map = source_map_for(markdown);
         let heading = source_map
             .spans
@@ -798,9 +799,12 @@ mod tests {
         let what_you_get_at = markdown
             .find("## What you get")
             .expect("What you get heading");
-        let list_at = markdown
-            .find("- **Rendered, Source, and Split**")
+        // The first list under that heading, whatever the README says there.
+        let list_at = markdown[what_you_get_at..]
+            .find("\n- ")
+            .map(|at| what_you_get_at + at + 1)
             .expect("features list");
+        let first_item = markdown[list_at..].lines().next().expect("first item");
         let table_at = markdown.find("<table>").expect("theme table");
 
         let heading = source_map
@@ -826,7 +830,7 @@ mod tests {
         let list_text = &markdown[list.source_byte_start..list.source_byte_end];
         assert_eq!(heading_text, "## What you get");
         assert!(
-            list_text.starts_with("- **Rendered, Source, and Split**"),
+            list_text.starts_with(first_item),
             "list started with {:?}",
             &list_text[..list_text.len().min(40)]
         );
@@ -888,7 +892,7 @@ mod tests {
         let last = items[items.len() - 1];
         let first_text = &markdown[first.source_byte_start..first.source_byte_end];
         assert!(
-            first_text.starts_with("- **Rendered"),
+            first_text.starts_with(first_item),
             "first list item started with {:?}",
             &first_text[..first_text.len().min(32)]
         );

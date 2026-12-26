@@ -3,7 +3,6 @@
  * Binds application shell state to the packaged acceptance probe suite.
  */
 import {
-  ACCEPTANCE_VISUAL_PROBE,
   runAcceptanceSuite,
   type AcceptanceReport,
   type AcceptanceRunnerContext,
@@ -19,17 +18,16 @@ export interface AcceptanceRunnerDeps {
   enableEditing(): Promise<void>;
   setViewMode(mode: 'rendered' | 'source' | 'split'): Promise<void>;
   getStatusMessage(): string;
-  flushPendingVisualEdit(): boolean;
-  commitVisualDraft(): void;
-  undoVisualChange(): void;
-  redoVisualChange(): void;
+  undoSourceChange(): void;
+  redoSourceChange(): void;
   saveActive(): Promise<void>;
   reloadTab(tabId: string): Promise<void>;
   readDiskSource(documentId: string): Promise<string>;
   openFind(query: string): Promise<void>;
   getFindSummary(): string | undefined;
   closeFind?: (() => Promise<void>) | undefined;
-  applyVisualProbeEdit(probe: string, replacement: string): Promise<boolean>;
+  typeOnPage(probe: string, text: string): Promise<void>;
+  continueAfterEnter(probe: string, text: string): Promise<void>;
   simulateImeEdit(probe: string, composedText: string): Promise<boolean>;
   measureSplitTypingLatency(characters: number): Promise<number>;
   waitForRenderedDiagram?: ((language: 'mermaid' | 'graphviz', timeoutMs?: number) => Promise<boolean>) | undefined;
@@ -38,8 +36,6 @@ export interface AcceptanceRunnerDeps {
   selectRenderedTextProbe?: (() => Promise<boolean>) | undefined;
   selectSourceTextProbe?: (() => Promise<boolean>) | undefined;
   selectRenderedCrossBlockTextProbe?: (() => Promise<boolean>) | undefined;
-  dragRenderedBlock?: (() => Promise<boolean>) | undefined;
-  deleteRenderedBlock?: (() => Promise<boolean>) | undefined;
   getEditorSelection?: (() => { from: number; to: number }) | undefined;
   readSplitPaneScroll?: (() => { source: number; rendered: number }) | undefined;
   isRenderedBadgeHighlighted?: (() => boolean) | undefined;
@@ -67,14 +63,10 @@ export async function runPackagedAcceptance(deps: AcceptanceRunnerDeps): Promise
       const tab = deps.getActiveTab();
       return tab ? snapshot(tab) : undefined;
     },
-    typeInVisualParagraph: (_mapId, text) => deps.applyVisualProbeEdit(ACCEPTANCE_VISUAL_PROBE, text),
-    flushVisualDraft: async () => {
-      deps.flushPendingVisualEdit();
-      deps.commitVisualDraft();
-      return true;
-    },
-    undo: async () => deps.undoVisualChange(),
-    redo: async () => deps.redoVisualChange(),
+    typeOnPage: (probe, text) => deps.typeOnPage(probe, text),
+    continueAfterEnter: (probe, text) => deps.continueAfterEnter(probe, text),
+    undo: async () => deps.undoSourceChange(),
+    redo: async () => deps.redoSourceChange(),
     saveActive: () => deps.saveActive(),
     reloadActive: async () => {
       const tab = deps.getActiveTab();
@@ -90,11 +82,8 @@ export async function runPackagedAcceptance(deps: AcceptanceRunnerDeps): Promise
     openFind: (query) => deps.openFind(query),
     getFindSummary: () => deps.getFindSummary(),
     closeFind: deps.closeFind ? () => deps.closeFind!() : undefined,
-    simulateIme: (_mapId, composedText) => deps.simulateImeEdit(ACCEPTANCE_VISUAL_PROBE, composedText),
+    simulateIme: (probe, composedText) => deps.simulateImeEdit(probe, composedText),
     measureSplitTypingLatency: (characters = 12) => deps.measureSplitTypingLatency(characters),
-    waitForVisualParagraph: async (probe, timeoutMs = 30_000) => {
-      await waitForProbeParagraph(probe, timeoutMs);
-    },
     waitForRenderedDiagram: deps.waitForRenderedDiagram
       ? (language, timeoutMs = 30_000) => deps.waitForRenderedDiagram!(language, timeoutMs)
       : undefined,
@@ -111,12 +100,6 @@ export async function runPackagedAcceptance(deps: AcceptanceRunnerDeps): Promise
     selectRenderedCrossBlockTextProbe: deps.selectRenderedCrossBlockTextProbe
       ? () => deps.selectRenderedCrossBlockTextProbe!()
       : undefined,
-    dragRenderedBlock: deps.dragRenderedBlock
-      ? () => deps.dragRenderedBlock!()
-      : undefined,
-    deleteRenderedBlock: deps.deleteRenderedBlock
-      ? () => deps.deleteRenderedBlock!()
-      : undefined,
     getEditorSelection: deps.getEditorSelection,
     readSplitPaneScroll: deps.readSplitPaneScroll,
     isRenderedBadgeHighlighted: deps.isRenderedBadgeHighlighted,
@@ -124,41 +107,4 @@ export async function runPackagedAcceptance(deps: AcceptanceRunnerDeps): Promise
   };
 
   return runAcceptanceSuite(ctx);
-}
-
-export function findMapIdForProbe(probe: string): string | null {
-  const candidates = [...document.querySelectorAll<HTMLElement>('[data-visual-editable="true"]')];
-  const match = candidates.find((candidate) => (candidate.textContent ?? '').includes(probe));
-  return match?.dataset.mapId ?? null;
-}
-
-export async function waitForProbeParagraph(probe: string, timeoutMs = 10_000): Promise<HTMLElement> {
-  const started = performance.now();
-  while (performance.now() - started < timeoutMs) {
-    const match = [...document.querySelectorAll<HTMLElement>('[data-visual-editable="true"]')]
-      .find((candidate) => (candidate.textContent ?? '').includes(probe));
-    if (match) return match;
-    await new Promise((resolve) => window.setTimeout(resolve, 50));
-  }
-  throw new Error(`Timed out waiting for visual paragraph containing ${probe}`);
-}
-
-export async function dispatchImeSequence(element: HTMLElement, composedText: string) {
-  element.focus();
-  element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
-  element.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: composedText }));
-  element.textContent = composedText;
-  element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: composedText }));
-  element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: composedText }));
-  // Chromium/WebView may apply the synthetic compositionend default action and
-  // restore the pre-composition DOM because no native IME owns this test
-  // sequence. Reconcile only that synthetic DOM state through the actual
-  // input listener; never patch application source directly from the probe.
-  await new Promise<void>((resolve) => {
-    window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
-  });
-  if (element.textContent !== composedText) {
-    element.textContent = composedText;
-    element.dispatchEvent(new Event('input', { bubbles: true }));
-  }
 }

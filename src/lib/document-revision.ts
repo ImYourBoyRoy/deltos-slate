@@ -1,35 +1,17 @@
 // ./src/lib/document-revision.ts
 /**
- * Frontend content-revision ownership for source-authoritative visual editing.
+ * Frontend content-revision ownership for source-authoritative editing.
  *
  * The Rust document `revision` is a disk/conflict token. This module owns the
- * in-memory tuple that mapping, Find, hover, and visual drafts must share:
+ * in-memory tuple that mapping, Find and hover must share:
  *
  *   authoritative source + contentRevision
  *   rendered source + rendered map + renderedRevision
- *   active visual draft + transformed source range
  *
  * Mapping operations never mix a live source with a map from another revision.
- * During a visual draft the DOM still represents the rendered revision; the
- * focused draft range is transformed forward through each replacement.
  */
 import type { TextSelection } from './formatting';
 import type { SourceMap } from './types';
-
-export interface VisualDraftHistoryAnchor {
-  source: string;
-  selection: TextSelection;
-}
-
-export interface VisualDraftState {
-  mapId: string;
-  /** Live source range of the focused visual block after prior drafts. */
-  currentRange: TextSelection;
-  expectedMarkdown: string;
-  /** Source snapshot captured before the first draft keystroke in this block. */
-  historyBefore?: string | undefined;
-  historyBeforeSelection?: TextSelection | undefined;
-}
 
 export interface DocumentContentRevision {
   source: string;
@@ -37,7 +19,6 @@ export interface DocumentContentRevision {
   renderedSource: string;
   renderedRevision: number;
   sourceMap: SourceMap;
-  draft: VisualDraftState | null;
 }
 
 export interface MappingSource {
@@ -55,14 +36,13 @@ export function invalidSourceMap(): SourceMap {
 
 export function initialContentRevision(source: string, sourceMap: SourceMap): Pick<
   DocumentContentRevision,
-  'renderedSource' | 'contentRevision' | 'renderedRevision' | 'draft'
+  'renderedSource' | 'contentRevision' | 'renderedRevision'
 > {
   const synced = sourceMap.version === 1 && Boolean(sourceMap.sourceHash);
   return {
     renderedSource: source,
     contentRevision: 0,
     renderedRevision: synced ? 0 : -1,
-    draft: null,
   };
 }
 
@@ -117,30 +97,3 @@ export function transformRangeThroughReplacement(
   return null;
 }
 
-export function transformRangeThroughDraft(
-  range: TextSelection,
-  draft: VisualDraftState,
-  renderedRange: TextSelection,
-): TextSelection | null {
-  return transformRangeThroughReplacement(
-    range,
-    renderedRange,
-    draft.currentRange.to - draft.currentRange.from,
-  );
-}
-
-export function nextDraftState(
-  mapId: string,
-  previousRange: TextSelection,
-  replacement: string,
-  previousDraft?: VisualDraftState | null,
-  historyAnchor?: VisualDraftHistoryAnchor,
-): VisualDraftState {
-  return {
-    mapId,
-    currentRange: { from: previousRange.from, to: previousRange.from + replacement.length },
-    expectedMarkdown: replacement,
-    historyBefore: previousDraft?.historyBefore ?? historyAnchor?.source,
-    historyBeforeSelection: previousDraft?.historyBeforeSelection ?? historyAnchor?.selection,
-  };
-}

@@ -1,5 +1,5 @@
 //! ./src-tauri/src/default_app.rs
-//! Make Markdown Desktop the default handler for supported Markdown types.
+//! Make Deltos Slate the default handler for supported Markdown types.
 //!
 //! Contract: the frontend must pass `confirmed: true` only after the user
 //! approves an in-app prompt. Windows never writes UserChoice (OS-blocked);
@@ -9,11 +9,11 @@
 use serde::Serialize;
 
 #[cfg(windows)]
-const PRODUCT_NAME: &str = "Markdown Desktop";
+const PRODUCT_NAME: &str = "Deltos Slate";
 #[cfg(target_os = "macos")]
-const BUNDLE_ID: &str = "com.markdownnative.desktop";
+const BUNDLE_ID: &str = "com.deltos.slate";
 #[cfg(desktop)]
-const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdown"];
+const DOCUMENT_EXTENSIONS: &[&str] = &["slate", "textpack", "md", "markdown", "mdown", "mkdown"];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,7 +41,7 @@ pub async fn request_default_markdown_app(
 fn apply_default_markdown_app(confirmed: bool) -> Result<DefaultAppAction, String> {
     if !confirmed {
         return Err(
-            "Confirm that you want Markdown Desktop to become the default Markdown app.".into(),
+            "Confirm that you want Deltos Slate to become the default Markdown app.".into(),
         );
     }
 
@@ -80,8 +80,8 @@ fn windows_request_default() -> Result<DefaultAppAction, String> {
     open_windows_uri(&uri)?;
     Ok(DefaultAppAction {
         message: format!(
-            "Opened Windows Default Apps. Enable Markdown Desktop for {} — Windows requires that approval in Settings (apps cannot set defaults silently).",
-            markdown_extension_list()
+            "Opened Windows Default Apps. Enable Deltos Slate for {} — Windows requires that approval in Settings (apps cannot set defaults silently).",
+            extension_list()
         ),
         platform: "windows",
         applied_locally: false,
@@ -113,8 +113,8 @@ fn encode_settings_query_value(value: &str) -> String {
 }
 
 #[cfg(desktop)]
-fn markdown_extension_list() -> String {
-    MARKDOWN_EXTENSIONS
+fn extension_list() -> String {
+    DOCUMENT_EXTENSIONS
         .iter()
         .map(|extension| format!(".{extension}"))
         .collect::<Vec<_>>()
@@ -160,7 +160,8 @@ fn macos_request_default() -> Result<DefaultAppAction, String> {
 
     // Markdown-specific UTIs only — never claim public.plain-text.
     for uti in [
-        "com.markdownnative.desktop.markdown",
+        "com.deltos.slate.document",
+        "com.deltos.slate.markdown",
         "net.daringfireball.markdown",
         "public.markdown",
     ] {
@@ -170,7 +171,7 @@ fn macos_request_default() -> Result<DefaultAppAction, String> {
         }
     }
 
-    for extension in MARKDOWN_EXTENSIONS {
+    for extension in DOCUMENT_EXTENSIONS {
         match macos::uti_for_filename_extension(extension) {
             Ok(uti) => match macos::set_default_role_handler(&uti, BUNDLE_ID) {
                 Ok(()) => applied += 1,
@@ -198,8 +199,8 @@ fn macos_request_default() -> Result<DefaultAppAction, String> {
 
     Ok(DefaultAppAction {
         message: format!(
-            "Markdown Desktop is now the default for {} on this Mac (you confirmed in the app).{}",
-            markdown_extension_list(),
+            "Deltos Slate is now the default for {} on this Mac (you confirmed in the app).{}",
+            extension_list(),
             warning
         ),
         platform: "macos",
@@ -337,10 +338,15 @@ mod macos {
 #[cfg(target_os = "linux")]
 fn linux_request_default() -> Result<DefaultAppAction, String> {
     let desktop_id = resolve_linux_desktop_id().ok_or_else(|| {
-        "Could not find a Markdown Desktop desktop entry. Install the .deb, .rpm, or AppImage package, then try again.".to_string()
+        "Could not find a Deltos Slate desktop entry. Install the .deb, .rpm, or AppImage package, then try again.".to_string()
     })?;
 
-    let mimes = ["text/markdown", "text/x-markdown", "text/x-web-markdown"];
+    let mimes = [
+        "application/vnd.deltos.slate+zip",
+        "text/markdown",
+        "text/x-markdown",
+        "text/x-web-markdown",
+    ];
     let mut ok = 0usize;
     let mut errors = Vec::new();
     for mime in mimes {
@@ -363,8 +369,8 @@ fn linux_request_default() -> Result<DefaultAppAction, String> {
 
     Ok(DefaultAppAction {
         message: format!(
-            "Markdown Desktop ({desktop_id}) is now the default for Markdown MIME types covering {} (you confirmed in the app).",
-            markdown_extension_list()
+            "Deltos Slate ({desktop_id}) is now the default for Markdown MIME types covering {} (you confirmed in the app).",
+            extension_list()
         ),
         platform: "linux",
         applied_locally: true,
@@ -374,9 +380,9 @@ fn linux_request_default() -> Result<DefaultAppAction, String> {
 #[cfg(target_os = "linux")]
 fn resolve_linux_desktop_id() -> Option<String> {
     const CANDIDATES: &[&str] = &[
-        "markdown-desktop.desktop",
-        "com.markdownnative.desktop.desktop",
-        "Markdown Desktop.desktop",
+        "deltos-slate.desktop",
+        "com.deltos.slate.desktop",
+        "Deltos Slate.desktop",
     ];
 
     for candidate in CANDIDATES {
@@ -425,23 +431,26 @@ mod tests {
     #[cfg(windows)]
     fn encodes_product_name_for_settings_query() {
         assert_eq!(
-            encode_settings_query_value("Markdown Desktop"),
-            "Markdown%20Desktop"
+            encode_settings_query_value("Deltos Slate"),
+            "Deltos%20Slate"
         );
         assert_eq!(encode_settings_query_value("App+Name"), "App%2BName");
     }
 
     #[test]
     fn lists_all_supported_extensions() {
-        assert_eq!(markdown_extension_list(), ".md, .markdown, .mdown, .mkdown");
+        assert_eq!(
+            extension_list(),
+            ".slate, .textpack, .md, .markdown, .mdown, .mkdown"
+        );
     }
 
     #[cfg(windows)]
     #[test]
     fn builds_registered_app_uri() {
         assert_eq!(
-            windows_registered_app_uri("registeredAppUser", "Markdown Desktop"),
-            "ms-settings:defaultapps?registeredAppUser=Markdown%20Desktop"
+            windows_registered_app_uri("registeredAppUser", "Deltos Slate"),
+            "ms-settings:defaultapps?registeredAppUser=Deltos%20Slate"
         );
     }
 }

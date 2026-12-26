@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyFormatting } from './formatting';
+import { applyFormatting, applyFormattingAt, inlineWrapping } from './formatting';
 
 describe('source-preserving formatting', () => {
   it('wraps only the selected text for bold', () => {
@@ -48,5 +48,36 @@ describe('source-preserving formatting', () => {
       .toBe('before\r\n> text\r\nafter');
     expect(applyFormatting('before\rtext\rafter', { from: 7, to: 11 }, 'bullet').source)
       .toBe('before\r- text\rafter');
+  });
+});
+
+describe('formatting where the caret is', () => {
+  const line = '**Date:** 2026-12-25 **Present:** plain';
+  const at = (source: string, needle: string, action: 'bold' | 'italic' | 'code' | 'clear') =>
+    applyFormattingAt(source, source.indexOf(needle) + 1, action).source;
+
+  it('does not read two bold words as one bold line', () => {
+    expect(inlineWrapping(line, { from: 0, to: 33 }, '**')).toBeNull();
+    expect(inlineWrapping(line, { from: 0, to: 9 }, '**')).toBe('inside');
+    expect(inlineWrapping(line, { from: 2, to: 7 }, '**')).toBe('around');
+    expect(applyFormatting(line, { from: 0, to: 9 }, 'bold').source).toBe('Date: 2026-12-25 **Present:** plain');
+  });
+  it('does not take bold for italic', () => {
+    expect(inlineWrapping('**a**', { from: 2, to: 3 }, '*')).toBeNull();
+    expect(inlineWrapping('***a***', { from: 3, to: 4 }, '*')).toBe('around');
+    expect(applyFormatting('**a**', { from: 2, to: 3 }, 'italic').source).toBe('***a***');
+  });
+  it('formats the word at the caret, or removes the format it is in', () => {
+    expect(at(line, 'plain', 'bold')).toBe('**Date:** 2026-12-25 **Present:** **plain**');
+    expect(at(line, 'resent', 'bold')).toBe('**Date:** 2026-12-25 Present: plain');
+    expect(at('# My title', 'title', 'italic')).toBe('# My *title*');
+    expect(at('Say *two words* now', 'words', 'italic')).toBe('Say two words now');
+  });
+  it('keeps code spans whole and clears every format at the caret', () => {
+    expect(at('Run `npm test` now', 'test', 'bold')).toBe('Run **`npm test`** now');
+    expect(at('A ***big*** day', 'big', 'clear')).toBe('A big day');
+  });
+  it('changes nothing beside a space', () => {
+    expect(applyFormattingAt('a  b', 2, 'bold').source).toBe('a  b');
   });
 });

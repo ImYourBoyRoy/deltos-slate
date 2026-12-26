@@ -85,7 +85,7 @@ export async function checkParity(root = defaultRoot) {
   const previewIds = new Set([...css.matchAll(/\[data-theme-preview=['"]([a-z-]+)['"]\]/g)].map((match) => match[1]));
   for (const id of concrete) if (!previewIds.has(id)) fail(`themes.css: no [data-theme-preview="${id}"] selector (the Settings swatch needs it)`);
 
-  const vocabulary = blocks.get('ink');
+  const vocabulary = blocks.get('slate');
   if (vocabulary) {
     const required = [...vocabulary.keys()].filter((name) => name.startsWith('--'));
     for (const [id, tokens] of blocks) {
@@ -105,19 +105,19 @@ export async function checkParity(root = defaultRoot) {
       }
     }
     // `system` repeats Paper for light operating systems.
-    const paper = blocks.get('paper');
+    const light = blocks.get('mist');
     const system = blocks.get('system');
-    if (paper && system) {
-      for (const [name, value] of paper) {
-        if (system.get(name) !== value) fail(`themes.css: system ${name} (${system.get(name)}) differs from paper (${value})`);
+    if (light && system) {
+      for (const [name, value] of light) {
+        if (system.get(name) !== value) fail(`themes.css: system ${name} (${system.get(name)}) differs from mist (${value})`);
       }
     }
   } else {
-    fail('themes.css: the default (ink) block is missing');
+    fail('themes.css: the default (slate) block is missing');
   }
   // The bare :root rule must be the default theme, so an unknown id renders Ink.
   const rootRule = parseRules(css).find((rule) => rule.selector.split(',').some((part) => part.trim() === ':root'));
-  if (!rootRule || !/data-theme=['"]ink['"]/.test(rootRule.selector)) fail('themes.css: the bare ":root" selector must share the ink block');
+  if (!rootRule || !/data-theme=['"]slate['"]/.test(rootRule.selector)) fail('themes.css: the bare ":root" selector must share the slate block');
 
   // ---- static/theme-boot.js
   const boot = read(root, 'static/theme-boot.js');

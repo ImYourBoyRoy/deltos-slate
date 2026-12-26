@@ -13,8 +13,7 @@ import { performanceController, performanceEnabled, type PerformanceSnapshot } f
 export const ACCEPTANCE_FIND_TOKEN = 'RUNTIME_FIND_TOKEN';
 export const ACCEPTANCE_VISUAL_PROBE = 'PACKAGED_VISUAL_PROBE';
 export const ACCEPTANCE_IME_PROBE = '日本語入力テスト';
-export const ACCEPTANCE_DELETE_TARGET = 'PACKAGED_DELETE_TARGET_PROBE';
-export const ACCEPTANCE_DELETE_SENTINEL = 'PACKAGED_DELETE_SENTINEL_PROBE';
+export const ACCEPTANCE_NEXT_LINE = 'Typed after Enter.';
 export { ACCEPTANCE_HTML_BADGE_PROBE } from './acceptance-selection';
 
 export interface AcceptanceTabSnapshot {
@@ -48,8 +47,8 @@ export interface AcceptanceRunnerContext {
   setViewMode(mode: 'rendered' | 'source' | 'split'): Promise<void>;
   getStatusMessage(): string;
   getActiveTab(): AcceptanceTabSnapshot | undefined;
-  typeInVisualParagraph(_mapId: string, text: string): Promise<boolean>;
-  flushVisualDraft(): Promise<boolean>;
+  typeOnPage(probe: string, text: string): Promise<void>;
+  continueAfterEnter(probe: string, text: string): Promise<void>;
   undo(): Promise<void>;
   redo(): Promise<void>;
   saveActive(): Promise<void>;
@@ -59,7 +58,6 @@ export interface AcceptanceRunnerContext {
   getFindSummary(): string | undefined;
   simulateIme(mapId: string, composedText: string): Promise<boolean>;
   measureSplitTypingLatency(characters?: number): Promise<number>;
-  waitForVisualParagraph?: ((probe: string, timeoutMs?: number) => Promise<void>) | undefined;
   waitForRenderedDiagram?: ((language: 'mermaid' | 'graphviz', timeoutMs?: number) => Promise<boolean>) | undefined;
   closeFind?: (() => Promise<void>) | undefined;
   selectRenderedHtmlBadge?: (() => Promise<boolean>) | undefined;
@@ -67,8 +65,6 @@ export interface AcceptanceRunnerContext {
   selectRenderedTextProbe?: (() => Promise<boolean>) | undefined;
   selectSourceTextProbe?: (() => Promise<boolean>) | undefined;
   selectRenderedCrossBlockTextProbe?: (() => Promise<boolean>) | undefined;
-  dragRenderedBlock?: (() => Promise<boolean>) | undefined;
-  deleteRenderedBlock?: (() => Promise<boolean>) | undefined;
   getEditorSelection?: (() => { from: number; to: number }) | undefined;
   readSplitPaneScroll?: (() => { source: number; rendered: number }) | undefined;
   isRenderedBadgeHighlighted?: (() => boolean) | undefined;
@@ -101,12 +97,6 @@ export async function runAcceptanceSuite(ctx: AcceptanceRunnerContext): Promise<
     }
     steps.push(step('fixture-loaded', true, `Opened ${tab.path}`));
 
-    await ctx.enableEditing();
-    if (ctx.waitForVisualParagraph) {
-      await ctx.waitForVisualParagraph(ACCEPTANCE_VISUAL_PROBE);
-    }
-    steps.push(step('edit-mode', true, 'Visual editing enabled'));
-
     if (ctx.waitForRenderedDiagram) {
       const diagramRendered = await ctx.waitForRenderedDiagram('mermaid', 30_000);
       steps.push(step(
@@ -118,26 +108,25 @@ export async function runAcceptanceSuite(ctx: AcceptanceRunnerContext): Promise<
       ));
     }
 
-    const typed = await ctx.typeInVisualParagraph('probe', `${ACCEPTANCE_VISUAL_PROBE} edited`);
-    await ctx.flushVisualDraft();
+    await ctx.enableEditing();
+    steps.push(step('write-mode', true, 'The writing page opened'));
+    await ctx.typeOnPage(ACCEPTANCE_VISUAL_PROBE, ' edited');
     const afterEdit = ctx.getActiveTab();
     const diskBeforeSave = await ctx.readDiskSource();
-    const visualTypingPass = typed
-      && Boolean(afterEdit?.source.includes('edited'))
-      && !normalizeAcceptanceSource(diskBeforeSave).includes('edited');
+    const typedIn = Boolean(afterEdit?.source.includes(`${ACCEPTANCE_VISUAL_PROBE} edited`));
+    const typingPass = typedIn && !normalizeAcceptanceSource(diskBeforeSave).includes(' edited');
     steps.push(step(
-      'visual-typing',
-      visualTypingPass,
-      visualTypingPass
-        ? 'Rendered typing updated in-memory source without writing disk'
-        : `typed=${typed} dirty=${afterEdit?.dirty ?? 'missing'} edited=${Boolean(afterEdit?.source.includes('edited'))} diskEdited=${diskBeforeSave.includes('edited')}`,
+      'page-typing',
+      typingPass,
+      typingPass
+        ? 'Typing on the page changed the Markdown in memory, not the file'
+        : `typed=${typedIn} dirty=${afterEdit?.dirty ?? 'missing'} diskEdited=${diskBeforeSave.includes(' edited')}`,
     ));
 
-    await ctx.flushVisualDraft();
     await ctx.undo();
     const undone = ctx.getActiveTab();
     steps.push(step(
-      'undo-visual-edit',
+      'undo-page-edit',
       Boolean(undone?.source.includes(ACCEPTANCE_VISUAL_PROBE) && !undone?.source.includes('edited')),
       undone?.source.includes('edited') ? 'Undo did not restore the pre-edit source' : 'Undo restored the in-flight edit',
     ));
@@ -145,10 +134,26 @@ export async function runAcceptanceSuite(ctx: AcceptanceRunnerContext): Promise<
     await ctx.redo();
     const redone = ctx.getActiveTab();
     steps.push(step(
-      'redo-visual-edit',
+      'redo-page-edit',
       Boolean(redone?.source.includes('edited')),
       redone?.source.includes('edited') ? 'Redo restored the visual edit' : 'Redo did not restore the visual edit',
     ));
+
+    await ctx.continueAfterEnter(ACCEPTANCE_VISUAL_PROBE, ACCEPTANCE_NEXT_LINE);
+    const continued = normalizeAcceptanceSource(ctx.getActiveTab()?.source ?? '');
+    const continuedPass = continued.includes(`
+
+${ACCEPTANCE_NEXT_LINE}
+
+`);
+    steps.push(step(
+      'typing-after-enter',
+      continuedPass,
+      continuedPass ? 'Enter started a paragraph and the next words landed in it' : 'Text typed after Enter was lost or misplaced',
+    ));
+
+    const imeApplied = await ctx.simulateIme(ACCEPTANCE_NEXT_LINE, ACCEPTANCE_IME_PROBE);
+    steps.push(step('ime-composition', imeApplied, imeApplied ? 'Composed text reached the document' : 'Composed text is absent from the document'));
 
     await ctx.saveActive();
     const diskAfterSave = await ctx.readDiskSource();
@@ -284,20 +289,6 @@ export async function runAcceptanceSuite(ctx: AcceptanceRunnerContext): Promise<
       ));
     }
 
-    const imeApplied = await ctx.simulateIme('probe', ACCEPTANCE_IME_PROBE);
-    await ctx.flushVisualDraft();
-    const imeSource = ctx.getActiveTab()?.source ?? '';
-    steps.push(step(
-      'ime-composition',
-      imeApplied && imeSource.includes(ACCEPTANCE_IME_PROBE),
-      imeApplied
-        ? (imeSource.includes(ACCEPTANCE_IME_PROBE)
-          ? 'IME composition committed into source'
-          : 'FAILED: composed text is absent from source')
-        : 'IME composition did not commit',
-    ));
-
-    await ctx.setViewMode('split');
     const latencyMs = await ctx.measureSplitTypingLatency(5);
     const latencyBudgetMs = Number.isFinite(ctx.splitTypingLatencyBudgetMs) && (ctx.splitTypingLatencyBudgetMs ?? 0) > 0
       ? ctx.splitTypingLatencyBudgetMs!
@@ -309,27 +300,6 @@ export async function runAcceptanceSuite(ctx: AcceptanceRunnerContext): Promise<
       latencyMs,
     ));
 
-    if (ctx.dragRenderedBlock) {
-      const dragged = await ctx.dragRenderedBlock();
-      steps.push(step(
-        'rendered-block-pointer-drag',
-        dragged,
-        dragged
-          ? 'Pointer drag moved a rendered Markdown block through the packaged event path'
-          : 'Pointer drag did not produce the expected source move',
-      ));
-    }
-
-    if (ctx.deleteRenderedBlock) {
-      const deleted = await ctx.deleteRenderedBlock();
-      steps.push(step(
-        'rendered-block-delete',
-        deleted,
-        deleted
-          ? 'Rendered delete control removed its mapped source block and preserved the sentinel block'
-          : 'Rendered delete control did not remove exactly the mapped source block',
-      ));
-    }
   } catch (error) {
     steps.push(step('acceptance-runner', false, error instanceof Error ? error.message : String(error), performance.now() - started));
   }

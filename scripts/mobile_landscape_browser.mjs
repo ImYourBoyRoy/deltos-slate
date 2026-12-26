@@ -5,12 +5,13 @@
  * Runs the real app (scripts/fixtures/mobile-landscape-fixture.*) in touch,
  * mobile-emulated Chromium at the landscape phone sizes and asserts the shell
  * contract: 48px app bar with a title that opens the document switcher, no tab
- * strip, restore chips or bottom bar, the app menu drawer (View: Rendered | Raw |
+ * strip, restore chips or bottom bar, the app menu drawer (View: Read | Raw |
  * Split), full-screen reader, full height Files/Inspect drawers, system Back, plus Split, dialogs, simulated
- * cutout insets, the rotation round trip and an untouched desktop shell.
+ * cutout insets, the rotation round trips (reading and writing) and an untouched desktop shell.
  * Document content, the editing bar and media belong to other areas: only
  * overflow, touch-target and survival checks run for them.
  *
+ * Pass a viewport (852x393) or home, quiet, insets, rotation, desktop to run only that part.
  * Set LANDSCAPE_SHOTS=<dir> to also write screenshots for visual review.
  * env(safe-area-inset-*) is always 0 in desktop Chromium: insets are simulated
  * by overriding the --safe-* custom properties. Real cutouts, the on-screen
@@ -18,15 +19,16 @@
  */
 import { mkdirSync, readFileSync } from 'node:fs';
 import { withViteChromium } from './lib/browser.mjs';
-import { auditShellStylesheet, makeChecks, near, openFilesDrawer, openMenu, pageMetrics, rectOf, runDocumentShell, runWelcomeShell, settle, undersizedControls } from './lib/mobile-shell-gate.mjs';
+import { auditShellStylesheet, makeChecks, near, openFilesDrawer, openMenu, pageMetrics, pickView, rectOf, runDocumentShell, runWelcomeShell, settle, undersizedControls } from './lib/mobile-shell-gate.mjs';
 
 const SHOTS = process.env.LANDSCAPE_SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const FIXTURE = '/scripts/fixtures/mobile-landscape-fixture.html';
 const VIEWPORTS = [[640, 360], [740, 360], [852, 393], [915, 412], [1173, 527]];
-const { check, failures } = makeChecks();
 const checks = makeChecks();
 const verify = checks.check;
+const only = process.argv[2];
+const wanted = (name) => !only || only === name;
 
 /** Static guard: every selector in the landscape stylesheet is scoped to `short`. */
 function auditStylesheetScope() {
@@ -54,21 +56,15 @@ async function openDocument(browser, origin, size, query = '') {
 async function shot(page, name) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, scale: 'css' });
 }
-async function setRead(page) {
-  const read = page.getByRole('button', { name: /Read — switch/ });
-  if (await read.count()) { await read.tap(); await settle(page, 250); }
+async function startWriting(page) {
+  await page.locator('.toolbar-edit').tap();
+  await page.locator('.cm-live .cm-content').waitFor(); await settle(page, 500);
+}
+async function stopWriting(page) {
+  await page.getByRole('button', { name: 'Done writing' }).tap();
+  await page.locator('.rendered-pane').waitFor(); await settle(page, 400);
 }
 
-/** Rendered/Raw from the app bar toggle (not while editing), Split from the menu's View control. */
-async function setView(page, mode, wait = 600) {
-  if (mode === 'split') {
-    await openMenu(page, 400);
-    await page.getByRole('dialog', { name: 'Menu' }).getByRole('radio', { name: 'Split' }).tap();
-  } else {
-    await page.getByRole('button', { name: mode === 'source' ? 'Switch to Raw view' : 'Switch to Rendered view' }).tap();
-  }
-  await settle(page, wait);
-}
 /** Does the app menu offer Split right now (landscape only)? Leaves the menu closed. */
 async function splitOffered(page) {
   await openMenu(page, 400);
@@ -215,16 +211,18 @@ async function testViewport(browser, origin, size) {
   const [width, height] = size;
   const tag = `${width}x${height}`;
   const page = await openDocument(browser, origin, size, '?docs=3&recents');
-  check(`${tag}: layout viewport equals the emulated viewport`, (await pageMetrics(page)).innerWidth === width && (await pageMetrics(page)).innerHeight === height);
+  verify(`${tag}: layout viewport equals the emulated viewport`, (await pageMetrics(page)).innerWidth === width && (await pageMetrics(page)).innerHeight === height);
 
-  // Edit mode (the app starts in editing): another area owns the bar, we only guard the footprint.
+  // Writing: another area owns the bar, we only guard the footprint.
+  await startWriting(page);
   const editArea = await rectOf(page, '.document-area');
   const editMin = width >= 1173 ? 0.6 : width >= 852 ? 0.5 : 0.45;
-  verify(`${tag}: document area share in edit mode >= ${editMin}`, editArea.height / height >= editMin, (editArea.height / height).toFixed(3));
-  const editTargets = await undersizedControls(page, ['.ribbon', '.edit-bar', '.mobile-edit-bar'], 44);
-  verify(`${tag}: editing bar controls are >= 44px`, editTargets.offenders.length === 0, JSON.stringify(editTargets));
-  await shot(page, `${tag}-edit`);
-  await setRead(page);
+  verify(`${tag}: document area share while writing >= ${editMin}`, editArea.height / height >= editMin, (editArea.height / height).toFixed(3));
+  const editTargets = await undersizedControls(page, ['.ribbon-phone'], 44);
+  verify(`${tag}: formatting bar controls are >= 44px`, editTargets.count > 0 && editTargets.offenders.length === 0, JSON.stringify(editTargets));
+  verify(`${tag}: no horizontal overflow while writing`, (await pageMetrics(page)).scrollWidth <= width && await page.evaluate(() => { const scroller = document.querySelector('.cm-live .cm-scroller'); return scroller.scrollWidth <= scroller.clientWidth + 1; }));
+  await shot(page, `${tag}-write`);
+  await stopWriting(page);
   const readArea = await rectOf(page, '.document-area');
   const readMin = width >= 1173 ? 0.7 : width >= 852 ? 0.6 : 0.5;
   verify(`${tag}: document area share in read mode >= ${readMin}`, readArea.height / height >= readMin, (readArea.height / height).toFixed(3));
@@ -232,13 +230,13 @@ async function testViewport(browser, origin, size) {
 
   await runDocumentShell({ page, tag, orientation: 'landscape', width, height, count: 3, check: verify, shot });
 
-  // --- view toggle & Split -----------------------------------------------------------
-  await setView(page, 'source', 400);
+  // --- Raw & Split -----------------------------------------------------------
+  await pickView(page, 'Raw', 400);
   // The editor chunk loads lazily; wait for it instead of sampling once (slow CI and busy machines).
   const editorShown = await page.locator('.source-pane:not(.source-hidden) .cm-content').waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
   verify(`${tag}: Raw shows the editor`, editorShown);
   await shot(page, `${tag}-source`);
-  await setView(page, 'split', 500);
+  await pickView(page, 'Split', 500);
   const split = await page.evaluate(() => {
     const views = document.querySelector('.document-views');
     const rendered = document.querySelector('.rendered-pane');
@@ -253,14 +251,20 @@ async function testViewport(browser, origin, size) {
   await runSplitLinking(page, tag);
   verify(`${tag}: no horizontal overflow in Split`, (await pageMetrics(page)).scrollWidth <= width);
   await shot(page, `${tag}-split`);
-  await setView(page, 'rendered', 400);
+  await pickView(page, 'Read', 400);
 
   // --- dialogs ------------------------------------------------------------------------------
-  await page.getByRole('button', { name: /Search or command/ }).tap(); await page.locator('.palette').waitFor(); await settle(page, 350);
-  const palette = await rectOf(page, '.palette');
-  verify(`${tag}: command palette fits the viewport`, palette.left >= 0 && palette.right <= width && palette.top >= 0 && palette.bottom <= height + 0.5, JSON.stringify(palette));
-  await shot(page, `${tag}-palette`);
+  await page.getByRole('button', { name: 'Search…', exact: true }).tap(); await page.locator('dialog.quick-open[open]').waitFor(); await settle(page, 350);
+  const search = await rectOf(page, 'dialog.quick-open');
+  verify(`${tag}: Search fits the viewport`, search.left >= 0 && search.right <= width && search.top >= 0 && search.bottom <= height + 0.5, JSON.stringify(search));
+  await shot(page, `${tag}-search`);
+  // A browser has no on-screen keyboard: state what layout-policy.svelte.ts reports for one covering 60% of the height.
+  await page.evaluate((inset) => { document.documentElement.dataset.keyboard = 'open'; document.documentElement.style.setProperty('--keyboard-inset', `${inset}px`); }, Math.round(height * .6)); await settle(page, 150);
+  const roomy = await page.evaluate(() => { const list = document.querySelector('.quick-open-list').getBoundingClientRect(); const rows = [...document.querySelectorAll('.quick-open-option')].map((row) => row.getBoundingClientRect()); return { rows: rows.length, whole: rows.filter((row) => row.top >= list.top - 0.5 && row.bottom <= list.bottom + 0.5).length, list: list.height }; });
+  verify(`${tag}: Search shows whole results above the on-screen keyboard`, roomy.whole >= Math.min(2, roomy.rows), JSON.stringify(roomy));
+  await page.evaluate(() => { delete document.documentElement.dataset.keyboard; document.documentElement.style.removeProperty('--keyboard-inset'); });
   await page.keyboard.press('Escape'); await settle(page, 250);
+  verify(`${tag}: Escape closes Search and returns focus to its button`, (await page.locator('dialog.quick-open[open]').count()) === 0 && await page.evaluate(() => document.activeElement?.classList.contains('command-trigger')), await page.evaluate(() => document.activeElement?.className));
   verify(`${tag}: no uncaught page errors`, page.errors.length === 0, page.errors.join('; '));
   await page.context().close();
 }
@@ -272,25 +276,25 @@ async function testQuietStatus(browser, origin) {
   const quiet = await page.evaluate(() => {
     const message = document.querySelector('.status-message');
     const rect = message.getBoundingClientRect();
-    return { w: rect.width, h: rect.height, live: message.getAttribute('aria-live'), shown: [...document.querySelectorAll('.status-live, .status-version, .status-meta')].some((element) => element.getClientRects().length > 0) };
+    return { w: rect.width, h: rect.height, live: message.getAttribute('aria-live'), shown: [...document.querySelectorAll('.status-live, .status-meta')].some((element) => element.getClientRects().length > 0) };
   });
   verify(`${tag}: nothing at all is visible when idle (no bottom chrome)`, quiet.w <= 1 && quiet.h <= 1 && !quiet.shown, JSON.stringify(quiet));
   verify(`${tag}: the idle status keeps its live region`, quiet.live === 'polite');
   await page.context().close();
 }
 
-async function testWelcome(browser, origin, size) {
+async function testHome(browser, origin, size) {
   const [width, height] = size;
-  const tag = `${width}x${height} welcome`;
+  const tag = `${width}x${height} home`;
   const page = await newPage(browser, origin, size, '?welcome&recents');
-  await page.locator('.welcome').waitFor();
+  await page.locator('.home h1').waitFor();
   await settle(page, 300);
   await runWelcomeShell({ page, tag, orientation: 'landscape', width, height, check: verify, shot });
-  const info = await page.evaluate(() => ({ hints: getComputedStyle(document.querySelector('.welcome-hints') ?? document.body).display, kbd: [...document.querySelectorAll('.welcome kbd, .command-trigger kbd')].some((element) => element.getClientRects().length > 0) }));
-  verify(`${tag}: no desktop keyboard hints`, !info.kbd, JSON.stringify(info));
-  const welcomeTargets = await undersizedControls(page, ['.welcome'], 44);
-  verify(`${tag}: welcome controls are >= 44px`, welcomeTargets.offenders.length === 0, JSON.stringify(welcomeTargets));
-  await shot(page, `${width}x${height}-welcome`);
+  verify(`${tag}: no desktop keyboard hints`, !(await page.evaluate(() => [...document.querySelectorAll('.home kbd, .command-trigger kbd')].some((element) => element.getClientRects().length > 0))));
+  const homeTargets = await undersizedControls(page, ['.home'], 44);
+  verify(`${tag}: home controls are >= 44px`, homeTargets.count >= 6 && homeTargets.offenders.length === 0, JSON.stringify(homeTargets));
+  verify(`${tag}: home scrolls on its own and never sideways`, await page.evaluate(() => { const home = document.querySelector('.home'); return getComputedStyle(home).overflowY === 'auto' && home.scrollWidth <= home.clientWidth; }));
+  await shot(page, `${width}x${height}-home`);
   verify(`${tag}: no uncaught page errors`, page.errors.length === 0, page.errors.join('; '));
   await page.context().close();
 }
@@ -317,7 +321,10 @@ async function testInsets(browser, origin) {
     verify(`${tag}: ${selector} stays inside the left/right insets`, rect.left >= 47.5 && rect.right <= size[0] - 47.5, JSON.stringify(rect));
   }
   verify(`${tag}: the page clears the gesture bar`, edges['.workspace-grid'].bottom <= size[1] - 19.5, JSON.stringify(edges['.workspace-grid']));
-  await setRead(page);
+  await startWriting(page);
+  const barBox = await page.evaluate(() => { const boxes = [...document.querySelectorAll('.ribbon-phone .phone-pinned button, .ribbon-phone .phone-scroll')].map((element) => element.getBoundingClientRect()); return { left: Math.min(...boxes.map((box) => box.left)), right: Math.max(...boxes.map((box) => box.right)), bottom: Math.max(...boxes.map((box) => box.bottom)) }; });
+  verify(`${tag}: the formatting bar stays inside the insets and above the gesture bar`, barBox.left >= 47.5 && barBox.right <= size[0] - 47.5 && barBox.bottom <= size[1] - 19.5, JSON.stringify(barBox));
+  await stopWriting(page);
   await openFilesDrawer(page);
   const drawer = await page.evaluate(() => {
     const sidebar = document.querySelector('.left-sidebar').getBoundingClientRect();
@@ -337,18 +344,16 @@ async function testRotation(browser, origin) {
   const landscape = { width: 1173, height: 527 };
   const portrait = { width: 527, height: 1173 };
   const page = await openDocument(browser, origin, [landscape.width, landscape.height], '?docs=2');
-  const edited = 'Unsaved rotation edit.';
+  const edited = 'Rotation edit.';
   // The review document is the first of two; make it the active one.
   await page.locator('button.app-bar-title').tap(); await settle(page, 400);
   await page.locator('dialog.bottom-sheet .document-switcher-list .nav-sheet-row').first().tap(); await settle(page, 500);
   await page.locator('.markdown-view p').first().waitFor();
-  // A phone opens documents to the reader; editing starts from the app bar's Edit control.
-  const edit = page.locator('.toolbar-edit');
-  if ((await edit.getAttribute('aria-label'))?.startsWith('Edit')) { await edit.tap(); await settle(page, 400); }
-  const paragraph = page.locator('.markdown-view p[data-visual-editable="true"]').first();
-  await paragraph.click(); await paragraph.fill(edited);
-  await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur()); await settle(page, 400);
-  await setView(page, 'split', 600);
+  await startWriting(page);
+  await page.locator('.cm-live .cm-line', { hasText: 'Editable landscape paragraph.' }).tap();
+  await page.keyboard.press('End');
+  await page.keyboard.type(` ${edited}`);
+  await pickView(page, 'Split', 600);
   const snapshot = () => page.evaluate((text) => {
     const rendered = document.querySelector('.rendered-pane');
     const views = document.querySelector('.document-views');
@@ -358,21 +363,43 @@ async function testRotation(browser, origin) {
       layout: document.documentElement.dataset.layout,
       title: document.querySelector('.app-bar-name')?.textContent?.trim(),
       openDocuments: document.querySelector('.app-bar-badge')?.textContent?.trim(),
-      dirty: Boolean(document.querySelector('.app-toolbar .dirty-dot')),
       renderedHasEdit: rendered?.textContent?.includes(text) ?? false,
-      sourceHasEdit: document.querySelector('.cm-content')?.textContent?.includes(text) ?? false,
+      editorHasEdit: document.querySelector('.cm-content')?.textContent?.includes(text) ?? false,
+      saved: window.reviewFixture.saved.includes(text),
       isSplit: views.classList.contains('split'),
-      visibleSurfaces: [visible(rendered) && 'rendered', visible(source) && !source.classList.contains('source-hidden') && 'source'].filter(Boolean),
-      renderedScroll: rendered.scrollTop,
+      visibleSurfaces: [visible(rendered) && 'rendered', visible(source) && !source.classList.contains('source-hidden') && 'source', visible(document.querySelector('.writing-pane')) && 'writing'].filter(Boolean),
+      renderedScroll: rendered?.scrollTop ?? -1,
       tabStrip: document.querySelectorAll('.document-tabs-bar').length,
       bodyScrollWidth: document.documentElement.scrollWidth,
       innerWidth,
     };
   }, edited);
+  // Split opens where the reader was, whichever view it is entered from.
+  // Read and Split do not scroll the same element: go up from the page to the one that has something to scroll.
+  const topBlock = (scrollTo = null) => page.evaluate((to) => {
+    const view = document.querySelector('.rendered-pane .markdown-view');
+    let scroller = view;
+    while (scroller.parentElement && !(scroller.scrollHeight > scroller.clientHeight + 8 && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+    if (to !== null) scroller.scrollTop = to;
+    const top = scroller.getBoundingClientRect().top;
+    const blocks = [...view.querySelectorAll('[data-map-id]')];
+    return { index: blocks.findIndex((block) => block.getBoundingClientRect().bottom > top + 24), scrollTop: Math.round(scroller.scrollTop), scroller: scroller.className.slice(0, 40) };
+  }, scrollTo);
+  for (const from of ['Read', 'Write', 'Raw']) {
+    await pickView(page, 'Read', 500);
+    await topBlock(600); await settle(page, 300);
+    const read = await topBlock();
+    if (from !== 'Read') await pickView(page, from, 700);
+    await pickView(page, 'Split', 1000);
+    const split = await topBlock();
+    const linked = await panePositions(page);
+    verify(`rotation: Split entered from ${from} keeps the reader's place in both panes`, read.index > 1 && Math.abs(split.index - read.index) <= 1 && lineGap(linked) <= 1, `${JSON.stringify(read)} -> ${JSON.stringify(split)} ${JSON.stringify(linked)}`);
+  }
+  await pickView(page, 'Write', 500); await pickView(page, 'Split', 600);
   const scrolled = await page.evaluate(async () => { const rendered = document.querySelector('.rendered-pane'); rendered.scrollTop = 220; await new Promise((resolve) => setTimeout(resolve, 150)); return rendered.scrollTop; });
   const before = await snapshot();
   verify('rotation: landscape starts in Split with both surfaces', before.layout === 'short' && before.isSplit && before.visibleSurfaces.length === 2, JSON.stringify(before));
-  verify('rotation: unsaved edit and dirty state exist before rotating', before.renderedHasEdit && before.sourceHasEdit && before.dirty, JSON.stringify(before));
+  verify('rotation: the edit shows in both panes before rotating', before.renderedHasEdit && before.editorHasEdit, JSON.stringify(before));
   verify('rotation: rendered pane was scrolled before rotating', scrolled > 100, String(scrolled));
   await shot(page, 'rotation-1-landscape');
 
@@ -380,9 +407,9 @@ async function testRotation(browser, origin) {
   const upright = await snapshot();
   await shot(page, 'rotation-2-portrait');
   verify('rotation: portrait is the compact layout', upright.layout === 'compact', upright.layout);
-  verify('rotation: portrait shows exactly one surface and offers no Split', upright.visibleSurfaces.length === 1 && !upright.isSplit && !(await splitOffered(page)), JSON.stringify(upright));
+  verify('rotation: portrait shows only the page being written and offers no Split', upright.visibleSurfaces.join() === 'writing' && !upright.isSplit && !(await splitOffered(page)), JSON.stringify(upright));
   verify('rotation: the document and the open-document count survive portrait', upright.title === before.title && upright.openDocuments === before.openDocuments && upright.tabStrip === 0, JSON.stringify(upright));
-  verify('rotation: unsaved edit and dirty state survive portrait', upright.dirty && upright.renderedHasEdit && upright.sourceHasEdit, JSON.stringify(upright));
+  verify('rotation: the edit survives portrait', upright.editorHasEdit, JSON.stringify(upright));
   verify('rotation: portrait has no horizontal overflow', upright.bodyScrollWidth <= upright.innerWidth, JSON.stringify(upright));
   // A drawer open across a rotation does not leave the shell stuck.
   await openFilesDrawer(page, 400);
@@ -394,10 +421,35 @@ async function testRotation(browser, origin) {
   await page.keyboard.press('Escape'); await settle(page, 400);
   verify('rotation: a drawer left open across the rotation closes with Escape', (await page.locator('.workspace-grid:not(.left-collapsed)').count()) === 0);
   verify('rotation: the remembered Split returns with both surfaces', back.isSplit && (await splitOffered(page)) && back.visibleSurfaces.length === 2, JSON.stringify(back));
-  verify('rotation: document and unsaved edit survive the round trip', back.title === before.title && back.dirty && back.renderedHasEdit && back.sourceHasEdit && back.openDocuments === before.openDocuments, JSON.stringify(back));
+  verify('rotation: document and edit survive the round trip and the edit was saved', back.title === before.title && back.renderedHasEdit && back.editorHasEdit && back.saved && back.openDocuments === before.openDocuments, JSON.stringify(back));
   verify('rotation: no horizontal overflow after the round trip', back.bodyScrollWidth <= back.innerWidth);
   verify('rotation: no uncaught page errors', page.errors.length === 0, page.errors.join('; '));
   verify('rotation: rendered scroll position survives the round trip (anchored to the same block, within 80px)', near(back.renderedScroll, scrolled, 80), `${back.renderedScroll} vs ${scrolled}`);
+  await page.context().close();
+}
+
+/** Turning the phone while writing keeps the page, the text just typed and the place in it. */
+async function testWritingRotation(browser, origin) {
+  const page = await openDocument(browser, origin, [393, 852]);
+  await startWriting(page);
+  const scroller = page.locator('.cm-live .cm-scroller');
+  await scroller.evaluate((element) => { element.scrollTop = element.scrollHeight / 2; }); await settle(page, 500);
+  const topSection = () => page.evaluate(() => {
+    const frame = document.querySelector('.cm-live .cm-scroller').getBoundingClientRect();
+    const line = [...document.querySelectorAll('.cm-live .cm-line')].find((element) => /\d/.test(element.textContent) && element.getBoundingClientRect().bottom > frame.top + 2);
+    return Number(/\d+/.exec(line?.textContent ?? '')?.[0] ?? 0);
+  });
+  const start = await topSection();
+  verify('writing rotation: the page was scrolled to a section in the middle', start > 3, String(start));
+  for (const [name, width, height] of /** @type {[string, number, number][]} */ ([['landscape', 852, 393], ['portrait again', 393, 852]])) {
+    await page.setViewportSize({ width, height }); await settle(page, 800);
+    const state = await page.evaluate(() => { const element = document.querySelector('.cm-live .cm-scroller'); return { sideways: element.scrollWidth - element.clientWidth, page: document.documentElement.scrollWidth - innerWidth, bar: document.querySelector('.ribbon-phone').getBoundingClientRect().bottom, height: innerHeight }; });
+    verify(`writing rotation: ${name} is still the writing page, with nothing sticking out`, state.sideways <= 1 && state.page <= 0 && state.bar <= state.height + 0.5, JSON.stringify(state));
+    const now = await topSection();
+    verify(`writing rotation: ${name} keeps the place (within one section)`, Math.abs(now - start) <= 1, `${start} -> ${now}`);
+    await shot(page, `writing-rotation-${name.replace(' ', '-')}`);
+  }
+  verify('writing rotation: no uncaught page errors', page.errors.length === 0, page.errors.join('; '));
   await page.context().close();
 }
 
@@ -407,8 +459,8 @@ async function testDesktop(browser, origin) {
     const page = await context.newPage();
     await page.goto(`${origin}${FIXTURE}`);
     await page.locator('.markdown-view p').first().waitFor();
-    // Documents open in the reader on every layout; the desktop ribbon belongs to editing, so enter it explicitly.
-    await page.locator('.toolbar-edit').click();
+    // Documents open in the reader on every layout; the desktop ribbon belongs to writing, so enter it explicitly.
+    await page.locator('#view-write-tab').click();
     await page.locator('.ribbon').waitFor();
     const computed = await page.evaluate(() => {
       const style = (selector, property) => getComputedStyle(document.querySelector(selector))[property];
@@ -429,9 +481,9 @@ async function testDesktop(browser, origin) {
         restoreChips: [...document.querySelectorAll('.sidebar-restore')].map((chip) => getComputedStyle(chip).position),
         phoneToolbar: document.querySelectorAll('.phone-toolbar, .app-bar-title, .nav-sheet-row').length,
         names: ['Go back', 'Go forward', 'Open settings'].map((name) => [...document.querySelectorAll('.app-toolbar button')].filter((button) => button.getAttribute('aria-label') === name).length),
-        toolbarEdit: document.querySelector('.toolbar-edit')?.textContent?.trim(),
+        view: document.querySelector('.view-switcher [aria-selected="true"]')?.textContent?.trim(),
         toolbarGrid: getComputedStyle(document.querySelector('.app-toolbar')).paddingLeft,
-        statusVersion: getComputedStyle(document.querySelector('.status-version')).display,
+        words: document.querySelector('.status-meta')?.getClientRects().length ?? 0,
         barQuiet: document.querySelector('.bottom-bar').classList.contains('quiet') && getComputedStyle(document.querySelector('.status-message')).position === 'absolute',
       };
     });
@@ -440,12 +492,12 @@ async function testDesktop(browser, origin) {
     if (width === 1280) {
       verify(`${label}: html/body min-width stays 860px`, computed.htmlMinWidth === '860px' && computed.bodyMinWidth === '860px', JSON.stringify(computed));
       verify(`${label}: toolbar 44px, tabs 36px, bottom bar 30px`, computed.toolbar === 44 && computed.tabs === 36 && computed.bottom === 30, JSON.stringify(computed));
-      verify(`${label}: toolbar keeps its 12px padding and the text Read/Edit button`, computed.toolbarGrid === '12px' && /^(Read|Edit)$/.test(computed.toolbarEdit ?? ''), JSON.stringify(computed));
+      verify(`${label}: toolbar keeps its 12px padding and its view tabs show Write`, computed.toolbarGrid === '12px' && computed.view === 'Write', JSON.stringify(computed));
       verify(`${label}: three-track workspace grid, sidebars in the grid`, computed.columns === 3 && computed.sidebarPosition !== 'absolute', JSON.stringify(computed));
       // The desktop ribbon is now ONE slim toolbar row (it used to be tab strip over a body).
       verify(`${label}: ribbon is the desktop single toolbar row`, computed.ribbonDirection === 'row', JSON.stringify(computed));
       verify(`${label}: restore chips are floating (absolute)`, computed.restoreChips.every((position) => position === 'absolute'), JSON.stringify(computed));
-      verify(`${label}: no drawer scrim, command hint kept, status details kept`, computed.scrimCount === 0 && computed.kbdDisplay !== 'none' && computed.statusVersion !== 'none' && !computed.barQuiet, JSON.stringify(computed));
+      verify(`${label}: no drawer scrim, command hint kept, word count kept`, computed.scrimCount === 0 && computed.kbdDisplay !== 'none' && computed.words > 0 && !computed.barQuiet, JSON.stringify(computed));
     } else {
       verify(`${label}: stays the desktop shell`, computed.toolbar === 44 && computed.columns === 3 && computed.ribbonDirection === 'row', JSON.stringify(computed));
     }
@@ -458,15 +510,15 @@ async function testDesktop(browser, origin) {
 auditStylesheetScope();
 auditShellStylesheet(verify);
 await withViteChromium(async ({ browser, origin }) => {
-  for (const size of VIEWPORTS) {
+  for (const size of VIEWPORTS.filter((entry) => wanted(entry.join('x')))) {
     process.stdout.write(`viewport ${size.join('x')}…\n`);
     await testViewport(browser, origin, size);
   }
-  for (const size of [[640, 360], [852, 393], [1173, 527]]) await testWelcome(browser, origin, size);
-  await testQuietStatus(browser, origin);
-  await testInsets(browser, origin);
-  await testRotation(browser, origin);
-  await testDesktop(browser, origin);
+  if (wanted('home')) for (const size of [[640, 360], [852, 393], [1173, 527]]) await testHome(browser, origin, size);
+  if (wanted('quiet')) await testQuietStatus(browser, origin);
+  if (wanted('insets')) await testInsets(browser, origin);
+  if (wanted('rotation')) { await testRotation(browser, origin); await testWritingRotation(browser, origin); }
+  if (wanted('desktop')) await testDesktop(browser, origin);
 });
 
 const all = checks.failures;
@@ -475,5 +527,5 @@ if (all.length) {
   for (const failure of all) console.error(`  ✗ ${failure}`);
   process.exitCode = 1;
 } else {
-  console.log(`\nMobile landscape: ${checks.passed} assertions passed (5 viewports, welcome, quiet status, insets, rotation round trip, desktop untouched; simulated IPC)`);
+  console.log(`\nMobile landscape: ${checks.passed} assertions passed (${only ?? '5 viewports, home, quiet status, insets, rotation round trips, desktop untouched'}; simulated IPC)`);
 }

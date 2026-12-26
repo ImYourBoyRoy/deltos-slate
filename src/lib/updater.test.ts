@@ -39,7 +39,7 @@ describe('updater helpers', () => {
 
   it('bounds release notes before displaying them', () => {
     expect(formatUpdateNotes('  Ready to install.  ')).toBe('Ready to install.');
-    expect(formatUpdateNotes('## Download Markdown Desktop\n\n- **Windows x64:** `setup.exe`')).toBe('Download Markdown Desktop\n\n• Windows x64: setup.exe');
+    expect(formatUpdateNotes('## Download Deltos Slate\n\n- **Windows x64:** `setup.exe`')).toBe('Download Deltos Slate\n\n• Windows x64: setup.exe');
     expect(formatUpdateNotes('')).toBeUndefined();
     expect(formatUpdateNotes('x'.repeat(4_100))).toHaveLength(4_000);
   });

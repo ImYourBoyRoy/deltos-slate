@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // ./scripts/mobile_document_browser.mjs
 /**
- * Phone document-surface gate: the welcome screen, the reading page, the find
- * bar, the compatibility row and the visual-edit block controls, rendered by the
+ * Phone document-surface gate: the home screen, the reading page, the writing
+ * page, Search, the find bar and the compatibility row, rendered by the
  * real application UI with simulated IPC (scripts/fixtures/mobile-document-*)
  * in touch Chromium at phone viewports (portrait `compact`, landscape `short`),
  * plus a desktop (1280x800) regression check that the desktop surface is intact.
  *
  *   node scripts/mobile_document_browser.mjs
- *   MOBILE_DOCUMENT_SHOTS=<dir>   also write PNGs (welcome, document, edit, find)
+ *   node scripts/mobile_document_browser.mjs 393x852   only that viewport (or `desktop`)
+ *   MOBILE_DOCUMENT_SHOTS=<dir>   also write PNGs (home, document, writing, find)
  *   MOBILE_DOCUMENT_SCHEME=dark   render in the dark colour scheme (default: light)
  *
  * Not verifiable here: env(safe-area-inset-*) is 0 in desktop Chromium, real
@@ -22,6 +23,7 @@ const FIXTURE = '/scripts/fixtures/mobile-document-fixture.html';
 const PORTRAIT = [[360, 640], [393, 852], [412, 915], [527, 1173], [599, 900]];
 const LANDSCAPE = [[640, 360], [852, 393], [915, 412], [1173, 527]];
 const TOUCH = 44;
+const only = process.argv[2];
 const shotsDir = process.env.MOBILE_DOCUMENT_SHOTS;
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
@@ -45,7 +47,7 @@ async function openPage(browser, origin, [width, height], query, { desktop = fal
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(`${origin}${FIXTURE}?${query}`);
   await page.locator('.app-shell').waitFor();
-  await page.locator(query.includes('welcome') ? '.welcome' : '.markdown-view p').first().waitFor();
+  await page.locator(query.includes('welcome') ? '.home h1' : '.markdown-view p').first().waitFor();
   await page.waitForTimeout(300);
   return { page, context, errors };
 }
@@ -76,7 +78,7 @@ const pageFacts = () => {
     refreshStripShown: [...document.querySelectorAll('.preview-retry')].some(shown),
     issuesShown: shown(document.querySelector('.document-issues')),
     findBarShown: shown(document.querySelector('.find-bar')),
-    hintsShown: shown(document.querySelector('.welcome-hints')),
+    hintsShown: [...document.querySelectorAll('.home kbd')].some(shown),
   };
 };
 
@@ -93,7 +95,6 @@ const undersized = ({ root, min }) => {
       const style = getComputedStyle(el);
       const rect = el.getBoundingClientRect();
       if (style.visibility === 'hidden' || style.display === 'none' || rect.width === 0 || rect.height === 0) continue;
-      if (el.closest('.block-handle') && getComputedStyle(el).pointerEvents === 'none') continue;
       // Inline links inside running text and disabled task checkboxes are exempt.
       if ((el.tagName === 'A' && el.closest('p, li, td, th, blockquote, h1, h2, h3, h4, h5, h6')) || el.disabled) continue;
       count += 1;
@@ -106,74 +107,97 @@ const undersized = ({ root, min }) => {
 };
 
 // ---------------------------------------------------------------------------
-async function welcomeChecks(browser, origin, size, orientation) {
+async function homeChecks(browser, origin, size, orientation) {
   const [w, h] = size;
   const label = `${w}x${h}`;
-  const scope = `${label} welcome`;
+  const scope = `${label} home`;
   const { page, context, errors } = await openPage(browser, origin, size, 'welcome=1&recent=3');
+  await page.locator('.home-excerpt').first().waitFor();
   const f = await page.evaluate(pageFacts);
   check(scope, `layout is ${orientation === 'portrait' ? 'compact' : 'short'}`, f.layout === (orientation === 'portrait' ? 'compact' : 'short'), f.layout);
-  noOverflow(scope, f, 'welcome');
-  check(scope, 'keyboard hints hidden', !f.hintsShown);
-  const w1 = await page.evaluate(() => {
-    const root = document.querySelector('.welcome');
-    const text = /** @type {HTMLElement} */ (root).innerText ?? '';
-    const primary = [...root.querySelectorAll('button')].filter((b) => /primary-button/.test(b.className));
-    const rows = [...root.querySelectorAll('.welcome-recent-list button')].map((b) => ({
-      name: b.querySelector('strong')?.textContent ?? '',
-      detail: b.querySelector('small')?.textContent ?? '',
-      title: b.getAttribute('title'),
-      height: b.getBoundingClientRect().height,
-    }));
-    const hero = document.querySelector('.welcome-phone-hero');
-    const btn = primary[0]?.getBoundingClientRect();
+  noOverflow(scope, f, 'home');
+  check(scope, 'no keyboard hints', !f.hintsShown);
+  const home = await page.evaluate(() => {
+    const root = /** @type {HTMLElement} */ (document.querySelector('.home'));
+    const primary = [...root.querySelectorAll('.primary-button')];
+    const texts = [...root.querySelectorAll('h1, h2, button, p, small, strong, span')].map((el) => getComputedStyle(el));
     return {
-      isPhoneWelcome: root.classList.contains('welcome-phone'),
-      text,
+      text: root.innerText,
       h1: root.querySelector('h1')?.textContent ?? '',
-      h1Size: parseFloat(getComputedStyle(root.querySelector('h1')).fontSize),
       primaryLabels: primary.map((b) => b.textContent.trim()),
-      buttonLabels: [...root.querySelectorAll('button')].map((b) => b.textContent.trim()),
-      btnHeight: btn?.height ?? 0,
-      btnBg: primary[0] ? getComputedStyle(primary[0]).backgroundColor : '',
-      eyebrow: !!root.querySelector('.eyebrow, .welcome-copy, .welcome-actions'),
-      upper: [...root.querySelectorAll('h1, h2, button, p, small, strong')].some((el) => getComputedStyle(el).textTransform === 'uppercase'),
-      spaced: [...root.querySelectorAll('h1, h2, button, p, small, strong')].some((el) => parseFloat(getComputedStyle(el).letterSpacing || '0') !== 0 && getComputedStyle(el).letterSpacing !== 'normal'),
-      rows,
-      heroTop: hero?.getBoundingClientRect().top ?? 0,
-      vh: innerHeight,
-      emptyShown: !!root.querySelector('.welcome-empty'),
+      actions: [...root.querySelectorAll('.home-actions button')].map((b) => ({ label: b.textContent.trim(), height: b.getBoundingClientRect().height })),
+      primaryBg: primary[0] ? getComputedStyle(primary[0]).backgroundColor : '',
+      upper: texts.some((style) => style.textTransform === 'uppercase'),
+      spaced: texts.some((style) => parseFloat(style.letterSpacing) > 0),
+      cards: [...root.querySelectorAll('.home-card')].map((b) => ({
+        title: b.querySelector('strong')?.textContent ?? '',
+        excerpt: b.querySelector('.home-excerpt')?.textContent ?? '',
+        about: b.querySelector('small')?.textContent ?? '',
+        tooltip: b.getAttribute('title'),
+        height: b.getBoundingClientRect().height,
+        cut: b.scrollWidth > b.clientWidth + 1,
+      })),
+      sideways: root.scrollWidth - root.clientWidth,
+      emptyShown: !!root.querySelector('.home-empty'),
     };
   });
-  check(scope, 'phone welcome markup', w1.isPhoneWelcome);
-  check(scope, 'title is "Markdown"', w1.h1.trim() === 'Markdown', w1.h1);
-  check(scope, 'exactly one primary button, labelled "Open file"', w1.primaryLabels.length === 1 && w1.primaryLabels[0] === 'Open file', JSON.stringify(w1.primaryLabels));
-  check(scope, 'no "Open workspace" on phones', !w1.buttonLabels.some((t) => /workspace/i.test(t)), JSON.stringify(w1.buttonLabels));
-  check(scope, 'no marketing copy / eyebrow / actions row', !w1.eyebrow);
-  check(scope, 'no uppercase transforms or letter-spacing on welcome text', !w1.upper && !w1.spaced);
-  check(scope, 'primary button is a >=48px filled button', w1.btnHeight >= 48 && w1.btnBg !== 'rgba(0, 0, 0, 0)', `${w1.btnHeight} ${w1.btnBg}`);
-  check(scope, 'no raw paths in welcome text', !/\/(data|storage|simulated|home|Users)\b|[A-Z]:\\|imports\//.test(w1.text), w1.text.replaceAll('\n', ' | '));
-  check(scope, 'no title tooltips exposing paths', w1.rows.every((r) => !r.title));
-  check(scope, 'three recents with name + short detail', w1.rows.length === 3 && w1.rows.every((r) => r.name && r.detail), JSON.stringify(w1.rows));
-  check(scope, 'import copy is labelled', w1.rows[0]?.detail === 'Imported copy' && w1.rows[0]?.name === 'Trip plan 1', JSON.stringify(w1.rows[0]));
-  check(scope, 'folder file shows its folder', w1.rows[1]?.detail === 'Journal' && w1.rows[1]?.name === 'entry-2', JSON.stringify(w1.rows[1]));
-  check(scope, 'recent rows are >=56px tall', w1.rows.every((r) => r.height >= 55.5), JSON.stringify(w1.rows.map((r) => r.height)));
-  const t = await page.evaluate(undersized, { root: '.welcome', min: TOUCH });
-  check(scope, 'welcome controls >= 44px', t.out.length === 0 && t.count > 0, t.out.join('; '));
-  await shot(page, label, 'welcome');
+  check(scope, 'title is "Deltos Slate"', home.h1.trim() === 'Deltos Slate', home.h1);
+  check(scope, 'exactly one primary button, "New document", then "Open file" and "My documents"', home.primaryLabels.join('|') === 'New document' && home.actions.map((a) => a.label).join('|') === 'New document|Open file|My documents', JSON.stringify(home.actions));
+  check(scope, 'the primary button is filled and both are >= 48px tall', home.primaryBg !== 'rgba(0, 0, 0, 0)' && home.actions.every((a) => a.height >= 47.5), JSON.stringify(home));
+  check(scope, 'no uppercase transforms or spaced-out letters', !home.upper && !home.spaced);
+  check(scope, 'no raw paths in the text', !/\/(data|storage|simulated|home|Users)\b|[A-Z]:\\|imports\//.test(home.text), home.text.replaceAll('\n', ' | '));
+  check(scope, 'no title tooltips exposing paths', home.cards.every((card) => !card.tooltip));
+  check(scope, 'three recent cards and no empty text', home.cards.length === 3 && !home.emptyShown, JSON.stringify(home.cards));
+  check(scope, 'an imported copy goes by its file name and says "Opened file" with its age', home.cards[0]?.title === 'Trip plan 1' && /^Opened file · .*(ago|yesterday)/i.test(home.cards[0]?.about ?? '') && home.cards[0]?.excerpt.length > 0, JSON.stringify(home.cards[0]));
+  check(scope, 'a titled document shows its title, then its file name and folder', home.cards[1]?.title === 'A week by the sea' && home.cards[1]?.about.startsWith('entry-2 · Journal'), JSON.stringify(home.cards[1]));
+  check(scope, 'a file that is gone says so', /moved or been deleted/.test(home.cards[2]?.excerpt ?? ''), JSON.stringify(home.cards[2]));
+  check(scope, 'cards are >= 56px tall and nothing is pushed out sideways', home.cards.every((card) => card.height >= 55.5 && !card.cut) && home.sideways <= 0, JSON.stringify(home.cards));
+  const t = await page.evaluate(undersized, { root: '.home', min: TOUCH });
+  check(scope, 'home controls >= 44px', t.out.length === 0 && t.count === 6, `${t.count}: ${t.out.join('; ')}`);
+  await shot(page, label, 'home');
 
-  // Open file reaches the native picker.
+  // Open file reaches the native picker; a card asks native code for the file it names.
+  const called = (command) => page.evaluate((name) => /** @type {any} */ (window).mobileFixture.calls.includes(name), command);
   await page.getByRole('button', { name: 'Open file', exact: true }).tap();
   await page.waitForTimeout(150);
-  check(scope, 'Open file calls the native picker', (await page.evaluate(() => /** @type {any} */ (window).mobileFixture.calls.includes('pick_markdown_path'))) === true);
+  check(scope, 'Open file calls the native picker', await called('pick_markdown_path'));
+  // The templates are one row in the app menu; their dialog fits the screen and closes with system Back.
+  await page.getByRole('button', { name: 'Open menu', exact: true }).tap();
+  await page.locator('dialog[open] [data-menu-id="new-from-template"]').tap();
+  await page.locator('#new-document-dialog[open]').waitFor();
+  await page.waitForTimeout(350);
+  const dialog = await page.evaluate(() => {
+    const element = document.querySelector('#new-document-dialog');
+    const box = element.getBoundingClientRect();
+    return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, sideways: element.scrollWidth - element.clientWidth };
+  });
+  check(scope, 'New from a template opens a dialog inside the screen', dialog.left >= 0 && dialog.right <= w + 0.5 && dialog.top >= 0 && dialog.bottom <= h + 0.5 && dialog.sideways <= 0, JSON.stringify(dialog));
+  const dialogTargets = await page.evaluate(undersized, { root: '#new-document-dialog .dlg-actions, #new-document-dialog .dlg-header', min: TOUCH });
+  check(scope, 'its buttons are >= 44px', dialogTargets.out.length === 0 && dialogTargets.count >= 2, dialogTargets.out.join('; '));
+  await shot(page, label, 'new-from-template');
+  await page.goBack();
+  await page.waitForTimeout(350);
+  check(scope, 'system Back closes it and focus is not lost', (await page.locator('dialog[open]').count()) === 0 && await page.evaluate(() => document.activeElement !== document.body), await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+  await page.locator('.home-card').first().tap();
+  await page.locator('.markdown-view h1').waitFor({ timeout: 5000 }).catch(() => undefined);
+  check(scope, 'tapping a card opens the document and leaves the side panels closed', (await page.locator('.markdown-view h1').count()) === 1 && (await page.locator('.home').count()) === 0 && await page.evaluate(() => ['.left-sidebar', '.right-sidebar'].every((selector) => getComputedStyle(document.querySelector(selector)).visibility === 'hidden')));
   check(scope, 'no page errors', errors.length === 0, errors.join('; '));
   await context.close();
 
-  // Empty state.
+  // Nothing opened yet.
   const empty = await openPage(browser, origin, size, 'welcome=1');
-  const e = await empty.page.evaluate(() => ({ empty: !!document.querySelector('.welcome-empty'), text: document.querySelector('.welcome-empty')?.textContent?.trim() ?? '', recent: !!document.querySelector('.welcome-recent') }));
-  check(scope, 'empty state: icon + one sentence, no recent list', e.empty && !e.recent && e.text.split(/[.!?]/).filter(Boolean).length === 1, JSON.stringify(e));
-  await shot(empty.page, label, 'welcome-empty');
+  const e = await empty.page.evaluate(() => ({ text: document.querySelector('.home-empty p')?.textContent?.trim() ?? '', tour: document.querySelector('.home-empty button')?.textContent?.trim() ?? '', cards: document.querySelectorAll('.home-card').length }));
+  check(scope, 'without recent documents: a short text and the tour, no list', e.text.length > 20 && e.text.length < 160 && e.tour === 'See what a document can do' && e.cards === 0, JSON.stringify(e));
+  const emptyTargets = await empty.page.evaluate(undersized, { root: '.home', min: TOUCH });
+  check(scope, 'the empty home controls are >= 44px', emptyTargets.out.length === 0 && emptyTargets.count === 4, `${emptyTargets.count}: ${emptyTargets.out.join('; ')}`);
+  await shot(empty.page, label, 'home-empty');
+  // New document needs no questions: the empty page is open for writing with the caret in it.
+  await empty.page.getByRole('button', { name: 'New document', exact: true }).tap();
+  await empty.page.locator('.cm-live .cm-content').waitFor();
+  await empty.page.waitForTimeout(500);
+  await empty.page.keyboard.type('First words');
+  check(scope, 'New document opens an empty page ready for typing', (await empty.page.locator('dialog[open]').count()) === 0 && (await empty.page.locator('.cm-live .cm-content').innerText()).trim() === 'First words');
+  check(scope, 'no page errors with an empty home', empty.errors.length === 0, empty.errors.join('; '));
   await empty.context.close();
 }
 
@@ -184,16 +208,12 @@ async function documentChecks(browser, origin, size, orientation) {
   const scope = `${label} document`;
   const portrait = orientation === 'portrait';
   const { page, context, errors } = await openPage(browser, origin, size, '');
-  if ((await page.locator('.toolbar-edit').getAttribute('aria-label'))?.startsWith('Read')) {
-    await page.locator('.toolbar-edit').tap();
-    await page.waitForTimeout(300);
-  }
   const f = await page.evaluate(pageFacts);
   check(scope, `layout is ${portrait ? 'compact' : 'short'}`, f.layout === (portrait ? 'compact' : 'short'), f.layout);
   noOverflow(scope, f, 'document');
   check(scope, 'desktop document header is gone', !f.headerShown && !f.headerActionsShown && f.docTypeText === null, JSON.stringify({ header: f.headerShown, actions: f.headerActionsShown, docType: f.docTypeText }));
-  const chips = await page.evaluate(() => [...document.querySelectorAll('.document-area > button, .document-area > div button')].map((b) => b.textContent.trim()).filter((t) => /Copy source|Export HTML|Focus reader|Show source|Refresh preview/.test(t)));
-  check(scope, 'no action chips (Copy source / Export HTML / Focus reader / Refresh preview)', chips.length === 0, chips.join(', '));
+  const chips = await page.evaluate(() => [...document.querySelectorAll('.document-area > button, .document-area > div button')].map((b) => b.textContent.trim()).filter((t) => /Copy as Markdown|Export|Full screen|Refresh page|Check for GitHub/.test(t)));
+  check(scope, 'no action chips (they live in the app menu)', chips.length === 0, chips.join(', '));
   check(scope, 'no refresh strip without a preview problem', !f.refreshStripShown);
   check(scope, 'no compatibility row without problems', !f.issuesShown);
 
@@ -267,7 +287,8 @@ async function documentChecks(browser, origin, size, orientation) {
   check(scope, 'text ends at a 16-20px gutter', !portrait || (w - m.pRight >= 15.5 && w - m.pRight <= 20.5), `p.right=${m.pRight} w=${w}`);
   if (!portrait) {
     check(scope, 'landscape measure is 60-72ch (not edge to edge)', m.measure >= 55 && m.measure <= 72.5, `${m.measure.toFixed(1)}ch`);
-    const leftGap = m.pLeft;
+    // The controls are a rail at the side: the column is centred in what is left of it.
+    const leftGap = m.pLeft - await page.evaluate(() => document.querySelector('.app-toolbar')?.getBoundingClientRect().right ?? 0);
     const rightGap = w - m.pRight;
     if (m.pWidth < w - 60) check(scope, 'landscape column is centered', Math.abs(leftGap - rightGap) <= 2, `left=${leftGap} right=${rightGap}`);
   }
@@ -398,7 +419,7 @@ async function outlineSheetChecks(browser, origin, size, orientation) {
     const heading = [...document.querySelectorAll('.markdown-view h2')].find((el) => el.textContent.includes('Packing list'));
     const bar = document.querySelector('.app-toolbar')?.getBoundingClientRect();
     const top = heading?.getBoundingClientRect().top ?? -1;
-    return { sheets: document.querySelectorAll('dialog[open]').length, headingTop: Math.round(top), barBottom: Math.round(bar?.bottom ?? 0), held: Boolean(history.state?.markdownDesktopOverlay) };
+    return { sheets: document.querySelectorAll('dialog[open]').length, headingTop: Math.round(top), barBottom: bar && bar.height > bar.width ? 0 : Math.round(bar?.bottom ?? 0), held: Boolean(history.state?.markdownDesktopOverlay) };
   });
   check(scope, 'choosing a heading closes the sheet', landed.sheets === 0 && !landed.held, JSON.stringify(landed));
   check(scope, 'the chosen heading lands just below the app bar, never behind it', landed.headingTop >= landed.barBottom - 1 && landed.headingTop <= landed.barBottom + 160, JSON.stringify(landed));
@@ -408,7 +429,7 @@ async function outlineSheetChecks(browser, origin, size, orientation) {
 
 /**
  * Library on a phone: the Recent sheet (Pinned group, stale pin, 48px pin/remove targets,
- * last-opened time, Show all) and Quick Open from the Menu (full-height sheet, large field,
+ * last-opened time, Show all) and Search from the app bar (full-height sheet, large field,
  * visible close, no raw paths, rides on the keyboard).
  */
 async function libraryChecks(browser, origin, size, orientation) {
@@ -457,9 +478,8 @@ async function libraryChecks(browser, origin, size, orientation) {
   await page.waitForTimeout(350);
   check(scope, 'system Back closes the Recent sheet', (await sheetOpenCount(page)) === 0);
 
-  // ---- Quick Open from the Menu ----
-  await page.getByRole('button', { name: 'Open menu', exact: true }).tap();
-  await page.locator('dialog[open] [data-menu-id="quick-open"]').tap();
+  // ---- Search from the app bar ----
+  await page.getByRole('button', { name: 'Search…', exact: true }).tap();
   await page.locator('dialog.quick-open[open]').waitFor();
   await page.waitForTimeout(350);
   await page.keyboard.type('trip');
@@ -477,27 +497,38 @@ async function libraryChecks(browser, origin, size, orientation) {
       close: [Math.round(dialog.querySelector('.quick-open-close').getBoundingClientRect().width), Math.round(dialog.querySelector('.quick-open-close').getBoundingClientRect().height)],
       listBottom: Math.round(list.bottom),
       rows: [...dialog.querySelectorAll('.quick-open-option')].map((el) => Math.round(el.getBoundingClientRect().height)),
-      names: [...dialog.querySelectorAll('.quick-open-name')].map((el) => el.textContent.trim()),
+      names: [...dialog.querySelectorAll('[role="group"][aria-label="Documents"] .quick-open-name')].map((el) => el.textContent.trim()),
+      groups: [...dialog.querySelectorAll('[role="group"]')].map((el) => el.getAttribute('aria-label')),
+      labels: [dialog.getAttribute('aria-label'), input.getAttribute('aria-label'), dialog.querySelector('[role="listbox"]')?.getAttribute('aria-label')],
+      status: dialog.querySelector('[role="status"]')?.textContent.trim() ?? '',
       raw: /\/data\/data|\/storage\/emulated|\/simulated/.test(dialog.textContent),
       footer: getComputedStyle(dialog.querySelector('.palette-footer')).display,
       overflow: document.documentElement.scrollWidth > innerWidth,
     };
   });
   const quick = await measure();
-  check(scope, 'Quick Open is a full-screen sheet', quick.box[0] === 0 && quick.box[1] === 0 && quick.box[2] === w && quick.box[3] === h, JSON.stringify(quick.box));
+  check(scope, 'Search is a full-screen sheet', quick.box[0] === 0 && quick.box[1] === 0 && quick.box[2] === w && quick.box[3] === h, JSON.stringify(quick.box));
+  check(scope, 'Search, its field and its results are named, and the number found is announced', quick.labels.join('|') === 'Search|Search documents and commands|Results' && quick.status === `${quick.rows.length} result${quick.rows.length === 1 ? '' : 's'}`, JSON.stringify([quick.labels, quick.status]));
   check(scope, 'the field is large (>= 56px, 18px type) and focused', quick.inputHeight >= 55 && quick.inputFont >= 17.5 && quick.focused, JSON.stringify(quick));
   check(scope, 'there is a visible 48px close control', quick.close[0] >= 47.5 && quick.close[1] >= 47.5, JSON.stringify(quick.close));
-  check(scope, 'results narrow as you type, rows are >= 52px, no raw paths, no keyboard hints', quick.names.length > 0 && quick.names.every((n) => /trip/i.test(n)) && quick.rows.every((r) => r >= 51.5) && !quick.raw && quick.footer === 'none', JSON.stringify(quick));
-  await shot(page, `${w}x${h}`, 'quick-open');
+  check(scope, 'documents lead and narrow as you type, rows are >= 52px, no raw paths, no keyboard hints', quick.groups[0] === 'Documents' && quick.names.length > 0 && quick.names.every((n) => /trip/i.test(n)) && quick.rows.every((r) => r >= 51.5) && !quick.raw && quick.footer === 'none', JSON.stringify(quick));
+  await shot(page, `${w}x${h}`, 'search');
   const inset = orientation === 'portrait' ? 300 : Math.round(h * 0.45);
   await page.evaluate((px) => { document.documentElement.style.setProperty('--keyboard-inset', `${px}px`); document.documentElement.dataset.keyboard = 'open'; }, inset);
   await page.waitForTimeout(150);
   const withKeyboard = await measure();
-  check(scope, 'with the soft keyboard up Quick Open shortens so its list stays above it', withKeyboard.box[3] === h - inset && withKeyboard.listBottom <= h - inset, JSON.stringify(withKeyboard));
+  check(scope, 'with the soft keyboard up Search shortens so its list stays above it', withKeyboard.box[3] === h - inset && withKeyboard.listBottom <= h - inset, JSON.stringify(withKeyboard));
   await page.evaluate(() => { document.documentElement.style.removeProperty('--keyboard-inset'); delete document.documentElement.dataset.keyboard; });
-  await page.locator('dialog.quick-open .quick-open-close').tap();
+  await page.locator('dialog.quick-open input').fill('settings');
+  await page.waitForTimeout(250);
+  const command = await page.evaluate(() => ({ group: document.querySelector('dialog.quick-open [role="group"]')?.getAttribute('aria-label'), name: document.querySelector('dialog.quick-open .quick-open-option .quick-open-name')?.textContent }));
+  check(scope, 'the same field finds commands', command.group === 'Commands' && command.name === 'Settings', JSON.stringify(command));
+  await page.locator('dialog.quick-open input').fill('zzqx');
+  await page.waitForTimeout(250);
+  check(scope, 'text that fits nothing says "Nothing found"', (await page.locator('dialog.quick-open [role="status"]').textContent())?.trim() === 'Nothing found' && await page.locator('dialog.quick-open .palette-empty').isVisible());
+  await page.getByRole('button', { name: 'Close search' }).tap();
   await page.waitForTimeout(300);
-  check(scope, 'the close control dismisses Quick Open', (await page.locator('dialog.quick-open[open]').count()) === 0);
+  check(scope, 'the close control dismisses Search and returns focus to its button', (await page.locator('dialog.quick-open[open]').count()) === 0 && await page.evaluate(() => document.activeElement?.classList.contains('command-trigger')), await page.evaluate(() => document.activeElement?.className));
   check(scope, 'no page errors', errors.length === 0, errors.join(' | '));
   await context.close();
 }
@@ -536,89 +567,86 @@ async function linkConfirmChecks(browser, origin, size, orientation) {
 }
 
 // ---------------------------------------------------------------------------
-async function editChecks(browser, origin, size, orientation) {
+/** The writing page as a surface: the same page as the reader's, with nothing sticking out sideways. The bar and the commands belong to mobile_edit_browser.mjs. */
+async function writeChecks(browser, origin, size) {
   const [w, h] = size;
   const label = `${w}x${h}`;
-  const scope = `${label} edit`;
+  const scope = `${label} write`;
   const { page, context, errors } = await openPage(browser, origin, size, '');
-  if ((await page.locator('.toolbar-edit').getAttribute('aria-label'))?.startsWith('Edit')) {
-    await page.locator('.toolbar-edit').tap();
-  }
-  await page.locator('.block-handle').first().waitFor({ state: 'attached' });
-  await page.waitForTimeout(400);
-  const f = await page.evaluate(pageFacts);
-  noOverflow(scope, f, 'edit mode');
-  const idle = await page.evaluate(() => [...document.querySelectorAll('.block-handle')].map((el) => ({ opacity: parseFloat(getComputedStyle(el).opacity), pe: getComputedStyle(el.querySelector('.block-drag-handle')).pointerEvents })));
-  check(scope, 'handles are invisible and inert until a block is selected', idle.length > 3 && idle.every((x) => x.opacity === 0 && x.pe === 'none'), JSON.stringify(idle.slice(0, 3)));
+  const readLeft = await page.evaluate(() => document.querySelector('.markdown-view p').getBoundingClientRect().left);
+  await page.getByRole('button', { name: 'Write on the page' }).tap();
+  await page.locator('.cm-live .cm-content').waitFor();
+  await page.waitForTimeout(500);
+  noOverflow(scope, await page.evaluate(pageFacts), 'writing');
+  const m = await page.evaluate(() => {
+    const line = [...document.querySelectorAll('.cm-live .cm-line')].find((el) => el.textContent.startsWith('A longer opening'));
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const text = range.getBoundingClientRect();
+    return { size: parseFloat(getComputedStyle(line).fontSize), left: text.left, right: text.right, focused: Boolean(document.activeElement?.closest('.cm-editor')) };
+  });
+  check(scope, 'text is 16-17px, so focusing it never zooms the page', m.size >= 16 && m.size <= 17.01, JSON.stringify(m));
+  check(scope, 'text starts where it starts when reading', Math.abs(m.left - readLeft) <= 2, `write=${m.left} read=${readLeft}`);
+  check(scope, 'text ends inside the page', m.right <= w - 12, JSON.stringify(m));
+  check(scope, 'opening a document to write does not raise the keyboard by itself', !m.focused);
 
-  // Select a paragraph by tapping it.
-  const para = page.locator('.markdown-view p').first();
-  await para.scrollIntoViewIfNeeded();
-  const box = await para.boundingBox();
-  await page.touchscreen.tap(box.x + 40, box.y + 8);
-  await page.waitForTimeout(350);
-  const sel = await page.evaluate(() => {
-    const visible = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.block-handle'))].filter((el) => parseFloat(getComputedStyle(el).opacity) > 0.5);
-    const out = visible.map((group) => {
-      const mapId = group.dataset.blockMapId;
-      const block = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.markdown-view [data-map-id]'))].find((el) => el.dataset.mapId === mapId);
-      const drag = group.querySelector('.block-drag-handle').getBoundingClientRect();
-      const del = group.querySelector('.block-delete-button');
-      const delRect = del.getBoundingClientRect();
-      const blockRect = block?.getBoundingClientRect();
-      // Rects of the block's actual text.
-      const range = document.createRange();
-      let textLeft = Infinity;
-      if (block) {
-        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          if (!node.textContent?.trim()) continue;
-          range.selectNodeContents(node);
-          for (const r of range.getClientRects()) textLeft = Math.min(textLeft, r.left);
-        }
-      }
-      const cs = getComputedStyle(del);
-      return {
-        kind: block?.dataset.mapKind,
-        drag: { w: drag.width, h: drag.height, left: drag.left, right: drag.right },
-        del: { w: delRect.width, h: delRect.height, left: delRect.left, right: delRect.right },
-        blockLeft: blockRect?.left ?? 0,
-        textLeft,
-        delFontSize: cs.fontSize,
-        delPe: cs.pointerEvents,
-        dragPe: getComputedStyle(group.querySelector('.block-drag-handle')).pointerEvents,
+  // Every drawn block, on the way down: inside the page, wide ones scroll inside themselves.
+  const seen = { table: null, image: false, task: null, edit: null };
+  const outside = new Set();
+  for (let step = 0; step < 30; step += 1) {
+    const view = await page.evaluate(() => {
+      const scroller = document.querySelector('.cm-live .cm-scroller');
+      const table = document.querySelector('.cm-live-table');
+      const image = /** @type {HTMLImageElement | null} */ (document.querySelector('.cm-live img:not(.cm-widgetBuffer)'));
+      const task = document.querySelector('.cm-live-task input');
+      const out = [...document.querySelectorAll('.cm-live .cm-content > *, .cm-live img:not(.cm-widgetBuffer), .cm-live-table')]
+        .filter((el) => el.getBoundingClientRect().width > 0 && (el.getBoundingClientRect().right > innerWidth + 0.5 || el.getBoundingClientRect().left < -0.5))
+        .map((el) => `${el.tagName}.${String(el.className)}`);
+      const facts = {
+        sideways: scroller.scrollWidth - scroller.clientWidth,
+        out,
+        table: table ? { right: table.getBoundingClientRect().right, lastCell: Math.max(...[...table.querySelectorAll('th, td')].map((el) => el.getBoundingClientRect().right)), scrolls: [table, ...table.querySelectorAll('*')].some((el) => el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) } : null,
+        image: Boolean(image?.complete && image.naturalWidth > 0 && image.getBoundingClientRect().width > 0),
+        task: task ? parseFloat(getComputedStyle(task).width) : null,
+        edit: document.querySelector('.cm-live-edit')?.getBoundingClientRect().toJSON() ?? null,
+        end: scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2,
       };
+      scroller.scrollTop += Math.round(scroller.clientHeight * 0.7);
+      return facts;
     });
-    return { count: visible.length, out };
-  });
-  check(scope, 'tapping a block reveals exactly its controls', sel.count === 1, `visible=${sel.count}`);
-  const one = sel.out[0];
-  if (one) {
-    check(scope, 'drag handle hit area >= 44x44', one.drag.w >= 43.5 && one.drag.h >= 43.5, JSON.stringify(one.drag));
-    check(scope, 'delete hit area >= 44x44', one.del.w >= 43.5 && one.del.h >= 43.5, JSON.stringify(one.del));
-    check(scope, 'controls are tappable once selected', one.delPe === 'auto' && one.dragPe === 'auto');
-    check(scope, 'controls never overlap the block text', Math.max(one.drag.right, one.del.right) <= one.textLeft + 0.5, `right=${Math.max(one.drag.right, one.del.right)} textLeft=${one.textLeft}`);
-    check(scope, 'controls stay on screen', one.drag.left >= 0 && one.del.left >= 0);
-    check(scope, 'delete control draws an icon, not a text glyph', parseFloat(one.delFontSize) === 0, one.delFontSize);
+    if (view.sideways > 1) outside.add(`page scrolls sideways by ${view.sideways}px`);
+    for (const entry of view.out) outside.add(entry);
+    seen.table = view.table ?? seen.table;
+    seen.image ||= view.image;
+    seen.task = view.task ?? seen.task;
+    seen.edit = view.edit ?? seen.edit;
+    if (view.end) break;
+    await page.waitForTimeout(200);
   }
-  // Every block's controls, selected in turn, keep clear of the text.
-  const all = await page.evaluate(async () => {
-    const issues = [];
-    const groups = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.block-handle'))];
-    for (const group of groups) {
-      group.classList.add('is-selected');
-      const mapId = group.dataset.blockMapId;
-      const block = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.markdown-view [data-map-id]'))].find((el) => el.dataset.mapId === mapId);
-      if (!block) continue;
-      const handleRight = Math.max(...[...group.children].map((c) => c.getBoundingClientRect().right));
-      const blockLeft = block.getBoundingClientRect().left;
-      if (handleRight > blockLeft + 0.5) issues.push(`${block.dataset.mapKind}: handle.right=${Math.round(handleRight)} block.left=${Math.round(blockLeft)}`);
-      group.classList.remove('is-selected');
-    }
-    return issues;
-  });
-  check(scope, 'no block control overlaps any block', all.length === 0, all.join('; '));
-  await shot(page, label, 'edit-selected');
+  check(scope, 'nothing sticks out sideways anywhere on the page', outside.size === 0, [...outside].join('; '));
+  check(scope, 'a table wider than the page scrolls inside itself', Boolean(seen.table) && seen.table.right <= w + 0.5 && (seen.table.scrolls || seen.table.lastCell <= w + 0.5), JSON.stringify(seen.table));
+  check(scope, 'the Edit HTML button is >= 44px and on the screen', Boolean(seen.edit) && seen.edit.width >= 43.5 && seen.edit.height >= 43.5 && seen.edit.right <= w + 0.5, JSON.stringify(seen.edit));
+  check(scope, 'the image and the checkboxes are drawn', seen.image && seen.task >= 14, JSON.stringify(seen));
+
+  // A cell is edited in place; its tools are touch controls that stay on the screen.
+  await page.evaluate(() => { document.querySelector('.cm-live .cm-scroller').scrollTop = 0; });
+  const cell = page.locator('.cm-live-table td', { hasText: '4.2 km' });
+  for (let step = 0; step < 20 && !(await cell.count()); step += 1) {
+    await page.evaluate(() => { const scroller = document.querySelector('.cm-live .cm-scroller'); scroller.scrollTop += Math.round(scroller.clientHeight * 0.6); });
+    await page.waitForTimeout(150);
+  }
+  await cell.tap();
+  await page.waitForTimeout(400);
+  const tools = await page.evaluate(() => [...document.querySelectorAll('.cm-live-table-tools button')].map((b) => { const r = b.getBoundingClientRect(); return { name: b.textContent, w: r.width, h: r.height, left: r.left, right: r.right }; }));
+  check(scope, 'tapping a cell puts the caret in it', await page.evaluate(() => Boolean(document.activeElement?.closest('.cm-live-table td')) && document.activeElement.getAttribute('contenteditable') === 'true'));
+  check(scope, 'table tools are >= 44px and on the screen', tools.length >= 4 && tools.every((b) => b.w >= 43.5 && b.h >= 43.5 && b.left >= -0.5 && b.right <= w + 0.5), JSON.stringify(tools));
+  await shot(page, label, 'write-table');
+  // Going back to reading keeps the place: the table being edited is still on the screen.
+  await page.getByRole('button', { name: 'Done writing' }).tap();
+  await page.locator('.markdown-view table').waitFor();
+  await page.waitForTimeout(700);
+  const table = await page.evaluate(() => { const r = document.querySelector('.markdown-view table').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: innerHeight }; });
+  check(scope, 'Done writing keeps the place', table.top < table.height && table.bottom > 48, JSON.stringify(table));
   check(scope, 'no page errors', errors.length === 0, errors.join('; '));
   await context.close();
 }
@@ -704,21 +732,20 @@ async function issuesChecks(browser, origin, size) {
 // ---------------------------------------------------------------------------
 async function desktopChecks(browser, origin) {
   const scope = '1280x800 desktop';
-  const welcome = await openPage(browser, origin, [1280, 800], 'welcome=1&recent=2', { desktop: true });
-  const d = await welcome.page.evaluate(() => ({
+  const home = await openPage(browser, origin, [1280, 800], 'welcome=1&recent=2', { desktop: true });
+  await home.page.locator('.home-excerpt').first().waitFor();
+  const d = await home.page.evaluate(() => ({
     layout: document.documentElement.dataset.layout,
-    h1: document.querySelector('.welcome h1')?.textContent,
-    buttons: [...document.querySelectorAll('.welcome-actions button')].map((b) => b.textContent),
-    hints: getComputedStyle(document.querySelector('.welcome-hints')).display,
-    phone: !!document.querySelector('.welcome-phone'),
-    recentTitles: [...document.querySelectorAll('.welcome-recent-list button')].map((b) => !!b.getAttribute('title')),
-    recentDetail: document.querySelector('.welcome-recent-list .welcome-recent-dir')?.textContent ?? '',
+    h1: document.querySelector('.home h1')?.textContent,
+    buttons: [...document.querySelectorAll('.home-actions button')].map((b) => b.textContent.trim()),
+    tooltips: [...document.querySelectorAll('.home-card')].map((b) => b.getAttribute('title')),
+    text: document.querySelector('.home-cards')?.textContent ?? '',
   }));
   check(scope, 'layout is regular', d.layout === 'regular', d.layout);
-  check(scope, 'welcome: desktop mark and title, both actions, shortcut hints (not the phone welcome)', d.h1 === 'Markdown Desktop' && d.buttons.join('|') === 'Open file|Open folder' && d.hints !== 'none' && !d.phone, JSON.stringify(d));
-  check(scope, 'welcome: recent rows keep their path tooltip and a location line', d.recentTitles.every(Boolean) && d.recentDetail.length > 0, JSON.stringify(d.recentTitles) + d.recentDetail);
-  await shot(welcome.page, 'desktop', 'welcome');
-  await welcome.context.close();
+  check(scope, 'home: title and every way to start', d.h1 === 'Deltos Slate' && d.buttons.join('|') === 'New document|Quick note|Open file|My documents|Open folder|Open from cloud storage', JSON.stringify(d));
+  check(scope, 'home: a card keeps the full path in its tooltip, never in its text', d.tooltips.length === 2 && d.tooltips.every((title) => title?.startsWith('/')) && !/\/(data|storage)\//.test(d.text), JSON.stringify(d));
+  await shot(home.page, 'desktop', 'home');
+  await home.context.close();
 
   const { page, context, errors } = await openPage(browser, origin, [1280, 800], '', { desktop: true });
   const doc = await page.evaluate(() => {
@@ -737,8 +764,7 @@ async function desktopChecks(browser, origin) {
       headerH1: document.querySelector('.document-header h1')?.textContent,
       headerH: Math.round(document.querySelector('.document-header')?.getBoundingClientRect().height ?? 0),
       headerUppercase: [...document.querySelectorAll('.document-header *')].some((el) => cs(el).textTransform === 'uppercase'),
-      status: document.querySelector('.document-header .compatibility-indicator')?.textContent.trim() ?? '',
-      statusDot: !!document.querySelector('.document-header .compatibility-indicator .compatibility-indicator-dot'),
+      status: !!document.querySelector('.document-header .compatibility-indicator'),
       headerButtons: [...document.querySelectorAll('.header-actions button')].map((b) => (b.getAttribute('aria-label') ?? b.textContent).trim().replace(/\s+/g, ' ')),
       refresh: [...document.querySelectorAll('.preview-retry button')].map((b) => b.textContent),
       pSize: parseFloat(cs(p).fontSize),
@@ -754,11 +780,11 @@ async function desktopChecks(browser, origin) {
     };
   });
   check(scope, 'document header is quiet (title on phones; on desktop the document\'s own H1 stands in), no eyebrow, no uppercase, slim', doc.header && doc.docType === null && (doc.headerH1 === 'Field notes' || (scope.includes('desktop') && doc.headerH1 === undefined)) && !doc.headerUppercase && doc.headerH <= 56, JSON.stringify(doc));
-  check(scope, 'header: one quiet compatibility status (dot + text) and one document menu, no chip row', /GitHub README/.test(doc.status) && doc.statusDot && doc.headerButtons.length === 2 && doc.headerButtons.includes('Document actions'), doc.headerButtons.join(' | '));
-  check(scope, 'no "Refresh preview" strip (it lives in the document menu)', doc.refresh.length === 0, doc.refresh.join(','));
+  check(scope, 'header: only the document menu while nothing is wrong, no chip row', !doc.status && doc.headerButtons.join('|') === 'Document actions', doc.headerButtons.join(' | '));
+  check(scope, 'no "Refresh page" strip (it lives in the document menu)', doc.refresh.length === 0, doc.refresh.join(','));
   await page.locator('#document-more-trigger').click();
   const menu = await page.evaluate(() => [...document.querySelectorAll('#document-more-menu [role=menuitem]')].map((b) => b.textContent.trim().replace(/\s+/g, ' ')));
-  check(scope, 'document menu holds Copy source / Export HTML / Focus reader / Refresh preview / Compatibility report', ['Copy source', 'Export HTML', 'Focus reader', 'Refresh preview', 'Compatibility report'].every((t) => menu.some((m) => m.startsWith(t))), menu.join(' | '));
+  check(scope, 'document menu holds Copy as Markdown / Export / Earlier versions / Full screen / Refresh page / Check for GitHub', ['Copy as Markdown', 'Export', 'Earlier versions', 'Full screen', 'Refresh page', 'Check for GitHub'].every((t) => menu.some((m) => m.startsWith(t))), menu.join(' | '));
   await page.keyboard.press('Escape');
   check(scope, 'desktop typography: 16px / 1.7 / 24px h2 / ~72ch measure / quiet inline code', doc.pSize === 16 && Math.abs(doc.pLine - 1.7) < 0.01 && doc.h2 === 24 && doc.measure >= 66 && doc.measure <= 78 && doc.inlineCodeColor !== doc.pBody, JSON.stringify(doc));
   check(scope, 'desktop blockquote is a quiet rule with muted text, not a tinted card', doc.quoteBg === 'rgba(0, 0, 0, 0)' && parseFloat(doc.quoteRule) >= 2 && doc.quoteColor !== doc.pBody, `${doc.quoteBg} ${doc.quoteRule} ${doc.quoteColor}`);
@@ -775,47 +801,42 @@ async function desktopChecks(browser, origin) {
   check(scope, 'desktop find bar keeps the replace field and the Replace / Replace all text buttons', !find.phone && find.replace && find.labels.includes('Replace') && find.labels.includes('Replace all'), JSON.stringify(find));
   await shot(page, 'desktop', 'find');
   await page.keyboard.press('Escape');
-  const editLabel = await page.locator('.toolbar-edit').getAttribute('aria-label');
-  if (editLabel?.startsWith('Edit')) await page.locator('.toolbar-edit').click();
-  await page.locator('.block-handle').first().waitFor({ state: 'attached', timeout: 8000 }).catch(() => undefined);
-  await page.waitForTimeout(300);
-  const handles = await page.evaluate(() => {
-    const el = document.querySelector('.block-handle');
-    if (!el) return { dir: 'missing', text: '', fs: '', opacity: '', w: 0, editing: document.querySelector('.toolbar-edit')?.getAttribute('aria-label') };
-    const cs = getComputedStyle(el);
-    const del = el.querySelector('.block-delete-button');
-    const r = el.getBoundingClientRect();
-    return { opacity: cs.opacity, dir: cs.flexDirection, w: r.width, text: del.textContent, fs: getComputedStyle(del).fontSize };
-  });
-  check(scope, 'desktop block handles keep the row layout and the × glyph (quiet until hovered)', handles.dir === 'row' && handles.text === '×' && handles.fs !== '0px', JSON.stringify(handles));
+  const tabs = page.locator('.view-switcher [role=tab]');
+  check(scope, 'view tabs read Read | Write | Raw | Split and start on Read', (await tabs.allTextContents()).map((text) => text.trim()).join('|') === 'Read|Write|Raw|Split' && (await page.locator('#view-read-tab').getAttribute('aria-selected')) === 'true');
+  await page.locator('#view-write-tab').click();
+  await page.locator('.cm-live .cm-content').waitFor();
+  await page.waitForTimeout(400);
+  check(scope, 'choosing Write puts the caret in the page', await page.evaluate(() => Boolean(document.activeElement?.closest('.cm-live'))), await page.evaluate(() => document.activeElement?.className ?? ''));
+  check(scope, 'Write shows the page in the writing editor', (await page.locator('#view-write-tab').getAttribute('aria-selected')) === 'true' && (await page.locator('.rendered-pane').count()) === 0);
   check(scope, 'no page errors', errors.length === 0, errors.join('; '));
   await context.close();
 }
 
 // ---------------------------------------------------------------------------
+const wanted = (size) => !only || size.join('x') === only;
 await withViteChromium(async ({ browser, origin }) => {
-  for (const size of PORTRAIT) {
-    await welcomeChecks(browser, origin, size, 'portrait');
+  for (const size of PORTRAIT.filter(wanted)) {
+    await homeChecks(browser, origin, size, 'portrait');
     await documentChecks(browser, origin, size, 'portrait');
-    await editChecks(browser, origin, size, 'portrait');
+    await writeChecks(browser, origin, size);
     await phoneSettingsChecks(browser, origin, size);
     await outlineSheetChecks(browser, origin, size, 'portrait');
     await libraryChecks(browser, origin, size, 'portrait');
     await linkConfirmChecks(browser, origin, size, 'portrait');
   }
-  for (const size of LANDSCAPE) {
-    await welcomeChecks(browser, origin, size, 'landscape');
+  for (const size of LANDSCAPE.filter(wanted)) {
+    await homeChecks(browser, origin, size, 'landscape');
     await documentChecks(browser, origin, size, 'landscape');
-    await editChecks(browser, origin, size, 'landscape');
+    await writeChecks(browser, origin, size);
     await outlineSheetChecks(browser, origin, size, 'landscape');
     await libraryChecks(browser, origin, size, 'landscape');
     await linkConfirmChecks(browser, origin, size, 'landscape');
   }
-  await findChecks(browser, origin, [393, 852]);
-  await findChecks(browser, origin, [852, 393]);
-  await issuesChecks(browser, origin, [393, 852]);
-  await issuesChecks(browser, origin, [852, 393]);
-  await desktopChecks(browser, origin);
+  for (const size of [[393, 852], [852, 393]].filter(wanted)) {
+    await findChecks(browser, origin, size);
+    await issuesChecks(browser, origin, size);
+  }
+  if (!only || only === 'desktop') await desktopChecks(browser, origin);
 });
 
 if (failures.length) {

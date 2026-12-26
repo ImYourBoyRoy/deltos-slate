@@ -1,4 +1,4 @@
-name: Release Markdown Desktop
+name: Release Deltos Slate
 
 on:
   push:
@@ -52,32 +52,32 @@ jobs:
             os: windows-latest
             target: ''
             args: ''
-            asset_pattern: 'Markdown-Desktop-[version]-Windows-x64[setup][ext]'
+            asset_pattern: 'Deltos-Slate-[version]-Windows-x64[setup][ext]'
           - name: Windows ARM64
             os: windows-11-vs2026-arm
             target: aarch64-pc-windows-msvc
             args: '--target aarch64-pc-windows-msvc'
-            asset_pattern: 'Markdown-Desktop-[version]-Windows-ARM64[setup][ext]'
+            asset_pattern: 'Deltos-Slate-[version]-Windows-ARM64[setup][ext]'
           - name: macOS Apple Silicon
             os: macos-latest
             target: aarch64-apple-darwin
             args: '--target aarch64-apple-darwin'
-            asset_pattern: 'Markdown-Desktop-[version]-macOS-Apple-Silicon[ext]'
+            asset_pattern: 'Deltos-Slate-[version]-macOS-Apple-Silicon[ext]'
           - name: macOS Intel
             os: macos-26-intel
             target: x86_64-apple-darwin
             args: '--target x86_64-apple-darwin'
-            asset_pattern: 'Markdown-Desktop-[version]-macOS-Intel[ext]'
+            asset_pattern: 'Deltos-Slate-[version]-macOS-Intel[ext]'
           - name: Linux x64
             os: ubuntu-22.04
             target: ''
             args: ''
-            asset_pattern: 'Markdown-Desktop-[version]-Linux-x64[ext]'
+            asset_pattern: 'Deltos-Slate-[version]-Linux-x64[ext]'
           - name: Linux ARM64
             os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             args: '--target aarch64-unknown-linux-gnu'
-            asset_pattern: 'Markdown-Desktop-[version]-Linux-ARM64[ext]'
+            asset_pattern: 'Deltos-Slate-[version]-Linux-ARM64[ext]'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     permissions:
@@ -210,7 +210,7 @@ jobs:
       - name: Upload staged platform artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: markdown-desktop-${{ matrix.target || runner.os }}-${{ runner.arch }}
+          name: deltos-slate-${{ matrix.target || runner.os }}-${{ runner.arch }}
           path: Apps/**
           if-no-files-found: error
 
@@ -226,14 +226,14 @@ jobs:
           projectPath: .
           args: ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
           tagName: v__VERSION__
-          releaseName: Markdown Desktop v__VERSION__
+          releaseName: Deltos Slate v__VERSION__
           releaseBody: |
-            ## Download Markdown Desktop
+            ## Download Deltos Slate
 
             Choose the package for your operating system:
 
-            - **Windows x64:** `Markdown-Desktop-<version>-Windows-x64-setup.exe` is the recommended installer. Use `...-Windows-x64.msi` for managed Windows Installer deployments or `...-Windows-x64-Portable.exe` without installation.
-            - **Windows ARM64:** `Markdown-Desktop-<version>-Windows-ARM64-setup.exe` is the native ARM installer. The NSIS installer itself uses Windows compatibility support where needed.
+            - **Windows x64:** `Deltos-Slate-<version>-Windows-x64-setup.exe` is the recommended installer. Use `...-Windows-x64.msi` for managed Windows Installer deployments or `...-Windows-x64-Portable.exe` without installation.
+            - **Windows ARM64:** `Deltos-Slate-<version>-Windows-ARM64-setup.exe` is the native ARM installer. The NSIS installer itself uses Windows compatibility support where needed.
             - **macOS Apple Silicon:** `...-macOS-Apple-Silicon.dmg` (Apple Developer signing/notarization is intentionally deferred when credentials are unavailable; macOS may show an unidentified-developer warning.)
             - **macOS Intel:** `...-macOS-Intel.dmg` (Apple Developer signing/notarization is intentionally deferred when credentials are unavailable; macOS may show an unidentified-developer warning.)
             - **Linux x64:** `...-Linux-x64.AppImage` is the portable option; `.deb` is for Debian/Ubuntu-based systems and `.rpm` is for Fedora/openSUSE-based systems.
@@ -262,14 +262,14 @@ jobs:
           projectPath: .
           args: ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
           tagName: v__VERSION__
-          releaseName: Markdown Desktop v__VERSION__
+          releaseName: Deltos Slate v__VERSION__
           releaseBody: |
-            ## Download Markdown Desktop
+            ## Download Deltos Slate
 
             Choose the package for your operating system:
 
-            - **Windows x64:** `Markdown-Desktop-<version>-Windows-x64-setup.exe` is the recommended installer. Use `...-Windows-x64.msi` for managed Windows Installer deployments or `...-Windows-x64-Portable.exe` without installation.
-            - **Windows ARM64:** `Markdown-Desktop-<version>-Windows-ARM64-setup.exe` is the native ARM installer. The NSIS installer itself uses Windows compatibility support where needed.
+            - **Windows x64:** `Deltos-Slate-<version>-Windows-x64-setup.exe` is the recommended installer. Use `...-Windows-x64.msi` for managed Windows Installer deployments or `...-Windows-x64-Portable.exe` without installation.
+            - **Windows ARM64:** `Deltos-Slate-<version>-Windows-ARM64-setup.exe` is the native ARM installer. The NSIS installer itself uses Windows compatibility support where needed.
             - **macOS Apple Silicon:** `...-macOS-Apple-Silicon.dmg` is signed and notarized when the Apple Developer credentials are configured.
             - **macOS Intel:** `...-macOS-Intel.dmg` is signed and notarized when the Apple Developer credentials are configured.
             - **Linux x64:** `...-Linux-x64.AppImage` is the portable option; `.deb` is for Debian/Ubuntu-based systems and `.rpm` is for Fedora/openSUSE-based systems.
@@ -340,12 +340,12 @@ jobs:
           } else {
             Join-Path $env:GITHUB_WORKSPACE "src-tauri/target/$target/release"
           }
-          $binary = Join-Path $releaseRoot 'markdown-desktop.exe'
+          $binary = Join-Path $releaseRoot 'deltos-slate.exe'
           if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
             throw "Release binary was not built: $binary"
           }
           $architecture = if ($target -eq 'aarch64-pc-windows-msvc') { 'ARM64' } else { 'x64' }
-          $assetName = "Markdown-Desktop-$version-Windows-$architecture-Portable.exe"
+          $assetName = "Deltos-Slate-$version-Windows-$architecture-Portable.exe"
           $staged = Join-Path $env:RUNNER_TEMP $assetName
           Copy-Item -LiteralPath $binary -Destination $staged -Force
           gh release upload $releaseTag $staged --repo $env:GITHUB_REPOSITORY --clobber

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Markdown Desktop",
+  "productName": "Deltos Slate",
   "version": "1.2.0",
-  "identifier": "com.markdownnative.desktop",
+  "identifier": "com.deltos.slate",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Markdown Desktop",
+        "title": "Deltos Slate",
         "width": 1440,
         "height": 920,
         "minWidth": 920,
@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob: markdown-media: http://markdown-media.localhost; frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://drive.google.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc:; script-src 'self'"
+      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob: markdown-media: http://markdown-media.localhost; frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://drive.google.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; script-src 'self' 'wasm-unsafe-eval'"
     }
   },
   "plugins": {
@@ -59,9 +59,29 @@
         "rank": "Default",
         "contentTypes": ["net.daringfireball.markdown"],
         "exportedType": {
-          "identifier": "com.markdownnative.desktop.markdown",
+          "identifier": "com.deltos.slate.markdown",
           "conformsTo": ["public.plain-text", "public.text"]
         }
+      },
+      {
+        "ext": ["slate"],
+        "mimeType": "application/vnd.deltos.slate+zip",
+        "name": "Slate document",
+        "description": "Markdown document with its images",
+        "role": "Editor",
+        "rank": "Owner",
+        "contentTypes": ["com.deltos.slate.document"],
+        "exportedType": {
+          "identifier": "com.deltos.slate.document",
+          "conformsTo": ["public.data", "public.content"]
+        }
+      },
+      {
+        "ext": ["textpack"],
+        "name": "TextPack document",
+        "description": "Markdown document with its images",
+        "role": "Editor",
+        "rank": "Default"
       }
     ],
     "icon": [
@@ -72,6 +92,17 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "linux": {
+      "deb": {
+        "replaces": ["markdown-desktop"],
+        "conflicts": ["markdown-desktop"],
+        "files": { "/usr/share/mime/packages/deltos-slate.xml": "linux/deltos-slate.xml" }
+      },
+      "rpm": {
+        "obsoletes": ["markdown-desktop"],
+        "files": { "/usr/share/mime/packages/deltos-slate.xml": "linux/deltos-slate.xml" }
+      }
+    },
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper",
@@ -90,12 +121,14 @@
           "./windows/fragments/default-apps.wxs"
         ],
         "componentRefs": [
-          "MarkdownDesktopAppDataCleanup",
-          "MarkdownDesktopFileIcon.md",
-          "MarkdownDesktopFileIcon.markdown",
-          "MarkdownDesktopFileIcon.mdown",
-          "MarkdownDesktopFileIcon.mkdown",
-          "MarkdownDesktopDefaultApps"
+          "DeltosSlateAppDataCleanup",
+          "DeltosSlateFileIcon.slate",
+          "DeltosSlateFileIcon.textpack",
+          "DeltosSlateFileIcon.md",
+          "DeltosSlateFileIcon.markdown",
+          "DeltosSlateFileIcon.mdown",
+          "DeltosSlateFileIcon.mkdown",
+          "DeltosSlateDefaultApps"
         ]
       }
     }

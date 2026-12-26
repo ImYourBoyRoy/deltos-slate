@@ -26,6 +26,8 @@ const ASSET_FOLDER_KEY = 'markdown-native-asset-folder';
 const SCAN_DEPTH_KEY = 'markdown-native-scan-depth';
 const EDITING_KEY = 'markdown-native-editing';
 const READER_KEYS_KEY = 'markdown-native-reader-keys';
+const NEW_DOCUMENT_KEY = 'markdown-native-new-document-type';
+const AUTOSAVE_KEY = 'markdown-native-autosave';
 const OPEN_IN_KEY = 'markdown-native-open-in';
 
 export function profileFromSetting(value: string | null): MarkdownProfile {
@@ -55,6 +57,10 @@ export class AppSettingsStore {
   scanDepth = $state(clampScanDepth(Number(readBrowserSetting(SCAN_DEPTH_KEY) || '3')));
   /** Single-key reader shortcuts (Space, J, K, [ ], /, O ...); WCAG 2.1.4 lets users turn them off. */
   readerKeys = $state(readBrowserSetting(READER_KEYS_KEY) !== 'false');
+  /** Save documents on their own while writing. */
+  autosave = $state(readBrowserSetting(AUTOSAVE_KEY) !== 'false');
+  /** File type suggested for new documents: one file with its images, or plain Markdown. */
+  newDocumentType = $state<'slate' | 'md'>(readBrowserSetting(NEW_DOCUMENT_KEY) === 'md' ? 'md' : 'slate');
   /** Where opened documents start. Reader-first: reading unless the user chose editing. */
   openIn = $state<OpenDocumentsIn>(normalizeOpenDocumentsIn(readBrowserSetting(OPEN_IN_KEY)));
   /** Visual editing on/off. Starts on only when documents are set to open in editing. */
@@ -136,6 +142,16 @@ export class AppSettingsStore {
     writeBrowserSetting(READER_KEYS_KEY, String(enabled));
   }
 
+  setAutosave(enabled: boolean): void {
+    this.autosave = enabled;
+    writeBrowserSetting(AUTOSAVE_KEY, String(enabled));
+  }
+
+  setNewDocumentType(type: 'slate' | 'md'): void {
+    this.newDocumentType = type;
+    writeBrowserSetting(NEW_DOCUMENT_KEY, type);
+  }
+
   setScanDepth(depth: number): number {
     const clamped = clampScanDepth(depth);
     this.scanDepth = clamped;
@@ -179,7 +195,7 @@ export class AppSettingsStore {
   }
 }
 
-export const APP_SETTINGS_CONTEXT = Symbol('markdown-desktop.app-settings');
+export const APP_SETTINGS_CONTEXT = Symbol('deltos-slate.app-settings');
 
 export function provideAppSettings(store: AppSettingsStore = new AppSettingsStore()): AppSettingsStore {
   setContext(APP_SETTINGS_CONTEXT, store);

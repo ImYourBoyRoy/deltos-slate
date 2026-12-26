@@ -131,3 +131,25 @@
     line-height: 1.375;
   }
 }
+
+/* A file's actions are a bottom sheet on phones: finger-sized, never cut off
+   by the screen edge. The inline position belongs to the desktop menu. */
+:root:is([data-layout='compact'], [data-layout='short']) .context-menu.file-menu {
+  inset: auto 0 0 0 !important;
+  z-index: 41;
+  gap: 0;
+  width: 100%;
+  max-width: 560px;
+  max-height: 85dvh;
+  margin-inline: auto;
+  padding: 8px 8px calc(12px + var(--safe-bottom, 0px));
+  border: 0;
+  border-radius: 20px 20px 0 0;
+  overscroll-behavior: contain;
+}
+:root:is([data-layout='compact'], [data-layout='short']) .context-menu.file-menu button { min-height: 48px; padding: 0 16px; border-radius: 12px; font-size: 1rem; }
+.file-menu-title { padding: 10px 16px; overflow: hidden; color: var(--muted); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+.file-menu-scrim { position: fixed; z-index: 40; inset: 0; background: color-mix(in srgb, #000 52%, transparent); }
+
+/* 16px text also keeps iOS from zooming into a focused field. */
+:root:is([data-layout='compact'], [data-layout='short']) .dlg-fields :is(input:not([type='radio'], [type='checkbox']), select) { min-height: 48px; padding-inline: 12px; font-size: 1rem; }

@@ -8,10 +8,12 @@
  * The element appears after the app mounts, so a one-shot observer on the body
  * waits for it and then watches only the element itself.
  */
+import { messageDuration } from './status-line.svelte';
+
 export const STATUS_FRESH_MS = 5000;
 
-/** State echoes ("Editing Markdown…") rather than news: they never earn a snackbar. */
-const CHATTER = /^(Ready|Editing Markdown…|Rendered from the current source|Visual editing enabled|Reading view restored|Selected the block in the Markdown source editor|Selected containing Markdown block)$/;
+/** State echoes ("Ready") rather than news: they never earn a snackbar. */
+const CHATTER = /^Ready$/;
 
 export function watchStatusMessages(doc: Document = document, freshMs = STATUS_FRESH_MS): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -32,7 +34,7 @@ export function watchStatusMessages(doc: Document = document, freshMs = STATUS_F
       }
       bar.setAttribute('data-fresh', '');
       if (timer !== undefined) clearTimeout(timer);
-      timer = setTimeout(() => bar.removeAttribute('data-fresh'), freshMs);
+      timer = setTimeout(() => bar.removeAttribute('data-fresh'), messageDuration(text, freshMs));
     });
     inner.observe(message, { childList: true, characterData: true, subtree: true });
   };

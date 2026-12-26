@@ -26,14 +26,14 @@ describe('QuickOpen on a phone', () => {
   it('offers a visible close control and never shows raw paths', async () => {
     layout.kind = 'compact';
     const phoneItems: QuickOpenItem[] = [
-      { id: 'i1', kind: 'recent', label: 'Trip plan.md', detail: 'imports', path: '/data/data/com.markdownnative.desktop/imports/0123456789abcdef0123456789abcdef/Trip plan.md' },
+      { id: 'i1', kind: 'recent', label: 'Trip plan.md', detail: 'imports', path: '/data/data/com.deltos.slate/imports/0123456789abcdef0123456789abcdef/Trip plan.md' },
     ];
     const props = { items: phoneItems, onOpen: vi.fn(), onClose: vi.fn() };
     render(QuickOpen, { props, context: new Map([[DIALOG_STACK_CONTEXT, new DialogStack()]]) });
     expect(document.body.textContent).not.toContain('/data/data');
-    expect(screen.getByText('Imported copy')).toBeTruthy();
+    expect(screen.getByText('Opened file')).toBeTruthy();
     expect(screen.getByRole('option').getAttribute('title')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Close quick open' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Close search' }));
     expect(props.onClose).toHaveBeenCalledOnce();
   });
 });
@@ -41,13 +41,13 @@ describe('QuickOpen on a phone', () => {
 describe('QuickOpen', () => {
   it('is a combobox over a listbox with every file as an option', () => {
     renderQuickOpen();
-    const input = screen.getByRole('combobox', { name: 'Open a file by name' });
+    const input = screen.getByRole('combobox', { name: 'Search documents and commands' });
     expect(input.getAttribute('aria-controls')).toBe('quick-open-list');
-    expect(screen.getByRole('listbox', { name: 'Files' })).toBeTruthy();
+    expect(screen.getByRole('listbox', { name: 'Results' })).toBeTruthy();
     expect(options()).toHaveLength(4);
     expect(input.getAttribute('aria-activedescendant')).toBe(options()[0]!.id);
     expect(options()[0]!.getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('status').textContent).toBe('4 files');
+    expect(screen.getByRole('status').textContent).toBe('4 results');
   });
 
   it('narrows by fuzzy match, emphasises matched characters and shows the folder', async () => {
@@ -60,7 +60,7 @@ describe('QuickOpen', () => {
     expect(hit).toBeTruthy();
     await fireEvent.input(input, { target: { value: 'zzzz' } });
     expect(screen.queryAllByRole('option')).toHaveLength(0);
-    expect(screen.getByRole('status').textContent).toBe('No files match');
+    expect(screen.getByRole('status').textContent).toBe('Nothing found');
   });
 
   it('moves with the arrow keys and opens the active file with Enter', async () => {
@@ -89,5 +89,28 @@ describe('QuickOpen', () => {
     const props = renderQuickOpen();
     await fireEvent.click(options()[2]!);
     expect(props.onOpen).toHaveBeenCalledWith(items[2]);
+  });
+
+  it('finds text and commands too, documents first', async () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    const result = { documentId: 'd', path: '/w/x.md', relativePath: 'x.md', title: 'Harbour', snippet: 'the [plan] for spring', line: 3 };
+    const props = { items, onOpen: vi.fn(), onClose: vi.fn(), findText: vi.fn(async () => [result]), onOpenText: vi.fn(), commands: (query: string) => ([['Plan the day', run]] as const).filter(([title]) => title.toLowerCase().includes(query)) };
+    render(QuickOpen, { props, context: new Map([[DIALOG_STACK_CONTEXT, new DialogStack()]]) });
+    expect(options()).toHaveLength(4);
+    const input = screen.getByRole('combobox');
+    await fireEvent.input(input, { target: { value: 'plan' } });
+    await vi.advanceTimersByTimeAsync(300);
+    const names = options().map((option) => option.querySelector('.quick-open-name')?.textContent);
+    expect(names[0]).toBe('plan.md');
+    expect(names.slice(-2)).toEqual(['Harbour', 'Plan the day']);
+    expect(screen.getByText('the plan for spring')).toBeTruthy();
+    await fireEvent.click(options().at(-2)!);
+    expect(props.onOpenText).toHaveBeenCalledWith(result);
+    await fireEvent.keyDown(input, { key: 'End', ctrlKey: true });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    expect(run).toHaveBeenCalledOnce();
+    expect(props.onClose).toHaveBeenCalledOnce();
+    vi.useRealTimers();
   });
 });

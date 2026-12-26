@@ -30,12 +30,12 @@ export interface ThemeDefinition {
 }
 
 export const THEMES = [
-  { id: 'system', label: 'System', description: 'Follows the operating system: Paper by day, Ink at night.', group: 'system', scheme: 'system' },
-  { id: 'paper', label: 'Paper', description: 'Warm off-white with soft ink. The default light theme.', group: 'light', scheme: 'light' },
+  { id: 'system', label: 'System', description: 'Follows your device: Mist by day, Slate at night.', group: 'system', scheme: 'system' },
+  { id: 'paper', label: 'Paper', description: 'Warm off-white with soft ink.', group: 'light', scheme: 'light' },
   { id: 'sepia', label: 'Sepia', description: 'Warm cream pages for long reading sessions.', group: 'light', scheme: 'light' },
-  { id: 'mist', label: 'Mist', description: 'Cool, quiet grey-blue light theme.', group: 'light', scheme: 'light' },
-  { id: 'ink', label: 'Ink', description: 'Warm charcoal. The default dark theme.', group: 'dark', scheme: 'dark' },
-  { id: 'slate', label: 'Slate', description: 'Cool blue-grey dark theme.', group: 'dark', scheme: 'dark' },
+  { id: 'mist', label: 'Mist', description: 'Cool, quiet grey-blue. The default light theme.', group: 'light', scheme: 'light' },
+  { id: 'ink', label: 'Ink', description: 'Warm charcoal.', group: 'dark', scheme: 'dark' },
+  { id: 'slate', label: 'Slate', description: 'Cool blue-grey. The default dark theme.', group: 'dark', scheme: 'dark' },
   { id: 'black', label: 'Black', description: 'True black for OLED screens.', group: 'dark', scheme: 'dark' },
   { id: 'contrast-light', label: 'High contrast light', description: 'Black on white with strong borders (AAA text contrast).', group: 'contrast', scheme: 'light' },
   { id: 'contrast-dark', label: 'High contrast dark', description: 'White on black with strong borders (AAA text contrast).', group: 'contrast', scheme: 'dark' },
@@ -45,8 +45,8 @@ export type ThemeId = (typeof THEMES)[number]['id'];
 
 export const DEFAULT_THEME: ThemeId = 'system';
 /** Themes the `system` choice resolves to (also the CSS defaults). */
-export const SYSTEM_LIGHT_THEME: ThemeId = 'paper';
-export const SYSTEM_DARK_THEME: ThemeId = 'ink';
+export const SYSTEM_LIGHT_THEME: ThemeId = 'mist';
+export const SYSTEM_DARK_THEME: ThemeId = 'slate';
 
 export const THEME_GROUPS: readonly { id: ThemeGroup; label: string }[] = [
   { id: 'system', label: 'Automatic' },
@@ -94,6 +94,12 @@ export function themeIsDark(id: ThemeId): boolean {
   return scheme === 'dark';
 }
 
+/** Whether the theme now applied to the document is dark. */
+export function isDarkTheme(): boolean {
+  const applied = THEMES.find((theme) => theme.id === document.documentElement.dataset.theme);
+  return themeIsDark(applied?.id ?? 'system');
+}
+
 /**
  * Keep `<meta name="theme-color">` in step with the active theme. Android
  * system bars and mobile browsers read it; the native Android layer can read
@@ -117,7 +123,7 @@ let watchingSystem = false;
 
 /**
  * Apply a theme to the document: `html[data-theme]`, the theme-color meta, and a
- * `markdown-desktop:themechange` event so consumers that bake colours in (Mermaid
+ * `deltos-slate:themechange` event so consumers that bake colours in (Mermaid
  * diagrams) can refresh. The localStorage mirror for the next launch is written by
  * the settings store.
  */
@@ -125,12 +131,16 @@ export function applyTheme(id: ThemeId): void {
   if (typeof document === 'undefined') return;
   document.documentElement.dataset.theme = id;
   syncThemeColorMeta();
-  document.dispatchEvent(new CustomEvent('markdown-desktop:themechange', { detail: { theme: id } }));
+  document.dispatchEvent(new CustomEvent('deltos-slate:themechange', { detail: { theme: id } }));
   if (!watchingSystem) {
     watchingSystem = true;
-    // `system` is resolved by CSS; only the meta colour needs a nudge when the OS flips.
+    // `system` is resolved by CSS; the meta colour, diagrams and dark/light
+    // pictures need a nudge when the OS flips.
     colorSchemeQuery()?.addEventListener?.('change', () => {
       syncThemeColorMeta();
+      if (document.documentElement.dataset.theme === 'system') {
+        document.dispatchEvent(new CustomEvent('deltos-slate:themechange', { detail: { theme: 'system' } }));
+      }
     });
   }
 }

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   ACCEPTANCE_FIND_TOKEN,
   ACCEPTANCE_HTML_BADGE_PROBE,
-  ACCEPTANCE_IME_PROBE,
   ACCEPTANCE_VISUAL_PROBE,
   runAcceptanceSuite,
 } from './acceptance-bridge';
@@ -41,12 +40,14 @@ describe('acceptance bridge', () => {
       setViewMode: async (next: string) => { mode = next; },
       getStatusMessage: () => 'Ready',
       getActiveTab: () => snapshot(),
-      typeInVisualParagraph: async () => {
+      typeOnPage: async () => {
         source = source.replace(ACCEPTANCE_VISUAL_PROBE, `${ACCEPTANCE_VISUAL_PROBE} edited`);
         dirty = true;
-        return true;
       },
-      flushVisualDraft: async () => true,
+      continueAfterEnter: async (_probe: string, text: string) => {
+        source = source.replace('paragraph.\n\n', `paragraph.\n\n${text}\n\n`);
+        dirty = true;
+      },
       undo: async () => {
         source = initial;
         dirty = false;
@@ -66,9 +67,8 @@ describe('acceptance bridge', () => {
       openFind: async () => undefined,
       getFindSummary: () => '1 of 1',
       simulateIme: async () => {
-        if (compositionCommitted) source = `${ACCEPTANCE_IME_PROBE}\n\n${ACCEPTANCE_FIND_TOKEN} marker.\n`;
         dirty = true;
-        return true;
+        return compositionCommitted;
       },
       measureSplitTypingLatency: async (count: number) => {
         expect(mode).toBe('split');

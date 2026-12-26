@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Press and hold the app icon: straight to an empty note. MainActivity reads the action. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new-note"
+        android:enabled="true"
+        android:icon="@drawable/shortcut_new_note"
+        android:shortcutShortLabel="@string/shortcut_new_note"
+        android:shortcutLongLabel="@string/shortcut_new_note">
+        <intent
+            android:action="com.deltos.slate.NEW_NOTE"
+            android:targetPackage="com.deltos.slate"
+            android:targetClass="com.deltos.slate.MainActivity" />
+    </shortcut>
+</shortcuts>

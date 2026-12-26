@@ -77,7 +77,7 @@ describe('reading position', () => {
 
   it('prefers source-mapped roots and skips nested mapped nodes', () => {
     const root = document.createElement('article');
-    root.innerHTML = '<div data-map-id="a"><p data-map-id="b">x</p></div><p data-map-id="c">y</p><div class="block-handle-layer" data-map-id="z"></div>';
+    root.innerHTML = '<div data-map-id="a"><p data-map-id="b">x</p></div><p data-map-id="c">y</p>';
     expect(readingBlocks(root).map((element) => element.getAttribute('data-map-id'))).toEqual(['a', 'c']);
     const bare = document.createElement('article');
     bare.innerHTML = '<p>one</p><p>two</p>';

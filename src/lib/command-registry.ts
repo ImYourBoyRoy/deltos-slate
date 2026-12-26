@@ -147,7 +147,7 @@ export function createCommandRegistry(commands: readonly AppCommand[]): CommandR
     paletteEntries(query = '', mac = false) {
       const needle = query.toLowerCase();
       return commands
-        .filter((command) => command.palette && command.title.toLowerCase().includes(needle))
+        .filter((command) => command.palette && command.title.toLowerCase().includes(needle) && available(command, { source: 'palette' }))
         .map((command): PaletteEntry => {
           const first = shortcutsOf(command)[0];
           return [command.title, () => { run(command.id, { source: 'palette' }); }, first ? formatShortcut(first, mac) : ''];

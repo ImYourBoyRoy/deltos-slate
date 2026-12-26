@@ -51,38 +51,38 @@ export interface SlashCommandOption {
 }
 
 export const slashCommands: readonly SlashCommandOption[] = [
-  { id: 'heading-1', label: 'Heading 1', description: 'Start a top-level heading', keywords: 'h1 title' },
-  { id: 'heading-2', label: 'Heading 2', description: 'Start a second-level heading', keywords: 'h2 title' },
-  { id: 'heading-3', label: 'Heading 3', description: 'Start a third-level heading', keywords: 'h3 title' },
-  { id: 'heading-4', label: 'Heading 4', description: 'Start a fourth-level heading', keywords: 'h4 title' },
-  { id: 'heading-5', label: 'Heading 5', description: 'Start a fifth-level heading', keywords: 'h5 title' },
-  { id: 'heading-6', label: 'Heading 6', description: 'Start a sixth-level heading', keywords: 'h6 title' },
-  { id: 'bullet-list', label: 'Bulleted list', description: 'Start a Markdown bullet', keywords: 'list unordered bullets' },
-  { id: 'numbered-list', label: 'Numbered list', description: 'Start a numbered list', keywords: 'list ordered numbers' },
-  { id: 'task-list', label: 'Task list', description: 'Start an unchecked task', keywords: 'todo checkbox list' },
-  { id: 'table', label: 'Table', description: 'Insert a two-column GFM table', keywords: 'grid cells gfm' },
-  { id: 'fence', label: 'Code fence', description: 'Insert a fenced code block', keywords: 'code block language' },
-  { id: 'image', label: 'Image', description: 'Insert an image with an explicit path', keywords: 'picture asset media' },
-  { id: 'link', label: 'Link', description: 'Insert a safe link', keywords: 'url href' },
-  { id: 'rule', label: 'Thematic rule', description: 'Insert a horizontal rule', keywords: 'divider horizontal' },
-  { id: 'quote', label: 'Blockquote', description: 'Start a blockquote', keywords: 'quote callout' },
-  { id: 'alert', label: 'Callout / alert', description: 'Insert a GitHub Note callout', keywords: 'callout alert note tip warning important caution' },
-  { id: 'details', label: 'Collapsible details', description: 'Insert a details/summary block', keywords: 'collapse disclosure summary' },
-  { id: 'mermaid', label: 'Mermaid diagram', description: 'Insert an editable Mermaid fence', keywords: 'chart flow diagram' },
-  { id: 'graphviz', label: 'Graphviz diagram', description: 'Insert an editable DOT graph fence', keywords: 'dot graphviz graph diagram network' },
-  { id: 'math', label: 'Math block', description: 'Insert a display math block', keywords: 'equation latex formula' },
-  { id: 'media', label: 'Video or embed', description: 'Insert a local video or approved provider embed', keywords: 'video media youtube vimeo drive html5 embed' },
-  { id: 'video', label: 'Video', description: 'Insert a local or direct video', keywords: 'media mp4 webm movie clip' },
-  { id: 'embed', label: 'Video embed', description: 'Insert a YouTube, Vimeo, or Drive embed', keywords: 'youtube vimeo drive iframe provider' },
-  { id: 'footnote', label: 'Footnote', description: 'Insert a footnote marker and definition', keywords: 'reference note citation' },
-  { id: 'table-of-contents', label: 'Table of contents', description: 'Insert a heading-linked table of contents', keywords: 'toc outline headings navigation' },
-  { id: 'bold', label: 'Bold text', description: 'Insert editable bold text', keywords: 'strong emphasis formatting' },
-  { id: 'italic', label: 'Italic text', description: 'Insert editable italic text', keywords: 'emphasis formatting' },
-  { id: 'strikethrough', label: 'Strikethrough', description: 'Insert editable struck text', keywords: 'strike delete formatting' },
-  { id: 'inline-code', label: 'Inline code', description: 'Insert editable inline code', keywords: 'code monospace formatting' },
-  { id: 'underline', label: 'Underlined text', description: 'Insert semantic underlined text', keywords: 'ins formatting emphasis' },
-  { id: 'subscript', label: 'Subscript', description: 'Insert semantic subscript text', keywords: 'sub formula formatting' },
-  { id: 'superscript', label: 'Superscript', description: 'Insert semantic superscript text', keywords: 'sup exponent formula formatting' },
+  { id: 'heading-1', label: 'Heading 1', description: 'The title of the page', keywords: 'h1 title' },
+  { id: 'heading-2', label: 'Heading 2', description: 'A section', keywords: 'h2 title' },
+  { id: 'heading-3', label: 'Heading 3', description: 'A part of a section', keywords: 'h3 title' },
+  { id: 'heading-4', label: 'Heading 4', description: 'A smaller heading', keywords: 'h4 title' },
+  { id: 'heading-5', label: 'Heading 5', description: 'A smaller heading', keywords: 'h5 title' },
+  { id: 'heading-6', label: 'Heading 6', description: 'The smallest heading', keywords: 'h6 title' },
+  { id: 'bullet-list', label: 'Bulleted list', description: 'A list with dots', keywords: 'list unordered bullets' },
+  { id: 'numbered-list', label: 'Numbered list', description: '1, 2, 3', keywords: 'list ordered numbers' },
+  { id: 'task-list', label: 'Task list', description: 'Boxes to tick', keywords: 'todo checkbox list' },
+  { id: 'table', label: 'Table', description: 'Rows and columns', keywords: 'grid cells gfm' },
+  { id: 'fence', label: 'Code block', description: 'Code with colours', keywords: 'fence language' },
+  { id: 'image', label: 'Image', description: 'A picture from this device or the web', keywords: 'picture asset media' },
+  { id: 'link', label: 'Link', description: 'To a page or another document', keywords: 'url href' },
+  { id: 'rule', label: 'Divider', description: 'A line across the page', keywords: 'horizontal rule thematic break' },
+  { id: 'quote', label: 'Quote', description: "Someone else's words", keywords: 'blockquote' },
+  { id: 'alert', label: 'Callout', description: 'A note that stands out', keywords: 'callout alert note tip warning important caution' },
+  { id: 'details', label: 'Collapsible section', description: 'Text that opens with a click', keywords: 'collapse details disclosure summary' },
+  { id: 'mermaid', label: 'Mermaid diagram', description: 'Flowcharts, timelines and more', keywords: 'chart flow diagram' },
+  { id: 'graphviz', label: 'Graphviz diagram', description: 'A network of boxes and arrows', keywords: 'dot graphviz graph diagram network' },
+  { id: 'math', label: 'Math block', description: 'A formula on its own line', keywords: 'equation latex formula' },
+  { id: 'media', label: 'Video or embed', description: 'A file, YouTube, Vimeo or Drive', keywords: 'video media youtube vimeo drive html5 embed' },
+  { id: 'video', label: 'Video', description: 'A video file', keywords: 'media mp4 webm movie clip' },
+  { id: 'embed', label: 'Video embed', description: 'YouTube, Vimeo or Drive', keywords: 'youtube vimeo drive iframe provider' },
+  { id: 'footnote', label: 'Footnote', description: 'A note at the end of the page', keywords: 'reference note citation' },
+  { id: 'table-of-contents', label: 'Table of contents', description: 'Links to every heading', keywords: 'toc outline headings navigation' },
+  { id: 'bold', label: 'Bold text', description: 'Strong text', keywords: 'strong emphasis formatting' },
+  { id: 'italic', label: 'Italic text', description: 'Slanted text', keywords: 'emphasis formatting' },
+  { id: 'strikethrough', label: 'Strikethrough', description: 'Crossed-out text', keywords: 'strike delete formatting' },
+  { id: 'inline-code', label: 'Inline code', description: 'Code inside a sentence', keywords: 'code monospace formatting' },
+  { id: 'underline', label: 'Underlined text', description: 'Text with a line under it', keywords: 'ins formatting emphasis' },
+  { id: 'subscript', label: 'Subscript', description: 'Lowered, as in H₂O', keywords: 'sub formula formatting' },
+  { id: 'superscript', label: 'Superscript', description: 'Raised, as in x²', keywords: 'sup exponent formula formatting' },
 ];
 
 export function slashCommandAvailable(command: SlashCommand, profile: MarkdownProfile = 'github'): boolean {
@@ -104,13 +104,14 @@ export function filterSlashCommands(query: string, profile: MarkdownProfile = 'g
   const available = slashCommands.filter((command) => slashCommandAvailable(command.id, profile));
   if (!normalized) return available;
   const queryTokens = normalized.split(/\s+/).filter(Boolean);
+  const byName = (command: SlashCommandOption) => Number(!command.label.toLowerCase().startsWith(normalized));
   return available.filter((command) => {
-    const searchableTokens = `${command.label} ${command.description} ${command.keywords}`
+    const searchableTokens = `${command.label} ${command.keywords}`
       .toLowerCase()
       .split(/[^a-z0-9]+/)
       .filter(Boolean);
     return queryTokens.every((queryToken) => searchableTokens.some((token) => token === queryToken || token.startsWith(queryToken)));
-  });
+  }).sort((left, right) => byName(left) - byName(right));
 }
 
 /**

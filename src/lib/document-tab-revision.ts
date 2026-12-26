@@ -1,16 +1,7 @@
-// ./src/lib/document-tab-revision.ts
-/**
- * Pure tab-revision transitions shared by the application shell.
- *
- * `App.svelte` owns timers, IPC, and side effects; this module owns the
- * content-revision tuple mutations that must stay consistent across visual
- * drafts, renders, undo, and Save.
- */
-import type { TextSelection } from './formatting';
+
 import {
   initialContentRevision,
   invalidSourceMap,
-  type VisualDraftState,
 } from './document-revision';
 import type { OpenedDocument, RenderedSource } from './types';
 
@@ -22,25 +13,15 @@ export interface DocumentTabRevision extends Pick<
   renderedSource: string;
   contentRevision: number;
   renderedRevision: number;
-  draft: VisualDraftState | null;
 }
 
 export interface TabSourceUpdateOptions {
   preserveRenderedMap?: boolean;
-  draft?: VisualDraftState | null;
-}
-
-export interface VisualDraftHistoryCommit {
-  before: string;
-  after: string;
-  beforeSelection: TextSelection;
-  afterSelection: TextSelection;
-  group: string;
 }
 
 export function openTabRevision(document: Pick<OpenedDocument, 'source' | 'sourceMap'>): Pick<
   DocumentTabRevision,
-  'renderedSource' | 'contentRevision' | 'renderedRevision' | 'draft'
+  'renderedSource' | 'contentRevision' | 'renderedRevision'
 > {
   return initialContentRevision(document.source, document.sourceMap);
 }
@@ -60,7 +41,6 @@ export function applyTabSourceUpdate<T extends DocumentTabRevision>(
     contentRevision,
     sourceMap: keepingMap ? tab.sourceMap : invalidSourceMap(),
     renderedRevision: syncedWithRendered ? contentRevision : tab.renderedRevision,
-    draft: keepingMap ? (options?.draft ?? tab.draft) : null,
   };
 }
 
@@ -79,7 +59,6 @@ export function applyTabRenderCompletion<T extends DocumentTabRevision>(
     ...rendered,
     renderedSource,
     renderedRevision: tab.contentRevision,
-    draft: null,
   };
 }
 
@@ -93,26 +72,6 @@ export function applyTabRenderedSnapshot<T extends DocumentTabRevision>(
     ...snapshot,
     renderedSource: snapshot.source,
     renderedRevision: tab.contentRevision,
-    draft: null,
-  };
-}
-
-/**
- * Record one undo step when a visual draft block commits. Returns null when
- * the draft did not change source or history was already captured.
- */
-export function visualDraftHistoryCommit(
-  draft: VisualDraftState | null | undefined,
-  currentSource: string,
-  currentSelection: TextSelection,
-): VisualDraftHistoryCommit | null {
-  if (!draft?.historyBefore || draft.historyBefore === currentSource) return null;
-  return {
-    before: draft.historyBefore,
-    after: currentSource,
-    beforeSelection: draft.historyBeforeSelection ?? currentSelection,
-    afterSelection: currentSelection,
-    group: `visual:${draft.mapId}`,
   };
 }
 

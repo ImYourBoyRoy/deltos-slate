@@ -1,5 +1,5 @@
 [package]
-name = "markdown-desktop"
+name = "deltos-slate"
 version = "1.2.0"
 description = "A local-first cross-platform Markdown desktop reader and editor for documentation, notes, and AI-assisted workflows"
 keywords = ["markdown", "editor", "viewer", "desktop", "mermaid"]
@@ -31,6 +31,8 @@ ammonia = "^4.2.7"
 # The app uses Comrak as a parser/HTML formatter, not its CLI or syntect
 # adapter. Keep the parser extensions used by the renderer while avoiding
 # unused CLI/highlighting dependencies (including bincode and yaml-rust).
+aho-corasick = "^1.1.5"
+percent-encoding = "^2.3"
 comrak = { version = "^1.4.0", default-features = false, features = ["attributes", "shortcodes"] }
 mime_guess = "^2.0.5"
 notify = "^9.0.0"
@@ -41,11 +43,29 @@ tempfile = "^3.27.0"
 thiserror = "^2.0.21"
 url = "^2.5.9"
 walkdir = "^3.1.1"
+# TextPack bundles (src/textpack.rs). Deflate only: the format needs no other
+# method, and every extra codec is code that parses untrusted input.
+zip = { version = "^9.10.1", default-features = false, features = ["deflate"] }
+# Excel workbooks (src/convert/sheets.rs); shares zip and quick-xml with the
+# readers of the other Office formats.
+calamine = "^0.41.0"
 tauri-plugin-dialog = "^2.9.0"
 tauri-plugin-log = "^2.10.2"
 tauri-plugin-process = "^2.4.0"
 base64 = "^0.23.1"
 uuid = { version = "^1.29.3", features = ["v4"] }
+# Places (src/places/): the user's own storage. russh runs on `ring`, which is
+# already in the tree and builds for every target; no OpenSSL anywhere. The TLS
+# stack is the one reqwest already uses (rustls on aws-lc-rs).
+russh = { version = "^0.67.1", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption"] }
+russh-sftp = "^4.0.0"
+# Windows shares and Samba; pure Rust, so it builds for the phones too.
+smb2 = { version = "^0.45.2", default-features = false, features = ["tokio"] }
+suppaftp = { version = "^13.1.0", features = ["rustls-aws-lc-rs", "deprecated"] }
+rustls = { version = "^0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+quick-xml = "^0.42.0"
+tokio = { version = "^1.54.2", features = ["io-util", "net", "time"] }
+zeroize = "^1.9.2"
 
 # Desktop-only plugins: a phone has one activity per app, no window state,
 # and updates through the store rather than the signed Tauri updater.
@@ -53,6 +73,10 @@ uuid = { version = "^1.29.3", features = ["v4"] }
 tauri-plugin-single-instance = "^2.5.5"
 tauri-plugin-updater = "^2.14.1"
 tauri-plugin-window-state = "^2.5.1"
+# Deleting a document moves it to the system trash (src/store_files.rs).
+trash = "^5.4.2"
+# Passwords of places live in the system's password store (src/places/vault.rs).
+keyring = "^4.2.0"
 
 # Mobile-only: lets Rust open Android content URIs / iOS security-scoped URLs
 # returned by the pickers. Already a transitive dependency of the dialog plugin.
@@ -64,9 +88,30 @@ tauri-plugin-fs = "^2.8.0"
 # Mozilla roots instead (src/remote_tls.rs). Already in the tree via reqwest.
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-root-certs = "^1.0.12"
+# Backups in the background: Android calls Rust without Tauri
+# (src/places/background.rs). The version Tauri itself uses.
+jni = "^0.22.5"
+
+# The certificate check reqwest uses everywhere but Android (src/places/tls.rs).
+# The password store and the iCloud folder of an iPhone (src/places).
+[target.'cfg(target_os = "ios")'.dependencies]
+security-framework = "^3.7.0"
+objc2-foundation = { version = "^0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rustls-platform-verifier = "^0.7.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "^0.101.0", features = ["Win32_Storage_FileSystem"] }
+
+# Servers for the places tests, run in-process on 127.0.0.1.
+[dev-dependencies]
+rcgen = { version = "^0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio = { version = "^1.54.2", features = ["process"] }
+# The Samba server of the tests (src/places/test_smb.rs); smb2 uses them too.
+hmac = "^0.13"
+md-5 = "^0.11"
+md4 = "^0.11"
 
 # Debug (and Android debug) builds run the Markdown pipeline on a 1 MB file
 # many times slower than release because html5ever/ammonia/comrak are

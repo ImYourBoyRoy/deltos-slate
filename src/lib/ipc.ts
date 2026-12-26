@@ -1,3 +1,4 @@
+import type { BulkChange, GroupChange, LibraryGroup, LibraryListing } from './library-manager';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { decodeOpenedDocumentFrame, decodeRenderedSourceFrame, isFrameBuffer } from './rendered-frame';
@@ -23,6 +24,9 @@ import type {
   OllamaFeedback,
   OllamaGenerationOptions,
   OllamaModelTest,
+  BundleReport,
+  FileChange,
+  StorageLocation,
 } from './types';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -70,16 +74,135 @@ export function lintDocumentReferences(documentId: string, sourceMap: SourceMap,
   });
 }
 
-export function pickMarkdownPath() {
-  return invoke<PathGrant | null>('pick_markdown_path');
+/** `location` (from `listStorageLocations`) is where the dialog starts. */
+export function pickMarkdownPath(location?: string) {
+  return invoke<PathGrant | null>('pick_markdown_path', { location });
 }
 
-export function pickWorkspacePath() {
-  return invoke<PathGrant | null>('pick_workspace_path');
+export function pickWorkspacePath(location?: string) {
+  return invoke<PathGrant | null>('pick_workspace_path', { location });
+}
+
+/** Folders of installed cloud storage apps. Phones reach theirs through the system picker. */
+export function listStorageLocations() {
+  return invoke<StorageLocation[]>('list_storage_locations');
+}
+
+/** Creates the document, and its folder when that does not exist yet. */
+export function createWorkspaceFile(workspaceId: string, folder: string, name: string, source: string) {
+  return invoke<FileChange>('create_workspace_file', { workspaceId, folder, name, source });
+}
+
+export function duplicateWorkspaceFile(workspaceId: string, relativePath: string) {
+  return invoke<FileChange>('duplicate_workspace_file', { workspaceId, relativePath });
+}
+
+/** Rename or move; links in the workspace follow. Unsaved documents are never rewritten on disk. */
+export function moveWorkspaceEntry(workspaceId: string, relativePath: string, target: { newName?: string; newFolder?: string }, unsavedDocumentIds: string[]) {
+  return invoke<FileChange>('move_workspace_entry', { workspaceId, relativePath, ...target, unsavedDocumentIds });
+}
+
+export function moveWorkspaceEntries(workspaceId: string, relativePaths: string[], newFolder: string, unsavedDocumentIds: string[]) {
+  return invoke<BulkChange>('move_workspace_entries', { workspaceId, relativePaths, newFolder, unsavedDocumentIds });
+}
+
+export function trashWorkspaceEntries(workspaceId: string, relativePaths: string[]) {
+  return invoke<BulkChange>('trash_workspace_entries', { workspaceId, relativePaths });
+}
+
+export function createWorkspaceFolder(workspaceId: string, folder: string) {
+  return invoke<string>('create_workspace_folder', { workspaceId, folder });
+}
+
+/** True once when the app was opened with "New note" on its icon (Android). */
+export function takeQuickNote() {
+  return invoke<boolean>('take_quick_note');
+}
+
+/** Bring up the on-screen keyboard for the field that has the focus. */
+export function showKeyboard() {
+  return invoke<void>('show_keyboard');
+}
+
+/** Every document of the folder with its title, first words, tags and groups. */
+export function listLibrary(workspaceId: string) {
+  return invoke<LibraryListing>('list_library', { workspaceId });
+}
+
+/** Workspace-relative paths of documents whose text matches, best first. */
+export function matchLibrary(workspaceId: string, query: string) {
+  return invoke<string[]>('match_library', { workspaceId, query });
+}
+
+export function changeGroups(workspaceId: string, change: GroupChange) {
+  return invoke<LibraryGroup[]>('change_groups', { workspaceId, change });
+}
+
+export function trashWorkspaceEntry(workspaceId: string, relativePath: string) {
+  return invoke<void>('trash_workspace_entry', { workspaceId, relativePath });
+}
+
+export function revealWorkspaceEntry(workspaceId: string, relativePath: string) {
+  return invoke<void>('reveal_workspace_entry', { workspaceId, relativePath });
+}
+
+export function pickExportPath(fileName: string, format: 'slate' | 'textpack' | 'html') {
+  return invoke<PathGrant | null>('pick_export_path', { fileName, format });
+}
+
+export function exportTextpack(documentId: string, pathGrant: string, source: string, includeRemote: boolean, profile: string) {
+  return invoke<BundleReport>('export_textpack', { documentId, pathGrant, source, includeRemote, profile });
+}
+
+export function writeTextExport(pathGrant: string, contents: string) {
+  return invoke<void>('write_text_export', { pathGrant, contents });
 }
 
 export function pickImportPath(kind: 'html' | 'docx') {
   return invoke<PathGrant | null>('pick_import_path', { kind });
+}
+
+export interface ConvertedInfo {
+  /** An unsaved document that holds the converted pictures. */
+  documentId: string;
+  name: string;
+  kind: string;
+  title: string;
+  markdown: string;
+  /** What could not be carried over, in plain words. */
+  notes: string[];
+}
+
+export type ImportedFile =
+  | ({ type: 'document' } & ConvertedInfo)
+  | { type: 'html'; name: string; html: string }
+  | { type: 'google'; name: string; link: string };
+
+/** Read and convert the file behind an `import` grant. Contacts nothing on the network. */
+export function convertImport(token: string) {
+  return invoke<ImportedFile>('convert_import', { token });
+}
+
+/** Download a Google document shared by link. Only for the button that says so. */
+export function convertGoogleLink(link: string) {
+  return invoke<ConvertedInfo>('convert_google_link', { link });
+}
+
+export function stageConvertedHtml(name: string, markdown: string, images: { name: string; base64: string }[], notes: string[]) {
+  return invoke<ConvertedInfo>('stage_converted_html', { name, markdown, images, notes });
+}
+
+export function openConverted(documentId: string, profile: string, compatibilityTarget: CompatibilityTarget) {
+  return invoke<ArrayBuffer | OpenedDocument>('open_converted', { documentId, profile, compatibilityTarget }).then(openedFrom);
+}
+
+/** `null` when the user cancelled. */
+export function saveConverted(documentId: string, format: 'slate' | 'md') {
+  return invoke<PathGrant | null>('save_converted', { documentId, format });
+}
+
+export function discardConverted(documentId: string) {
+  return invoke<void>('discard_converted', { documentId });
 }
 
 export function pickImagePath() {
@@ -112,8 +235,8 @@ export function openDocumentGrant(token: string, profile = 'github', compatibili
   return invoke<ArrayBuffer | OpenedDocument>('open_document_grant', { token, profile, compatibilityTarget }).then(openedFrom);
 }
 
-export function createUntitledDocument(profile = 'github', compatibilityTarget: CompatibilityTarget = 'githubReadme') {
-  return invoke<ArrayBuffer | OpenedDocument>('create_untitled_document', { profile, compatibilityTarget }).then(openedFrom);
+export function createUntitledDocument(profile = 'github', compatibilityTarget: CompatibilityTarget = 'githubReadme', source?: string) {
+  return invoke<ArrayBuffer | OpenedDocument>('create_untitled_document', { profile, compatibilityTarget, source }).then(openedFrom);
 }
 
 export function readDocument(documentId: string, profile = 'github', compatibilityTarget: CompatibilityTarget = 'githubReadme') {
@@ -151,6 +274,25 @@ export function renderSource(
 
 export function saveDocument(documentId: string, expectedRevision: string, source: string) {
   return invoke<SaveResult>('save_document', { documentId, expectedRevision, source });
+}
+
+/** An earlier text of a saved document; `savedAt` (milliseconds) is also its id. */
+export interface VersionInfo { savedAt: number; bytes: number }
+
+export function listVersions(documentId: string) {
+  return invoke<VersionInfo[]>('list_versions', { documentId });
+}
+
+export function readVersion(documentId: string, savedAt: number) {
+  return invoke<string>('read_version', { documentId, savedAt });
+}
+
+export function keepVersion(documentId: string, source: string) {
+  return invoke<void>('keep_version', { documentId, source });
+}
+
+export function deleteVersions(documentId: string) {
+  return invoke<void>('delete_versions', { documentId });
 }
 
 export function openWorkspaceGrant(token: string, maxDepth = 3) {
@@ -371,6 +513,13 @@ export function setAppSetting(key: string, value: unknown) {
 }
 
 /** Recent documents are owned by native code; this returns display paths. */
+/** What the home screen shows of a recent document. `modified` is in seconds; 0 when unknown. */
+export interface DocumentPreview { path: string; title: string; excerpt: string; modified: number; missing: boolean }
+
+export function getRecentPreviews() {
+  return invoke<DocumentPreview[]>('get_recent_previews');
+}
+
 export function getRecentDocuments() {
   return invoke<string[]>('get_recent_documents');
 }
@@ -403,4 +552,28 @@ export async function setWindowTitle(title: string): Promise<void> {
   } catch {
     // The title is a courtesy; a window API that is unavailable (mobile) must not surface as an error.
   }
+}
+
+/** The phone's own documents; null on a computer. */
+export function openLibrary(asked: boolean) {
+  return invoke<WorkspaceInfo | null>('open_library', { asked });
+}
+
+/** Reserve a new file in the phone's documents for an export command to write. */
+export function libraryTarget(fileName: string) {
+  return invoke<{ token: string; relativePath: string }>('library_target', { fileName });
+}
+
+/** Reserve a file for an export command to write, then hand it to the share sheet. */
+export function beginShare(fileName: string) {
+  return invoke<PathGrant>('begin_share', { fileName });
+}
+
+export function shareExported() {
+  return invoke<void>('share_exported');
+}
+
+/** The system print dialog, for webviews without `window.print` (phones). */
+export function printPage(title: string) {
+  return invoke<void>('print_page', { title });
 }

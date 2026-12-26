@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -22,20 +22,20 @@ if (!nsisInstaller || !msiInstaller) throw new Error('Windows installer smoke re
 
 // CI-only uninstall smoke. Tauri's multi-user NSIS template resets $INSTDIR
 // after parsing /D=, so use the documented /CurrentUser mode and its clean
-// runner default (%LOCALAPPDATA%\Programs\Markdown Desktop). A clean CI
+// runner default (%LOCALAPPDATA%\Programs\Deltos Slate). A clean CI
 // runner makes this deterministic without touching Program Files.
-const smokeRoot = mkdtempSync(join(tmpdir(), 'markdown-desktop-uninstall-'));
-const installDir = join(process.env.LOCALAPPDATA, 'Programs', 'Markdown Desktop');
+const smokeRoot = mkdtempSync(join(tmpdir(), 'deltos-slate-uninstall-'));
+const installDir = join(process.env.LOCALAPPDATA, 'Programs', 'Deltos Slate');
 const nsisLogPath = join(smokeRoot, 'nsis-install.log');
-const appDataDir = join(process.env.APPDATA, 'com.markdownnative.desktop');
-const localDataDir = join(process.env.LOCALAPPDATA, 'com.markdownnative.desktop');
+const appDataDir = join(process.env.APPDATA, 'com.deltos.slate');
+const localDataDir = join(process.env.LOCALAPPDATA, 'com.deltos.slate');
 const startMenuRoots = [
   join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
   join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
 ];
 const beforeStartMenuLinks = new Set(startMenuRoots.flatMap((root) => findFiles(
   root,
-  (name) => /^Markdown Desktop.*\.lnk$/i.test(name),
+  (name) => /^Deltos Slate.*\.lnk$/i.test(name),
 )));
 let nsisInstalled = false;
 if (existsSync(installDir)) {
@@ -142,10 +142,23 @@ function readUninstallEntries() {
     }
     if (current) entries.push(current);
   }
-  return entries.filter((entry) => /^Markdown Desktop/i.test(entry.DisplayName ?? ''));
+  return entries.filter((entry) => /^Deltos Slate/i.test(entry.DisplayName ?? ''));
 }
 
+// The app was called Markdown Desktop. With PREVIOUS_SETUP set to one of its installers, the new
+// setup must remove it and keep its settings.
+const previousSetup = process.env.PREVIOUS_SETUP;
+const previousDir = join(process.env.LOCALAPPDATA, 'Programs', 'Markdown Desktop');
+const previousData = join(process.env.APPDATA, 'com.markdownnative.desktop');
+const upgradeMarker = '{"upgradeSmoke":true}';
+
 try {
+  if (previousSetup) {
+    run(resolve(previousSetup), ['/S', '/CurrentUser']);
+    await waitForPath('Previous installer', join(previousDir, 'uninstall.exe'));
+    mkdirSync(previousData, { recursive: true });
+    writeFileSync(join(previousData, 'upgrade-smoke.json'), upgradeMarker);
+  }
   run(join(installerDir, 'nsis', nsisInstaller), ['/S', '/CurrentUser', `/LOG=${nsisLogPath}`]);
   nsisInstalled = true;
   try {
@@ -158,9 +171,15 @@ try {
     'NSIS Start menu shortcut',
     () => startMenuRoots.flatMap((root) => findFiles(
       root,
-      (name, path) => /^Markdown Desktop.*\.lnk$/i.test(name) && !beforeStartMenuLinks.has(path),
+      (name, path) => /^Deltos Slate.*\.lnk$/i.test(name) && !beforeStartMenuLinks.has(path),
     )),
   );
+  if (previousSetup) {
+    await assertAbsent('Upgrade from Markdown Desktop', [previousDir]);
+    const kept = join(appDataDir, 'upgrade-smoke.json');
+    if (!existsSync(kept) || readFileSync(kept, 'utf8') !== upgradeMarker) throw new Error('The upgrade did not carry over the old settings folder.');
+    console.log('Windows upgrade smoke passed: Markdown Desktop was replaced and its settings were kept.');
+  }
   const uninstallEntries = readUninstallEntries();
   if (!uninstallEntries.some((entry) => entry.Publisher === 'Roy Dawson IV')) {
     throw new Error(`Windows uninstall publisher was not Roy Dawson IV: ${JSON.stringify(uninstallEntries)}`);
@@ -173,7 +192,7 @@ try {
   nsisInstalled = false;
   const createdStartMenuLinksAfterUninstall = startMenuRoots.flatMap((root) => findFiles(
     root,
-    (name, path) => /^Markdown Desktop.*\.lnk$/i.test(name) && !beforeStartMenuLinks.has(path),
+    (name, path) => /^Deltos Slate.*\.lnk$/i.test(name) && !beforeStartMenuLinks.has(path),
   ));
   await assertAbsent('NSIS uninstall', [installDir, appDataDir, localDataDir, ...createdStartMenuLinksAfterUninstall]);
 

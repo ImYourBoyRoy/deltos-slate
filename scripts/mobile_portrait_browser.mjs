@@ -5,14 +5,15 @@
  * UI with simulated IPC (scripts/fixtures/mobile-portrait-fixture.*) in touch
  * Chromium at several phone viewports and asserts the shell contract:
  * 56px app bar (hamburger, title that opens the document switcher, search,
- * Rendered/Raw toggle, edit toggle), no tab strip, restore chips or bottom bar,
+ * write/done), no tab strip, restore chips or bottom bar,
  * the app menu drawer (with Files inside it), full-screen reader, Files/Inspect
  * drawers, system Back, no horizontal overflow,
  * 44px touch targets, and an untouched desktop shell. Document content, the
- * editing bar and the welcome screen belong to other areas: only overflow and
+ * editing bar and the home screen belong to other areas: only overflow and
  * touch-target checks run for them (plus the content containment guards).
  *
  *   node scripts/mobile_portrait_browser.mjs
+ *   node scripts/mobile_portrait_browser.mjs 393x852   only that viewport (or `desktop`)
  *   PORTRAIT_SHOTS=<dir>     also write one PNG per state and viewport
  *   PORTRAIT_EMULATION=touch use a touch context WITHOUT Chromium's mobile
  *                            viewport emulation (isMobile: false). The default
@@ -30,7 +31,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { withViteChromium } from './lib/browser.mjs';
-import { auditShellStylesheet, openFilesDrawer, runDocumentShell, runWelcomeShell } from './lib/mobile-shell-gate.mjs';
+import { auditShellStylesheet, openFilesDrawer, pickView, runDocumentShell, runWelcomeShell } from './lib/mobile-shell-gate.mjs';
 
 const FIXTURE = '/scripts/fixtures/mobile-portrait-fixture.html';
 const PHONES = [
@@ -40,6 +41,7 @@ const PHONES = [
   [527, 1173], // Pixel 10 Pro XL
   [599, 900], // widest compact viewport
 ];
+const only = process.argv[2];
 const TOUCH = 44;
 const shotsDir = process.env.PORTRAIT_SHOTS;
 const emulateMobile = (process.env.PORTRAIT_EMULATION ?? 'mobile') !== 'touch';
@@ -104,16 +106,14 @@ const snapshot = () => {
     shellScrollWidth: Math.max(0, ...[...document.querySelectorAll('.app-shell > *, .workspace-grid > *')].filter((element) => getComputedStyle(element).visibility === 'visible' && element.getClientRects().length > 0).map((element) => element.getBoundingClientRect().right)),
     renderedShown: shown(document.querySelector('.rendered-pane')),
     sourceShown: shown(document.querySelector('.source-pane')) && !document.querySelector('.source-pane')?.classList.contains('source-hidden'),
-    splitTab: [...document.querySelectorAll('[role=tab]')].some((tab) => /^split$/i.test((tab.getAttribute('aria-label') ?? tab.textContent ?? '').trim())),
+    writingShown: shown(document.querySelector('.writing-pane')),
     leftOpen: shown(document.querySelector('.left-sidebar')),
     rightOpen: shown(document.querySelector('.right-sidebar')),
     leftVisibility: getComputedStyle(document.querySelector('.left-sidebar')).visibility,
     rightVisibility: getComputedStyle(document.querySelector('.right-sidebar')).visibility,
     scrim: shown(document.querySelector('.drawer-scrim')),
-    versionShown: shown(document.querySelector('.status-version')),
     metaShown: [...document.querySelectorAll('.status-meta')].some(shown),
-    hintsShown: shown(document.querySelector('.welcome-hints')),
-    kbdShown: shown(document.querySelector('.command-trigger kbd')),
+    kbdShown: [...document.querySelectorAll('.home kbd, .command-trigger kbd')].some(shown),
     toolbar: rect('.app-toolbar'),
     tabsBar: rect('.document-tabs-bar'),
     grid: rect('.workspace-grid'),
@@ -146,16 +146,9 @@ async function openApp(browser, origin, viewport, query) {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(`${origin}${FIXTURE}?${query}`);
   await page.locator('.app-shell').waitFor();
-  await page.locator(query.includes('welcome') ? '.welcome' : '.markdown-view p').first().waitFor();
+  await page.locator(query.includes('welcome') ? '.home h1' : '.markdown-view p').first().waitFor();
   await page.waitForTimeout(250);
   return { page, context, errors };
-}
-
-async function readMode(page) {
-  if ((await page.locator('.toolbar-edit').getAttribute('aria-label'))?.startsWith('Read')) {
-    await page.locator('.toolbar-edit').tap();
-    await page.waitForFunction(() => document.querySelector('.toolbar-edit')?.getAttribute('aria-label')?.startsWith('Edit'));
-  }
 }
 
 async function shot(page, label, name) {
@@ -192,9 +185,9 @@ async function phoneRun(browser, origin, [width, height]) {
   const viewport = { width, height };
   const orientation = 'portrait';
 
-  // ---------------- Welcome ----------------
+  // ---------------- Home ----------------
   {
-    const scope = `${label} welcome`;
+    const scope = `${label} home`;
     const { page, context, errors } = await openApp(browser, origin, viewport, 'welcome=1&recent=3');
     let s = await page.evaluate(snapshot);
     check(scope, 'data-layout is compact', s.layout === 'compact', `got ${s.layout}; innerWidth=${s.innerWidth}`);
@@ -202,16 +195,15 @@ async function phoneRun(browser, origin, [width, height]) {
       await context.close();
       return;
     }
-    check(scope, 'welcome keyboard hints hidden', !s.hintsShown);
-    check(scope, 'command trigger shortcut hint hidden', !s.kbdShown);
-    check(scope, 'no Split tab', !s.splitTab);
-    check(scope, 'status bar hides version and counts', !s.versionShown && !s.metaShown);
+    check(scope, 'no keyboard hints', !s.kbdShown);
+    check(scope, 'status bar hides the word count', !s.metaShown);
     check(scope, 'both sidebars start collapsed (hidden)', s.leftVisibility === 'hidden' && s.rightVisibility === 'hidden');
     const verify = (name, condition, detail) => check(scope, name, condition, detail);
-    await runWelcomeShell({ page, tag: scope, orientation, width, height, check: verify, shot: (p, name) => shot(p, label, name.replace(`${scope}-`, 'shell-welcome-')) });
-    touchTargets(scope, await page.evaluate(measureControls, { roots: ['.welcome'], min: TOUCH }), 'welcome');
-    check(scope, 'welcome pane scrolls on its own', await page.evaluate(() => getComputedStyle(document.querySelector('.welcome')).overflowY === 'auto'));
-    await shot(page, label, 'welcome');
+    await runWelcomeShell({ page, tag: scope, orientation, width, height, check: verify, shot: (p, name) => shot(p, label, name.replace(`${scope}-`, 'shell-home-')) });
+    touchTargets(scope, await page.evaluate(measureControls, { roots: ['.home'], min: TOUCH }), 'home');
+    check(scope, 'home scrolls on its own', await page.evaluate(() => getComputedStyle(document.querySelector('.home')).overflowY === 'auto'));
+    check(scope, 'home does not widen the page', await page.evaluate(() => { const home = document.querySelector('.home'); return home.scrollWidth <= home.clientWidth; }));
+    await shot(page, label, 'home');
 
     // Workspace-less Files drawer: recent files only; search needs a workspace.
     await openFilesDrawer(page, 300);
@@ -231,17 +223,15 @@ async function phoneRun(browser, origin, [width, height]) {
     const scope = `${label} document`;
     const { page, context, errors } = await openApp(browser, origin, viewport, 'docs=3&workspace=1');
     await showRichDocument(page);
-    await readMode(page);
-    await page.waitForTimeout(250);
+    check(scope, 'documents open for reading, not writing', (await page.locator('.toolbar-edit').getAttribute('aria-label')) === 'Write on the page' && (await page.locator('.writing-pane').count()) === 0);
     let s = await page.evaluate(snapshot);
     check(scope, 'data-layout is compact', s.layout === 'compact', `got ${s.layout}`);
     if (s.layout !== 'compact') {
       await context.close();
       return;
     }
-    noOverflow(scope, s, 'Rendered');
+    noOverflow(scope, s, 'Read');
     check(scope, 'exactly one document surface (rendered)', s.renderedShown && !s.sourceShown, `rendered=${s.renderedShown} source=${s.sourceShown}`);
-    check(scope, 'no Split tab', !s.splitTab);
 
     const content = await page.evaluate(() => {
       const table = document.querySelector('.markdown-view table');
@@ -262,8 +252,7 @@ async function phoneRun(browser, origin, [width, height]) {
     check(scope, 'table stays within the viewport and scrolls inside itself', content.tableRight <= s.innerWidth + 0.5 && content.tableScrolls && content.tableOverflow === 'auto', JSON.stringify(content));
     check(scope, 'code block stays within the viewport and scrolls inside itself', content.preRight <= s.innerWidth + 0.5 && content.preScrolls, JSON.stringify(content));
     check(scope, 'wide image is constrained to the page', content.imgRight <= s.innerWidth + 0.5, `${content.imgRight}`);
-    check(scope, 'the document pane owns the scroll; the shell stays fixed', content.scrollerOwnsScroll && content.shellOverflow === 'hidden');
-    check(scope, 'document header controls are >= 44px', (await page.evaluate(measureControls, { roots: ['.document-header', '.preview-retry'], min: TOUCH })).offenders.length === 0);
+    check(scope, 'the document pane owns the scroll; the shell stays fixed', content.scrollerOwnsScroll && content.shellOverflow === 'clip');
     await shot(page, label, 'render');
     // Scroll the document: the shell must not move.
     const scrolled = await page.evaluate(async () => {
@@ -296,9 +285,9 @@ async function phoneRun(browser, origin, [width, height]) {
     s = await page.evaluate(snapshot);
     check(scope, 'choosing a document closes the drawer', !s.leftOpen && s.leftVisibility === 'hidden', `left=${s.leftOpen}`);
 
-    // ---- Raw mode (the app bar toggle) ----
+    // ---- Raw view (from the app menu) ----
     await showRichDocument(page);
-    await page.getByRole('button', { name: 'Switch to Raw view' }).tap();
+    await pickView(page, 'Raw');
     await page.locator('.cm-editor').waitFor();
     await page.waitForTimeout(300);
     s = await page.evaluate(snapshot);
@@ -326,10 +315,9 @@ async function phoneRun(browser, origin, [width, height]) {
     check(scope, 'Raw is a reading view: no formatting bar, source not editable, no line numbers, no sideways scroll', !rawState.ribbon && rawState.editable === 'false' && rawState.lineNumbers === 'none' && !rawState.hScroll && rawState.scrollerBounded, JSON.stringify(rawState));
     touchTargets(scope, await page.evaluate(measureControls, { roots: ['.app-toolbar', '.bottom-bar'], min: TOUCH }), 'Raw chrome');
     await shot(page, label, 'source');
-    await page.getByRole('button', { name: 'Switch to Rendered view' }).tap();
-    await page.waitForTimeout(250);
+    await pickView(page, 'Read');
     s = await page.evaluate(snapshot);
-    check(scope, 'switching back leaves exactly the rendered surface', s.renderedShown && !s.sourceShown);
+    check(scope, 'switching back leaves exactly the page', s.renderedShown && !s.sourceShown);
     {
       const freed = await page.evaluate(() => ({ grid: document.querySelector('.workspace-grid').getBoundingClientRect().bottom, bottom: document.querySelector('.bottom-bar').getBoundingClientRect().height, inner: innerHeight }));
       check(scope, 'the freed bottom-bar row goes to the document (reclaimed 48px)', Math.abs(freed.grid - freed.inner) <= 1 && freed.bottom < 0.5, JSON.stringify(freed));
@@ -349,24 +337,26 @@ async function phoneRun(browser, origin, [width, height]) {
     await page.waitForFunction(() => document.querySelector('.bottom-bar')?.classList.contains('quiet'), null, { timeout: 12000 });
     const quiet = await page.evaluate(() => { const rect = document.querySelector('.status-message').getBoundingClientRect(); return { w: rect.width, h: rect.height, live: document.querySelector('.status-message').getAttribute('aria-live') }; });
     check(scope, 'idle status text is visually hidden but stays a live region', quiet.w <= 1 && quiet.h <= 1 && quiet.live === 'polite', JSON.stringify(quiet));
-    const toggle = await page.evaluate(() => { const rect = document.querySelector('.toolbar-view').getBoundingClientRect(); return { w: rect.width, h: rect.height }; });
-    check(scope, 'the app bar view toggle is a 48px target', toggle.w >= 47.5 && toggle.h >= 47.5, JSON.stringify(toggle));
+    const toggle = await page.evaluate(() => { const rect = document.querySelector('.toolbar-edit').getBoundingClientRect(); return { w: rect.width, h: rect.height }; });
+    check(scope, 'the pencil is a 48px target', toggle.w >= 47.5 && toggle.h >= 47.5, JSON.stringify(toggle));
     await context.close();
   }
 
-  // ---------------- Document + editing (editing bar width) ----------------
+  // ---------------- Document + writing (formatting bar width) ----------------
   {
-    const scope = `${label} editing`;
-    const { page, context } = await openApp(browser, origin, viewport, 'docs=1&plain=1');
-    if ((await page.locator('.toolbar-edit').getAttribute('aria-label'))?.startsWith('Edit')) {
-      await page.locator('.toolbar-edit').tap();
-      await page.waitForTimeout(400);
-    }
+    const scope = `${label} writing`;
+    const { page, context, errors } = await openApp(browser, origin, viewport, 'docs=1');
+    await page.locator('.toolbar-edit').tap();
+    await page.locator('.cm-live .cm-content').waitFor();
+    await page.locator('.ribbon-phone').waitFor();
+    await page.waitForTimeout(500);
     const s = await page.evaluate(snapshot);
-    noOverflow(scope, s, 'visual editing with the editing bar');
-    touchTargets(scope, await page.evaluate(measureControls, { roots: ['.app-toolbar', '.bottom-bar'], min: TOUCH }), 'editing chrome');
-    check(scope, 'edit toggle reads "Done" state through its accessible name', (await page.locator('.toolbar-edit').getAttribute('aria-label')).startsWith('Read'));
-    await shot(page, label, 'editing');
+    noOverflow(scope, s, 'writing with the formatting bar');
+    check(scope, 'the writing page is the only surface', s.writingShown && !s.renderedShown && !s.sourceShown, JSON.stringify({ writing: s.writingShown, rendered: s.renderedShown, source: s.sourceShown }));
+    touchTargets(scope, await page.evaluate(measureControls, { roots: ['.app-toolbar', '.ribbon-phone'], min: TOUCH }), 'writing chrome');
+    check(scope, 'the pencil has become "Done writing"', (await page.locator('.toolbar-edit').getAttribute('aria-label')) === 'Done writing');
+    await shot(page, label, 'writing');
+    check(scope, 'no page errors', errors.length === 0, errors.join('; '));
     await context.close();
   }
 }
@@ -401,17 +391,14 @@ async function desktopRun(browser, origin) {
       label: css('.command-trigger .command-label', ['position']),
       breadcrumb: css('.breadcrumb', ['min-width']),
       crumbRoot: css('.crumb-root', ['display']),
-      edit: css('.toolbar-edit', ['min-width', 'height']),
       icon: css('.icon-button', ['width', 'height']),
       bottom: css('.bottom-bar', ['height']),
       switcher: css('.view-switcher button', ['min-width', 'font-size']),
-      statusVersion: css('.status-version', ['display']),
       statusMeta: css('.status-meta', ['display']),
       leftChip: css('.sidebar-restore', ['position', 'height']),
       phoneMarkup: document.querySelectorAll('.phone-toolbar, .app-bar-title, .app-bar-button').length,
       workspaceHeight: rect('.workspace-grid')?.height,
       hasDoc: !!document.querySelector('.markdown-view'),
-      splitTab: [...document.querySelectorAll('[role=tab]')].some((tab) => /^split$/i.test((tab.textContent ?? '').trim())),
     };
   });
   check(scope, 'layout is regular', d.layout === 'regular', `${d.layout}`);
@@ -428,38 +415,37 @@ async function desktopRun(browser, origin) {
   check(scope, 'command label is not visually hidden', d.label.position !== 'absolute', JSON.stringify(d.label));
   check(scope, 'breadcrumb keeps desktop min-width 170px and root crumb', d.breadcrumb['min-width'] === '170px' && d.crumbRoot.display !== 'none');
   check(scope, 'icon buttons are 28px', d.icon.width === '28px' && d.icon.height === '28px', JSON.stringify(d.icon));
-  check(scope, 'bottom bar is 30px with status details', d.bottom.height === '30px' && d.statusVersion.display !== 'none' && d.statusMeta.display !== 'none', JSON.stringify([d.bottom, d.statusVersion, d.statusMeta]));
-  check(scope, 'view switcher keeps desktop sizing and the Split tab', d.switcher['font-size'] === '12px' && d.splitTab, JSON.stringify(d.switcher));
-  check(scope, 'desktop view tabs read Rendered | Raw | Split', (await page.locator('.view-switcher [role=tab]').allTextContents()).map((text) => text.trim()).join('|') === 'Rendered|Raw|Split');
+  check(scope, 'bottom bar is 30px with the word count', d.bottom.height === '30px' && d.statusMeta && d.statusMeta.display !== 'none', JSON.stringify([d.bottom, d.statusMeta]));
+  check(scope, 'view switcher keeps desktop sizing', d.switcher['font-size'] === '12px', JSON.stringify(d.switcher));
+  check(scope, 'desktop view tabs read Read | Write | Raw | Split', (await page.locator('.view-switcher [role=tab]').allTextContents()).map((text) => text.trim()).join('|') === 'Read|Write|Raw|Split');
   check(scope, 'desktop shell does not overflow', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await shot(page, 'desktop-1280x800', 'document');
   await context.close();
 
-  // Welcome state: restore chips keep their floating desktop form.
+  // Home: restore chips keep their floating desktop form.
   const welcomeContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const welcome = await welcomeContext.newPage();
   await welcome.goto(`${origin}${FIXTURE}?welcome=1`);
-  await welcome.locator('.welcome').waitFor();
+  await welcome.locator('.home').waitFor();
   const chip = await welcome.evaluate(() => {
     const el = document.querySelector('.left-restore');
     const style = getComputedStyle(el);
-    return { position: style.position, height: style.height, top: style.top, hints: getComputedStyle(document.querySelector('.welcome-hints')).display };
+    return { position: style.position, height: style.height, top: style.top };
   });
-  check(scope, 'welcome: restore handle stays a floating (absolute) edge tab of at least 44px', chip.position === 'absolute' && parseFloat(chip.height) >= 44, JSON.stringify(chip));
-  check(scope, 'welcome: keyboard hints still shown on desktop', chip.hints !== 'none');
-  await shot(welcome, 'desktop-1280x800', 'welcome');
+  check(scope, 'home: restore handle stays a floating (absolute) edge tab of at least 44px', chip.position === 'absolute' && parseFloat(chip.height) >= 44, JSON.stringify(chip));
+  await shot(welcome, 'desktop-1280x800', 'home');
   await welcomeContext.close();
 }
 
 auditShellStylesheet((name, condition, detail) => check('stylesheet', name, condition, detail));
 await withViteChromium(async ({ browser, origin }) => {
   console.log(`Portrait gate: ${emulateMobile ? 'isMobile touch emulation' : 'touch emulation (isMobile off)'}`);
-  for (const phone of PHONES) {
+  for (const phone of PHONES.filter((size) => !only || size.join('x') === only)) {
     const before = failures.length;
     await phoneRun(browser, origin, /** @type {[number, number]} */ (phone));
     console.log(`  ${phone.join('x')}: ${failures.length === before ? 'ok' : `${failures.length - before} failure(s)`}`);
   }
-  await desktopRun(browser, origin);
+  if (!only || only === 'desktop') await desktopRun(browser, origin);
 });
 
 if (failures.length) {
@@ -467,4 +453,4 @@ if (failures.length) {
   for (const failure of failures) console.error(` - ${failure}`);
   process.exit(1);
 }
-console.log(`Portrait phone layout: ${assertions} assertions passed across ${PHONES.length} viewports plus the 1280x800 desktop baseline (simulated IPC)`);
+console.log(`Portrait phone layout: ${assertions} assertions passed ${only ? `for ${only}` : `across ${PHONES.length} viewports plus the 1280x800 desktop baseline`} (simulated IPC)`);

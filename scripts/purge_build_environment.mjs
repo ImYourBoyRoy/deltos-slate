@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /*
- * Project-local clean/update workflow for Markdown Desktop.
+ * Project-local clean/update workflow for Deltos Slate.
  *
  * This intentionally removes only project-owned trees. It never deletes the
  * shared pnpm store, Cargo registry, or another repository's files.
@@ -116,12 +116,12 @@ function run(command, commandArgs, cwd = projectRoot) {
 function assertAppClosed() {
   if (dryRun || process.platform !== 'win32') return;
   const result = /** @type {import('node:child_process').SpawnSyncReturns<string>} */ (
-    spawnTool('tasklist.exe', ['/FI', 'IMAGENAME eq markdown-desktop.exe', '/FO', 'CSV', '/NH'], {
+    spawnTool('tasklist.exe', ['/FI', 'IMAGENAME eq deltos-slate.exe', '/FO', 'CSV', '/NH'], {
       encoding: 'utf8',
     })
   );
-  if (result.status === 0 && result.stdout?.includes('markdown-desktop.exe')) {
-    fail('Close Markdown Desktop before purging target or Apps output; Windows has the binary open.');
+  if (result.status === 0 && result.stdout?.includes('deltos-slate.exe')) {
+    fail('Close Deltos Slate before purging target or Apps output; Windows has the binary open.');
   }
 }
 

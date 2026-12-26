@@ -65,6 +65,7 @@
     arrowDown: 'M12 5v14M6 13l6 6 6-6',
     minus: 'M5 12h14',
     star: 'M12 4.5l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7z',
+    bookmark: 'M7.5 4.5h9a1 1 0 011 1V20L12 16l-5.5 4V5.5a1 1 0 011-1z',
     sort: 'M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3',
     recent: 'M12 20a8 8 0 100-16 8 8 0 000 16zM12 8v4.2l2.8 1.8',
     // Desktop chrome: external links, success toasts, panel edge handles.
@@ -72,6 +73,11 @@
     checkCircle: 'M12 20a8 8 0 100-16 8 8 0 000 16zM8.5 12.2l2.5 2.5 4.5-5',
     sidebarLeft: 'M4.5 5.5h15v13h-15zM9.5 5.5v13',
     sidebarRight: 'M4.5 5.5h15v13h-15zM14.5 5.5v13',
+    // Screen rotation: a phone upright, on its side, and turning by itself.
+    screenPortrait: 'M8.5 3.5h7A1.5 1.5 0 0117 5v14a1.5 1.5 0 01-1.5 1.5h-7A1.5 1.5 0 017 19V5a1.5 1.5 0 011.5-1.5zM11 17.5h2',
+    screenLandscape: 'M5 7h14a1.5 1.5 0 011.5 1.5v7A1.5 1.5 0 0119 17H5a1.5 1.5 0 01-1.5-1.5v-7A1.5 1.5 0 015 7zM17.5 11v2',
+    screenAuto: 'M9.6 4.4l10 10-5.2 5.2-10-10zM15.5 3.5a7 7 0 015 5M8.5 20.5a7 7 0 01-5-5',
+    lock: 'M7 10.5h10a1 1 0 011 1V19a1 1 0 01-1 1H7a1 1 0 01-1-1v-7.5a1 1 0 011-1zM8.5 10.5V8a3.5 3.5 0 017 0v2.5',
     fullscreen: 'M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15',
     fullscreenExit: 'M9 4.5V9H4.5M19.5 9H15V4.5M15 19.5V15h4.5M4.5 15H9v4.5',
   } as const;

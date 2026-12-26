@@ -9,23 +9,12 @@ const openMore = async () => {
 };
 
 describe('EditorRibbon visual editing controls', () => {
-  it('exposes an explicit Done action only while visual editing is active', async () => {
-    const onDoneEditing = vi.fn();
-    const { rerender } = render(EditorRibbon, {
-      props: {
-        editing: true,
-        selection: { from: 0, to: 0 },
-        onApply: vi.fn(),
-        onSave: vi.fn(),
-        onDoneEditing,
-      },
-    });
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
-    expect(onDoneEditing).toHaveBeenCalledTimes(1);
-
-    await rerender({ editing: false });
-    expect(screen.queryByRole('button', { name: 'Done editing' })).toBeNull();
+  it('has a Save button only when nothing saves by itself', async () => {
+    const props = { editing: true, selection: { from: 0, to: 0 }, onApply: vi.fn(), onSave: vi.fn() };
+    const view = render(EditorRibbon, { props });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    await view.rerender({ savesItself: true });
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
   it('does not offer fence-language mutation for indented code', async () => {
@@ -78,7 +67,7 @@ describe('EditorRibbon visual editing controls', () => {
   });
 
   it('keeps every ribbon command reachable: the row plus the More popover, grouped', async () => {
-    const props = { editing: true, selection: { from: 0, to: 0 }, onApply: vi.fn(), onSave: vi.fn(), onFind: vi.fn(), onIssues: vi.fn(), onToggleSource: vi.fn() };
+    const props = { editing: true, selection: { from: 0, to: 0 }, onApply: vi.fn(), onSave: vi.fn(), onFind: vi.fn(), onIssues: vi.fn() };
     render(EditorRibbon, { props });
 
     const popover = await openMore();
@@ -86,7 +75,7 @@ describe('EditorRibbon visual editing controls', () => {
     expect([...popover.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['Text', 'Insert', 'View']);
     const names = [...popover.querySelectorAll('button')].map((button) => button.textContent?.trim() ?? '');
     for (const name of ['Underline', 'Subscript', 'Superscript', 'Clear inline formatting', 'Code block', 'Rule', 'Table of contents', 'Footnote',
-      'Mermaid', 'Media', 'Math', 'Alert', 'Details', 'Show / hide source', 'Find in document', 'Open Issues']) {
+      'Mermaid', 'Media', 'Math', 'Alert', 'Details', 'Find in document', 'Open Issues']) {
       expect(names.some((label) => label.startsWith(name)), name).toBe(true);
     }
 
@@ -331,7 +320,7 @@ describe('EditorRibbon on phones', () => {
   });
 
   it('keeps every other ribbon command reachable from the More sheet, grouped', async () => {
-    const props = { ...baseProps(), onFind: vi.fn(), onIssues: vi.fn(), onToggleSource: vi.fn() };
+    const props = { ...baseProps(), onFind: vi.fn(), onIssues: vi.fn() };
     render(EditorRibbon, { props });
 
     await fireEvent.click(screen.getByRole('button', { name: 'More' }));
@@ -339,7 +328,7 @@ describe('EditorRibbon on phones', () => {
     const within = (name: string) => [...sheet.querySelectorAll('button')].some((button) => (button.getAttribute('aria-label') ?? '').startsWith(name));
     for (const name of ['Underline', 'Strikethrough', 'Subscript', 'Superscript', 'Clear inline formatting', 'Task list',
       'Link', 'Image', 'Table', 'Table of contents', 'Code block', 'Horizontal rule', 'Footnote', 'Mermaid', 'Media', 'Math', 'Alert', 'Details',
-      'Show / hide source', 'Find in document', 'Open Issues']) {
+      'Find in document', 'Open Issues']) {
       expect(within(name), name).toBe(true);
     }
     expect([...sheet.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['Text', 'Insert', 'Layout', 'Block', 'Review']);

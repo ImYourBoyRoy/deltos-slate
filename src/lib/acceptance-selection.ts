@@ -159,69 +159,6 @@ export async function selectRenderedCrossBlockProbe(
 }
 
 /** Dispatch the packaged pointer-capture path used by rendered block handles. */
-export async function dragRenderedBlockProbe(renderedPane: HTMLElement | null): Promise<boolean> {
-  if (!renderedPane) return false;
-  const handles = [...renderedPane.querySelectorAll<HTMLButtonElement>('.block-drag-handle')];
-  const rootForHandle = (handle: HTMLButtonElement): HTMLElement | undefined => {
-    const mapId = handle.dataset.blockMapId;
-    if (!mapId) return undefined;
-    return [...renderedPane.querySelectorAll<HTMLElement>('[data-map-id][data-map-kind]')]
-      .find((element) => element.dataset.mapId === mapId
-        && !element.closest('.block-handle'));
-  };
-  // Choose ordinary paragraph roots for the packaged gesture probe. A rich
-  // block is intentionally present in the fixture, and its async replacement
-  // can change control order; probing by the root's map ID keeps this check
-  // about pointer movement rather than incidental document ordering.
-  const paragraphPairs = handles
-    .map((handle) => ({ handle, root: rootForHandle(handle) }))
-    .filter(({ root }) => root?.dataset.mapKind === 'paragraph');
-  const pairs = paragraphPairs.length >= 2
-    ? paragraphPairs
-    : handles.map((handle) => ({ handle, root: rootForHandle(handle) }))
-      .filter(({ root }) => Boolean(root));
-  const movingHandle = pairs[0]?.handle;
-  const targetHandle = pairs[1]?.handle;
-  if (!movingHandle || !targetHandle) return false;
-  const targetMapId = targetHandle.dataset.blockMapId;
-  if (!targetMapId) return false;
-  const target = rootForHandle(targetHandle);
-  if (!target) return false;
-  const targetRect = target.getBoundingClientRect();
-  const movingRect = movingHandle.getBoundingClientRect();
-  const pointerId = 29;
-  movingHandle.dispatchEvent(new PointerEvent('pointerdown', {
-    bubbles: true,
-    cancelable: true,
-    button: 0,
-    isPrimary: true,
-    pointerId,
-    clientX: movingRect.left + movingRect.width / 2,
-    clientY: movingRect.top + movingRect.height / 2,
-  }));
-  // A captured pointer's move/up events are retargeted to the initiating
-  // handle, even though the coordinates identify a different drop target.
-  movingHandle.dispatchEvent(new PointerEvent('pointermove', {
-    bubbles: true,
-    cancelable: true,
-    isPrimary: true,
-    pointerId,
-    clientX: targetRect.left + targetRect.width / 2,
-    clientY: targetRect.top + targetRect.height * 0.75,
-  }));
-  movingHandle.dispatchEvent(new PointerEvent('pointerup', {
-    bubbles: true,
-    cancelable: true,
-    isPrimary: true,
-    pointerId,
-    clientX: targetRect.left + targetRect.width / 2,
-    clientY: targetRect.top + targetRect.height * 0.75,
-  }));
-  movingHandle.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-  await new Promise((resolve) => window.setTimeout(resolve, 220));
-  return true;
-}
-
 export function sourceSelectionContainsProbe(
   source: string,
   selection: { from: number; to: number },

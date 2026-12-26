@@ -3,8 +3,6 @@
  * Application-shell entry point for the packaged acceptance bridge.
  */
 import {
-  ACCEPTANCE_DELETE_SENTINEL,
-  ACCEPTANCE_DELETE_TARGET,
   ACCEPTANCE_FIND_TOKEN,
   ACCEPTANCE_IME_PROBE,
   ACCEPTANCE_VISUAL_PROBE,
@@ -16,40 +14,18 @@ import {
   readSplitPaneScroll,
   renderedImageIsHighlighted,
   selectRenderedCrossBlockProbe,
-  dragRenderedBlockProbe,
   selectRenderedTextProbe,
 } from './acceptance-selection';
 import { utf8ByteOffsetToUtf16 } from './source-map';
 import { sourceOffsetToEditorOffset } from './line-ending-coords';
-import { editVisualProbeParagraph, waitForRenderedDiagram } from './acceptance-app-support';
-import { probeComposition, probeSplitInputLatency } from './acceptance-input';
+import { waitForRenderedDiagram } from './acceptance-app-support';
+import { continueAfterEnter, probeComposition, probeSplitInputLatency, typeAfter } from './acceptance-input';
 import { runPackagedAcceptance } from './acceptance-runner';
 import type { Tab } from './acceptance-runner-types';
 import { acceptanceContext, inspectDocument, resolveMediaAsset, writeAcceptanceResult } from './ipc';
 
 function sourceContainsRenderedProbe(source: string, probe: string): boolean {
   return source.includes(probe) || source.includes(probe.replaceAll('_', '\\_'));
-}
-
-async function waitForRenderedRevision(
-  deps: Pick<AcceptanceAppDeps, 'getActiveTab' | 'getRenderedPane'>,
-  predicate: (tab: Tab) => boolean = () => true,
-  timeoutMs = 30_000,
-  mountedReady: () => boolean = () => true,
-): Promise<boolean> {
-  const deadline = performance.now() + timeoutMs;
-  while (performance.now() < deadline) {
-    const tab = deps.getActiveTab();
-    if (tab
-      && predicate(tab)
-      && tab.renderedSource === tab.source
-      && tab.sourceMap.version === 1
-      && tab.sourceMap.sourceHash
-      && deps.getRenderedPane()?.querySelector('[data-map-id]')
-      && mountedReady()) return true;
-    await new Promise((resolve) => window.setTimeout(resolve, 25));
-  }
-  return false;
 }
 
 export interface AcceptanceAppDeps {
@@ -59,21 +35,13 @@ export interface AcceptanceAppDeps {
   enableEditing(): Promise<void>;
   setViewMode(mode: 'rendered' | 'source' | 'split'): Promise<void>;
   getStatusMessage(): string;
-  flushPendingVisualEdit(): boolean;
-  commitVisualDraft(): void;
-  undoVisualChange(): void;
-  redoVisualChange(): void;
+  undoSourceChange(): void;
+  redoSourceChange(): void;
   saveActive(): Promise<void>;
   reloadTab(tabId: string): Promise<void>;
   openFind(query: string): Promise<void>;
   closeFind?(): Promise<void>;
   getRenderedPane(): HTMLElement | null;
-  applyVisualDraftEdit(
-    mapId: string,
-    selection: { from: number; to: number },
-    expectedMarkdown: string,
-    replacementMarkdown: string,
-  ): { from: number; to: number } | null;
     selectRenderedTextProbe?: () => Promise<boolean>;
   getEditorSelection(): { from: number; to: number };
     selectSourceRange(from: number, to: number): void;
@@ -94,36 +62,17 @@ export async function runAcceptanceProbeIfEnabled(deps: AcceptanceAppDeps): Prom
     enableEditing: () => deps.enableEditing(),
     setViewMode: (mode) => deps.setViewMode(mode),
     getStatusMessage: () => deps.getStatusMessage(),
-    flushPendingVisualEdit: () => deps.flushPendingVisualEdit(),
-    commitVisualDraft: () => deps.commitVisualDraft(),
-    undoVisualChange: () => deps.undoVisualChange(),
-    redoVisualChange: () => deps.redoVisualChange(),
+    undoSourceChange: () => deps.undoSourceChange(),
+    redoSourceChange: () => deps.redoSourceChange(),
     saveActive: () => deps.saveActive(),
     reloadTab: (tabId) => deps.reloadTab(tabId),
     readDiskSource: async (documentId) => (await inspectDocument(documentId)).diskSource,
     openFind: (query) => deps.openFind(query),
     closeFind: deps.closeFind ? () => deps.closeFind!() : undefined,
     getFindSummary: () => document.querySelector('.find-count')?.textContent?.trim() ?? undefined,
-    applyVisualProbeEdit: async (probe, replacement) => {
-      const tab = deps.getActiveTab();
-      if (!tab) return false;
-      return editVisualProbeParagraph(
-        deps.getRenderedPane(),
-        tab.source,
-        tab.sourceMap,
-        probe,
-        replacement,
-        deps.applyVisualDraftEdit,
-      );
-    },
-    simulateImeEdit: async (_probe, composedText) => {
-      const tab = deps.getActiveTab();
-      if (!tab) return false;
-      const activeProbe = sourceContainsRenderedProbe(tab.source, ACCEPTANCE_VISUAL_PROBE)
-        ? ACCEPTANCE_VISUAL_PROBE
-        : ACCEPTANCE_FIND_TOKEN;
-      return probeComposition(deps, activeProbe, composedText);
-    },
+    typeOnPage: (probe, text) => typeAfter('.writing-pane', probe, text),
+    continueAfterEnter,
+    simulateImeEdit: (probe, composedText) => probeComposition(deps, probe, composedText),
     measureSplitTypingLatency: async (characters) => {
       const tab = deps.getActiveTab();
       if (!tab || characters < 1) return Number.POSITIVE_INFINITY;
@@ -184,81 +133,6 @@ export async function runAcceptanceProbeIfEnabled(deps: AcceptanceAppDeps): Prom
       ACCEPTANCE_VISUAL_PROBE,
       ACCEPTANCE_FIND_TOKEN,
     )),
-    dragRenderedBlock: async () => {
-      const before = deps.getActiveTab()?.source;
-      if (before === undefined) return false;
-      if (!await waitForRenderedRevision(
-        deps,
-        () => true,
-        30_000,
-        () => Boolean(deps.getRenderedPane()?.querySelector('.block-drag-handle')),
-      )) return false;
-      const dispatched = await dragRenderedBlockProbe(deps.getRenderedPane());
-      if (!dispatched || before === undefined) return false;
-      const settled = await waitForRenderedRevision(
-        deps,
-        (tab) => tab.source !== before,
-        30_000,
-        () => Boolean(deps.getRenderedPane()?.querySelector('.block-drag-handle')),
-      );
-      if (!settled) {
-        const after = deps.getActiveTab()?.source ?? '';
-        throw new Error(`Rendered block drag did not settle: ${JSON.stringify({
-          sourceChanged: after !== before,
-          beforeLength: before.length,
-          afterLength: after.length,
-          status: deps.getStatusMessage(),
-          paneHandles: deps.getRenderedPane()?.querySelectorAll('.block-drag-handle').length ?? 0,
-          grabbed: [...(deps.getRenderedPane()?.querySelectorAll<HTMLElement>('.block-drag-handle') ?? [])]
-            .map((handle) => handle.getAttribute('aria-grabbed')),
-        })}`);
-      }
-      return true;
-    },
-    deleteRenderedBlock: async () => {
-      const pane = deps.getRenderedPane();
-      const before = deps.getActiveTab()?.source;
-      if (!pane || !before
-        || !before.includes(ACCEPTANCE_DELETE_TARGET)
-        || !before.includes(ACCEPTANCE_DELETE_SENTINEL)) return false;
-
-      // Wait for the source/map pair and the freshly rebuilt handle layer after
-      // the preceding drag commit. This is the lifecycle that previously left
-      // a stale handle layer attached to a detached rich-content node and made
-      // the visible x delete the block below it.
-      if (!await waitForRenderedRevision(
-        deps,
-        () => true,
-        30_000,
-        () => Boolean(deps.getRenderedPane()?.querySelector('.block-drag-handle')),
-      )) return false;
-
-      const targetElement = [...pane.querySelectorAll<HTMLElement>('[data-map-id][data-map-kind]')]
-        .find((element) => (element.textContent ?? '').includes(ACCEPTANCE_DELETE_TARGET));
-      const mapId = targetElement?.dataset.mapId;
-      if (!mapId) return false;
-      const control = [...pane.querySelectorAll<HTMLElement>('.block-handle')]
-        .find((element) => element.dataset.blockMapId === mapId);
-      const deleteButton = control?.querySelector<HTMLButtonElement>('.block-delete-button');
-      if (!deleteButton) return false;
-
-      deleteButton.click();
-      const deadline = performance.now() + 5_000;
-      while (performance.now() < deadline) {
-        const current = deps.getActiveTab()?.source ?? '';
-        if (!current.includes(ACCEPTANCE_DELETE_TARGET)
-          && current.includes(ACCEPTANCE_DELETE_SENTINEL)) return true;
-        await new Promise((resolve) => window.setTimeout(resolve, 50));
-      }
-      const current = deps.getActiveTab()?.source ?? '';
-      throw new Error(`Rendered block delete did not settle: ${JSON.stringify({
-        targetStillPresent: current.includes(ACCEPTANCE_DELETE_TARGET),
-        sentinelPresent: current.includes(ACCEPTANCE_DELETE_SENTINEL),
-        status: deps.getStatusMessage(),
-        controlConnected: deleteButton.isConnected,
-        targetMapId: mapId,
-      })}`);
-    },
     getEditorSelection: () => deps.getEditorSelection(),
     readSplitPaneScroll: () => readSplitPaneScroll(),
     isRenderedBadgeHighlighted: () => renderedImageIsHighlighted(deps.getRenderedPane()),

@@ -40,7 +40,7 @@ describe('startup view preference', () => {
       ['source', 'Always Raw'],
       ['split', 'Always Split'],
     ]);
-    expect(screen.getByText(/Used when Markdown Desktop launches/)).toBeTruthy();
+    expect(screen.getByText(/Used when Deltos Slate launches/)).toBeTruthy();
 
     await fireEvent.change(select, { target: { value: 'source' } });
     expect(store.startupView).toBe('source');

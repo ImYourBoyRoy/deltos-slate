@@ -54,8 +54,9 @@
   max-height: calc(100dvh - 16px);
 }
 :root[data-layout='short'] dialog.app-dialog .icon-button { width: 44px; height: 44px; }
-:root[data-layout='short'] .settings-grid :is(select, input) { min-height: 44px; }
-:root[data-layout='short'] .settings-modal { padding: 14px 18px; }
+:root[data-layout='short'] :is(.settings-grid :is(select, input), .settings-section button) { min-height: 44px; }
+/* No space above: the sticky heading would leave a strip where scrolled text shows. */
+:root[data-layout='short'] .settings-modal { padding: 0 0 14px; }
 :root[data-layout='short'] .conflict-modal { padding: 16px 20px; }
 :root[data-layout='short'] .about-modal { padding: 18px 20px; }
 :root[data-layout='short'] .modal-backdrop {

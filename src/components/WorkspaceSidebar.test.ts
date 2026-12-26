@@ -47,8 +47,7 @@ describe('WorkspaceSidebar (desktop)', () => {
     expect(refresh.querySelector('svg.icon')).toBeTruthy();
     await fireEvent.click(refresh);
     expect(p.onRefresh).toHaveBeenCalledOnce();
-    expect(screen.getByRole('button', { name: 'Decrease scan depth' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Increase scan depth' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /scan depth/ })).toBeNull();
   });
 
   it('shows no dead refresh button while no workspace is open', () => {

@@ -1,11 +1,26 @@
-# Markdown Desktop implementation status
+# Deltos Slate implementation status
 
 This is the tracked continuity checkpoint for the local editor build. The
 detailed execution work order remains local and gitignored at
 `Tasks/8-27-2026_Tasklist.md`; this file records the state that must survive a
 clone or handoff.
 
-Updated: 2026-12-23
+Updated: 2026-12-25
+
+## 2026-12-25 v1.2.0 as Deltos Slate
+
+- 1.2.0 was prepared on 2026-12-23 but never tagged. The new name, the writing
+  page, Slate documents, the library, document import and backup were added, and
+  all of it ships as 1.2.0. `CHANGELOG.md` has the full list.
+- Local evidence on Windows x64: 399 Rust tests, 1,024 unit tests, every browser
+  gate in `scripts/verify_dependencies.mjs`, the library, backup, file, import,
+  phone, portrait and landscape gates, and packaged acceptance.
+- On a OnePlus (Android 14): Samba over an encrypted connection to a test server,
+  and backup while the app is closed. A real NAS, Google sign-in and iCloud on an
+  iPhone have not been tried.
+- The identifier `com.deltos.slate` is used by this desktop version. The owner
+  wants another one for the stores, see `docs/STORE-RELEASE.md`.
+- macOS packages are not signed or notarized, and there is no Android download.
 
 ## 2026-12-23 v1.2.0 release preparation
 

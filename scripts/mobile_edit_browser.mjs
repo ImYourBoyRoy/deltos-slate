@@ -9,9 +9,10 @@
  *     button >= 44x44, no ribbon tabs or group labels, no Done (the top bar owns it);
  *   - every command of the desktop ribbon (the toolbar row and its More popover) is reachable
  *     from the bar or the "More" sheet under its desktop accessible name;
- *   - commands work: Bold on a selected word edits the source, Undo/Redo restore it,
- *     the heading picker applies a style, an insert sheet inserts, focus stays in the
- *     editor (the soft keyboard would stay up), Save is present;
+ *   - commands work, on the page and in Raw: Bold on a selected word edits the source,
+ *     Undo/Redo restore it, the heading picker applies a style, an insert sheet inserts,
+ *     focus stays in the editor (the soft keyboard would stay up);
+ *   - a document on disk saves itself, so it has no Save; an untitled one keeps Save pinned;
  *   - with the viewport shrunk like a soft keyboard (interactive-widget=resizes-content)
  *     the bar rides the bottom edge and never covers the caret;
  *   - the full-screen reader overlay and the media preview are 44px+ touch controls and can be
@@ -19,6 +20,7 @@
  *   - the desktop ribbon (1280x800) is ONE slim toolbar row with a More popover, no tabs.
  *
  *   node scripts/mobile_edit_browser.mjs
+ *   node scripts/mobile_edit_browser.mjs 393x852   only that phone (or media, untitled, desktop)
  *   EDIT_SHOTS=<dir>      also write screenshots of every state
  *   EDIT_PHONES=all       also run 360x640 / 412x915 / 599x900 and 640x360 / 915x412
  *
@@ -39,6 +41,7 @@ const EXTRA_PORTRAIT = [[360, 640], [412, 915], [599, 900]];
 /** @type {[number, number][]} */
 const EXTRA_LANDSCAPE = [[640, 360], [915, 412]];
 const TOUCH = 44;
+const only = process.argv[2];
 const shotsDir = process.env.EDIT_SHOTS;
 const all = process.env.EDIT_PHONES === 'all';
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
@@ -120,13 +123,13 @@ async function openApp(browser, origin, viewport, query = '') {
 }
 
 async function enterEditing(page) {
-  const edit = page.locator('.toolbar-edit');
-  if ((await edit.getAttribute('aria-label'))?.startsWith('Edit')) await edit.tap();
+  await page.getByRole('button', { name: 'Write on the page' }).tap();
+  await page.locator('.cm-live .cm-content').waitFor();
   await page.locator('.ribbon-phone').waitFor();
   await page.waitForTimeout(250);
 }
 
-/** Switch the view through the app menu (the app bar toggle is hidden while editing). */
+/** Switch the view through the app menu. */
 async function viewViaMenu(page, name) {
   await page.getByRole('button', { name: 'Open menu', exact: true }).tap();
   await page.getByRole('dialog', { name: 'Menu' }).waitFor();
@@ -143,7 +146,7 @@ async function sheetNames(page, id) {
   return page.evaluate((sheet) => [...document.querySelectorAll(`#${sheet} button`)].map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim() ?? ''), id);
 }
 
-/** Select `text` inside the CodeMirror content and keep focus there. */
+/** Select `text` inside the editor on screen (the page or Raw) and keep focus there. */
 async function selectInSource(page, text) {
   const ok = await page.evaluate((needle) => {
     const content = document.querySelector('.cm-content');
@@ -164,6 +167,15 @@ async function selectInSource(page, text) {
   return ok;
 }
 
+/** The caret of the focused editor: CodeMirror's own cursor, else the end of the native selection. */
+const caretRect = () => {
+  const range = getSelection()?.rangeCount ? getSelection().getRangeAt(0) : null;
+  const cursor = document.querySelector('.cm-cursor')?.getBoundingClientRect();
+  const r = cursor && cursor.height > 0 ? cursor : (range ? [...range.getClientRects()] : []).at(-1);
+  return r ? { top: r.top, bottom: r.bottom } : null;
+};
+
+const savedText = (page) => page.evaluate(() => /** @type {any} */ (window).mobileFixture.saved);
 const sourceText = (page) => page.evaluate(() => /** @type {HTMLElement | null} */ (document.querySelector('.cm-content'))?.innerText ?? '');
 
 async function desktopCommandNames(browser, origin) {
@@ -171,7 +183,7 @@ async function desktopCommandNames(browser, origin) {
   const page = await context.newPage();
   await page.goto(`${origin}${FIXTURE}`);
   await page.locator('.markdown-view').waitFor();
-  if ((await page.locator('.toolbar-edit').getAttribute('aria-label'))?.startsWith('Edit')) await page.locator('.toolbar-edit').click();
+  await page.locator('#view-write-tab').click();
   await page.locator('.ribbon').waitFor();
   const names = new Set();
   // Desktop is ONE toolbar row plus a "More" popover; every command lives in one of the two.
@@ -197,7 +209,6 @@ async function desktopCommandNames(browser, origin) {
       toolbar: Boolean(document.querySelector('.ribbon-desk [role=toolbar]')),
       height: rect ? Math.round(rect.height) : 0,
       phoneBar: Boolean(document.querySelector('.ribbon-phone')),
-      done: Boolean(document.querySelector('.ribbon-done')),
       save: document.querySelector('.ribbon-save')?.textContent ?? '',
       ribbonAboveGrid: (rect?.bottom ?? 0) <= (document.querySelector('.workspace-grid')?.getBoundingClientRect().top ?? 0) + 1,
     };
@@ -219,7 +230,7 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
     return;
   }
 
-  // ---------------- Render mode, editing ----------------
+  // ---------------- Writing on the page ----------------
   await enterEditing(page);
   s = await page.evaluate(shellSnapshot);
   const barHeight = landscape ? 44 : 48;
@@ -233,7 +244,7 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
   check(scope, 'bottom bar is the last child of the shell', s.shellChildren.at(-1)?.includes('bottom-bar') === true, s.shellChildren.join(' > '));
   check(scope, 'bar sits below the document area', Math.abs(s.ribbon.top - s.grid.bottom) <= 1.5, `ribbon.top=${s.ribbon.top} grid.bottom=${s.grid.bottom}`);
   check(scope, 'bar spans the shell width', s.ribbon.width >= s.innerWidth - 120, `${s.ribbon.width}`);
-  check(scope, 'no horizontal overflow (render edit)', s.scrollWidth <= s.innerWidth && s.bodyScrollWidth <= s.innerWidth && s.ribbon.right <= s.innerWidth + 0.5, `${s.scrollWidth}/${s.bodyScrollWidth} ribbon.right=${s.ribbon.right} vs ${s.innerWidth}`);
+  check(scope, 'no horizontal overflow (writing)', s.scrollWidth <= s.innerWidth && s.bodyScrollWidth <= s.innerWidth && s.ribbon.right <= s.innerWidth + 0.5, `${s.scrollWidth}/${s.bodyScrollWidth} ribbon.right=${s.ribbon.right} vs ${s.innerWidth}`);
   check(scope, 'the document keeps a usable share of the screen', s.grid.height >= s.innerHeight * (landscape ? 0.28 : 0.55), `${Math.round(s.grid.height)}px of ${s.innerHeight}px`);
 
   const buttons = await page.evaluate(measureButtons, '.ribbon-phone');
@@ -269,8 +280,7 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
       textGlyphs: ribbon.querySelectorAll('.format-glyph').length,
       icons: ribbon.querySelectorAll('button svg.icon').length,
       buttonCount: ribbon.querySelectorAll('button').length,
-      save: /** @type {HTMLButtonElement | null} */ (ribbon.querySelector('button[aria-label="Save"]'))?.disabled,
-      saveRect: (() => { const r = ribbon.querySelector('button[aria-label="Save"]')?.getBoundingClientRect(); return r ? { right: r.right } : null; })(),
+      save: document.querySelectorAll('.ribbon-phone button[aria-label="Save"], .toolbar-save').length,
     };
   });
   check(scope, 'no ribbon tabs', chrome.tabs === 0);
@@ -278,14 +288,13 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
   check(scope, 'no uppercase text transform in the bar', !chrome.uppercase);
   check(scope, 'no Done button on the bar (the top bar owns it)', !chrome.done);
   check(scope, 'icon-only buttons (an SVG icon in every button, no text glyphs)', chrome.icons === chrome.buttonCount && chrome.textGlyphs === 0, `${chrome.icons}/${chrome.buttonCount}`);
-  check(scope, 'Save is present and enabled', chrome.save === false);
-  check(scope, 'Save is pinned at the trailing edge', chrome.saveRect && s.innerWidth - chrome.saveRect.right <= 12, JSON.stringify(chrome.saveRect));
-  await shot(page, label, 'edit-render');
+  check(scope, 'a document that saves itself has no Save button', chrome.save === 0, `${chrome.save}`);
+  await shot(page, label, 'write');
 
   // ---------------- Command coverage ----------------
   const bar = await barNames(page);
   check(scope, 'bar offers More', bar.includes('More'));
-  for (const name of ['Undo', 'Redo', 'Bold', 'Italic', 'Heading level', 'Link', 'Bullets', 'Numbers', 'Quote', 'Inline code', 'Image', 'Table', 'Save']) {
+  for (const name of ['Undo', 'Redo', 'Bold', 'Italic', 'Heading level', 'Link', 'Bullets', 'Numbers', 'Quote', 'Inline code', 'Image', 'Table']) {
     check(scope, `bar has ${name}`, bar.includes(name));
   }
   await page.getByRole('button', { name: 'More', exact: true }).tap();
@@ -325,10 +334,45 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
   await page.getByRole('button', { name: 'Close Format and insert' }).tap();
   await page.locator('#ribbon-more-sheet').waitFor({ state: 'detached' });
 
-  // ---------------- Raw mode ----------------
-  check(scope, 'the app bar view toggle is hidden while editing (the menu owns the view)', (await page.locator('.toolbar-view').count()) === 0);
+  // ---------------- Formatting on the page ----------------
+  const original = await page.evaluate(() => /** @type {any} */ (window).mobileFixture.source);
+  const weightOf = (word) => page.evaluate((needle) => {
+    const walker = document.createTreeWalker(document.querySelector('.cm-live .cm-content'), NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.textContent.includes(needle)) return Number(getComputedStyle(node.parentElement).fontWeight);
+    return 0;
+  }, word);
+  await page.locator('.cm-live .cm-line', { hasText: 'A paragraph with a' }).tap();
+  await page.waitForTimeout(200);
+  check(scope, 'could select a word on the page', await selectInSource(page, 'italic'));
+  await page.getByRole('button', { name: 'Bold', exact: true }).tap();
+  await page.waitForTimeout(350);
+  check(scope, 'Bold makes the selected word bold on the page', (await weightOf('italic')) >= 600, `${await weightOf('italic')}`);
+  check(scope, 'focus stays on the page after a formatting tap (the keyboard would stay up)', await page.evaluate(() => Boolean(document.activeElement?.closest('.cm-live'))));
+  await page.waitForFunction(() => /** @type {any} */ (window).mobileFixture.saved !== '', undefined, { timeout: 6000 }).catch(() => undefined);
+  check(scope, 'the edit saves itself and changes only that word', (await savedText(page)) === original.replace('italic', '**italic**'), (await savedText(page)).slice(0, 160));
+  await page.getByRole('button', { name: 'Undo', exact: true }).tap();
+  await page.waitForTimeout(350);
+  check(scope, 'Undo makes the word plain again', (await weightOf('italic')) < 600);
+
+  // The soft keyboard: the bar rides on top of it and the line being written stays in sight.
+  if (!landscape) {
+    await page.locator('.cm-live .cm-line', { hasText: 'A paragraph with a' }).tap();
+    await page.setViewportSize({ width, height: Math.round(height * 0.62) });
+    await page.waitForTimeout(400);
+    await page.keyboard.press('Control+End');
+    await page.waitForTimeout(400);
+    s = await page.evaluate(shellSnapshot);
+    const caret = await page.evaluate(caretRect);
+    check(scope, 'with the keyboard up the bar is docked at the bottom edge of the page', Math.abs(s.ribbon.bottom - s.bottom.top) <= 1.5 && s.bottom.bottom <= s.innerHeight + 0.5, JSON.stringify([s.ribbon, s.bottom]));
+    check(scope, 'the caret on the page stays between the app bar and the formatting bar', Boolean(caret) && caret.top >= s.toolbar.bottom - 0.5 && caret.bottom <= s.ribbon.top + 0.5, JSON.stringify({ caret, top: s.toolbar.bottom, ribbon: s.ribbon.top }));
+    await shot(page, label, 'write-keyboard');
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(300);
+  }
+
+  // ---------------- Raw view ----------------
   await viewViaMenu(page, 'Raw');
-  await page.locator('.cm-content').waitFor();
+  await page.locator('.source-pane .cm-content').waitFor();
   await page.waitForTimeout(300);
   s = await page.evaluate(shellSnapshot);
   check(scope, 'bar stays docked at the bottom edge in Raw', Boolean(s.ribbon) && Math.abs(s.ribbon.bottom - s.bottom.top) <= 1.5);
@@ -424,22 +468,16 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
     s = await page.evaluate(shellSnapshot);
     check(scope, 'with the keyboard up the bar is still docked above the bottom bar', Boolean(s.ribbon) && Math.abs(s.ribbon.bottom - s.bottom.top) <= 1.5 && s.bottom.bottom <= s.innerHeight + 0.5);
     check(scope, 'with the keyboard up the document pane still has room', s.grid.height >= 120, `${Math.round(s.grid.height)}px`);
-    const caret = await page.evaluate(() => {
-      const range = getSelection()?.rangeCount ? getSelection().getRangeAt(0) : null;
-      const rects = range ? [...range.getClientRects()] : [];
-      const cursor = document.querySelector('.cm-cursor')?.getBoundingClientRect();
-      const r = cursor && cursor.height > 0 ? cursor : rects.at(-1);
-      return r ? { top: r.top, bottom: r.bottom } : null;
-    });
+    const caret = await page.evaluate(caretRect);
     const ribbonTop = s.ribbon?.top ?? 0;
-    check(scope, 'the caret stays above the formatting bar', !caret || caret.bottom <= ribbonTop + 0.5, JSON.stringify({ caret, ribbonTop }));
+    check(scope, 'the caret stays above the formatting bar', Boolean(caret) && caret.bottom <= ribbonTop + 0.5, JSON.stringify({ caret, ribbonTop }));
     await shot(page, label, 'edit-keyboard');
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(300);
   }
 
   // ---------------- Reader focus ----------------
-  await viewViaMenu(page, 'Rendered');
+  await viewViaMenu(page, 'Read');
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', bubbles: true, cancelable: true })));
   await page.locator('.reader-fullscreen-bar').waitFor();
   await page.waitForTimeout(300);
@@ -473,6 +511,39 @@ async function phoneRun(browser, origin, [width, height], desktopNames) {
   await page.waitForTimeout(300);
   check(scope, 'tapping Exit full screen returns to the document', await page.evaluate(() => !document.querySelector('.reader-fullscreen-bar') && !document.querySelector('.app-shell.reader-fullscreen')));
 
+  check(scope, 'no page errors', errors.length === 0, errors.join('; '));
+  await context.close();
+}
+
+/** A new document has no file yet, so it is the one that still needs Save. */
+async function untitledRun(browser, origin, [width, height]) {
+  const label = `${width}x${height}`;
+  const scope = `${label} untitled`;
+  const { page, context, errors } = await openApp(browser, origin, { width, height });
+  await page.getByRole('button', { name: 'Open menu', exact: true }).tap();
+  await page.locator('dialog[open] [data-menu-id="new-document"]').tap();
+  await page.locator('.cm-live .cm-content').waitFor();
+  await page.waitForTimeout(500);
+  await page.keyboard.type('Shopping list');
+  await page.waitForTimeout(300);
+  check(scope, 'a new document is ready for typing', (await sourceText(page)).trim() === 'Shopping list', await sourceText(page));
+  const save = await page.evaluate(() => {
+    const box = (selector) => {
+      const el = /** @type {HTMLButtonElement | null} */ (document.querySelector(selector));
+      const r = el?.getBoundingClientRect();
+      return r?.width ? { width: r.width, height: r.height, right: r.right, disabled: el.disabled } : null;
+    };
+    return { bar: box('.ribbon-phone button[aria-label="Save"]'), top: box('.toolbar-save'), innerWidth };
+  });
+  check(scope, 'Save is enabled on the formatting bar, >= 44px, and not doubled in the app bar', Boolean(save.bar) && !save.bar.disabled && save.bar.width >= 43.5 && save.bar.height >= 43.5 && !save.top, JSON.stringify(save));
+  check(scope, 'Save is pinned at the trailing edge', Boolean(save.bar) && save.innerWidth - save.bar.right <= 12, JSON.stringify(save));
+  await shot(page, label, 'untitled');
+  // Without the formatting bar the app bar offers it.
+  await page.getByRole('button', { name: 'Done writing' }).tap();
+  await page.locator('.rendered-pane').waitFor();
+  await page.waitForTimeout(400);
+  const top = await page.evaluate(() => ({ save: document.querySelector('.toolbar-save')?.getBoundingClientRect().toJSON(), scrollWidth: document.documentElement.scrollWidth, innerWidth }));
+  check(scope, 'reading an unsaved document shows Save in the app bar, >= 44px, and the bar still fits', Boolean(top.save) && top.save.width >= 43.5 && top.save.height >= 43.5 && top.save.right <= top.innerWidth && top.scrollWidth <= top.innerWidth, JSON.stringify(top));
   check(scope, 'no page errors', errors.length === 0, errors.join('; '));
   await context.close();
 }
@@ -563,7 +634,7 @@ async function desktopRun(browser, origin, desktop) {
   const scope = 'desktop 1280x800';
   check(scope, 'desktop ribbon is ONE slim toolbar row: no tabs, no group labels, no uppercase, <= 44px', desktop.toolbar && desktop.tabs === 0 && desktop.labels === 0 && !desktop.uppercase && desktop.height <= 44, JSON.stringify(desktop));
   check(scope, 'no phone formatting bar on desktop', !desktop.phoneBar);
-  check(scope, 'desktop keeps Done and Save buttons', desktop.done && desktop.save === 'Save');
+  check(scope, 'desktop has no Save for a document that saves itself', desktop.save === '', desktop.save);
   check(scope, 'desktop ribbon stays above the document', desktop.ribbonAboveGrid);
   // Reader focus + media preview keep their desktop markup.
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
@@ -590,15 +661,19 @@ async function desktopRun(browser, origin, desktop) {
   await mediaContext.close();
 }
 
+const wanted = (name) => !only || only === name;
 const phonesPortrait = all ? [...PORTRAIT, ...EXTRA_PORTRAIT] : PORTRAIT;
 const phonesLandscape = all ? [...LANDSCAPE, ...EXTRA_LANDSCAPE] : LANDSCAPE;
 
 await withViteChromium(async ({ browser, origin }) => {
   const desktopCommands = await desktopCommandNames(browser, origin);
   check('desktop', 'enumerated the desktop ribbon commands', desktopCommands.names.length >= 25, `${desktopCommands.names.length}`);
-  for (const phone of [...phonesPortrait, ...phonesLandscape]) await phoneRun(browser, origin, phone, desktopCommands);
-  for (const phone of [phonesPortrait[0], phonesLandscape[0]]) await mediaRun(browser, origin, phone);
-  await desktopRun(browser, origin, desktopCommands.desktop);
+  for (const phone of [...phonesPortrait, ...phonesLandscape].filter((size) => wanted(size.join('x')))) await phoneRun(browser, origin, phone, desktopCommands);
+  for (const phone of [phonesPortrait[0], phonesLandscape[0]]) {
+    if (wanted('untitled')) await untitledRun(browser, origin, phone);
+    if (wanted('media')) await mediaRun(browser, origin, phone);
+  }
+  if (wanted('desktop')) await desktopRun(browser, origin, desktopCommands.desktop);
 });
 
 if (failures.length) {

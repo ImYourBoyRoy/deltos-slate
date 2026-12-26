@@ -173,14 +173,23 @@ jobs:
           MARKDOWN_DESKTOP_ACCEPTANCE_LATENCY_BUDGET_MS: '250'
         run: node scripts/packaged_acceptance.mjs --require-binary
 
-      - name: Smoke test Windows uninstall cleanup
+      # The last release under the old name, "Markdown Desktop": the new setup must replace it.
+      - name: Download the previous Windows installer
+        if: matrix.name == 'Windows x64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v1.1.2 --repo ${{ github.repository }} --pattern Markdown-Desktop-1.1.2-Windows-x64-setup.exe --output previous-setup.exe
+
+      - name: Smoke test Windows upgrade and uninstall cleanup
         if: runner.os == 'Windows'
+        env:
+          PREVIOUS_SETUP: ${{ matrix.name == 'Windows x64' && 'previous-setup.exe' || '' }}
         run: node scripts/uninstall_smoke.mjs
 
       - name: Upload native smoke artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: markdown-desktop-${{ matrix.os }}
+          name: deltos-slate-${{ matrix.os }}
           path: |
             Apps/**
           if-no-files-found: error

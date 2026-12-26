@@ -2,12 +2,11 @@
 /**
  * Minimal document synchronization for the source pane.
  *
- * Visual drafts already know the replaced UTF-16 range. The source editor
+ * Edits made outside the editor know the replaced UTF-16 range. The source editor
  * must apply that same replacement instead of swapping the entire CodeMirror
  * document on every keystroke. When only the full strings are available,
  * `sourceDocumentChange` recovers the longest common prefix/suffix range.
  */
-import type { TextSelection } from './formatting';
 
 export interface SourceDocumentChange {
   from: number;
@@ -71,20 +70,4 @@ export function sourceDocumentChange(previous: string, next: string): SourceDocu
     to: previousEnd,
     insert: next.slice(from, nextEnd),
   };
-}
-
-/** Apply a known visual-draft range when both strings still share that splice. */
-export function sourceDocumentChangeFromRange(
-  previous: string,
-  next: string,
-  range: TextSelection,
-  replacement: string,
-): SourceDocumentChange | null {
-  if (!Number.isInteger(range.from) || !Number.isInteger(range.to) || range.from > range.to) {
-    return sourceDocumentChange(previous, next);
-  }
-  if (previous.slice(0, range.from) + replacement + previous.slice(range.to) === next) {
-    return { from: range.from, to: range.to, insert: replacement };
-  }
-  return sourceDocumentChange(previous, next);
 }

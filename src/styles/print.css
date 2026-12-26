@@ -1,0 +1,62 @@
+/* ./src/styles/print.css
+ * Printing and "Save as PDF", on computers and phones.
+ *
+ * The shell is one fixed screen with scrolling panes, which would print a
+ * single page; here the document flows over as many pages as it needs. Paper is
+ * white whatever the theme, so the colour tokens are replaced as a set.
+ * Unlayered and !important: it has to win over every layout.
+ *
+ * The app's own Print command prints the page made by print-page.ts instead,
+ * which is complete; the rules for the reader are the fallback for a print that
+ * starts anywhere else.
+ */
+#print-page { display: none; }
+@media print {
+  :root, :root[data-theme] {
+    color-scheme: light !important;
+    --app-bg: #ffffff !important; --panel: #ffffff !important; --panel-2: #f4f4f2 !important; --raised: #ffffff !important; --sunken: #f4f4f2 !important; --hover: #f4f4f2 !important; --code-bg: #f4f4f2 !important;
+    --text: #1a1a1a !important; --heading: #000000 !important; --muted: #4a4a4a !important; --subtle: #5c5c5c !important;
+    --border: #cfcfcf !important; --border-strong: #808080 !important;
+    --accent: #85500f !important; --accent-strong: #7c4d16 !important; --link: #1f5a96 !important;
+    --positive: #287047 !important; --positive-surface: #eef5f0 !important; --warning: #8a5a00 !important; --warning-surface: #faf3e0 !important; --danger: #a33f35 !important; --danger-surface: #faeeec !important;
+    --code-text: #1a1a1a !important; --quote-rule: #9a9a9a !important; --table-line: #cfcfcf !important; --table-head-line: #808080 !important;
+    --editor-link: #245f9f !important; --editor-url: #2a6d5c !important; --editor-heading: #74470f !important; --editor-keyword: #7d3f6c !important; --editor-literal: #2f6e3f !important;
+    --editor-string: #7a4a93 !important; --editor-escape: #8f5312 !important; --editor-type: #21637c !important; --editor-property: #4d5598 !important; --editor-meta: #596776 !important;
+  }
+
+  body:has(> #print-page) > :not(#print-page) { display: none !important; }
+  #print-page { display: block !important; }
+
+  @page { margin: 18mm 16mm; }
+
+  html, body, #app, .app-shell, .workspace-grid, .document-area, .document-views, .rendered-pane, .markdown-view-shell, .markdown-view {
+    position: static !important;
+    display: block !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+    background: #ffffff !important;
+  }
+
+  /* Only the rendered document prints. */
+  .app-shell > :not(.workspace-grid),
+  .workspace-grid > :not(.document-area),
+  .document-area > :not(.document-views),
+  .document-views > :not(.rendered-pane),
+  .markdown-view-shell > :not(.markdown-view),
+  body > :not(#app, #print-page),
+  dialog { display: none !important; }
+
+  .markdown-view > * { content-visibility: visible !important; }
+  .markdown-view :is(pre, blockquote, table, img, svg, .markdown-alert) { break-inside: avoid; }
+  .markdown-view :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; }
+  .markdown-view pre { overflow: visible !important; white-space: pre-wrap !important; overflow-wrap: anywhere; }
+  .markdown-view :is(button, .fence-chrome) { display: none !important; }
+}

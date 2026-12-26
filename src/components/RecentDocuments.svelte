@@ -133,7 +133,7 @@
 <div class="modal-backdrop" role="presentation" onclick={(event) => event.target === event.currentTarget && onClose()}>
   <div class="recent-modal" role="dialog" aria-modal="true" aria-label="Open recent Markdown files" tabindex="-1">
     <div class="settings-header recent-header">
-      <div><span class="eyebrow">File history</span><h2>Open Recent</h2></div>
+      <div><h2>Open Recent</h2></div>
       <div class="recent-header-actions">
         {#if paths.length}<button class="recent-clear" type="button" disabled={Boolean(openingPath)} onclick={onClear}>Clear history</button>{/if}
         <button id="recent-close" class="icon-button" type="button" aria-label="Close Open Recent" onclick={onClose}><Icon name="close" size={14} /></button>

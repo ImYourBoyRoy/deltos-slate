@@ -1,3 +1,4 @@
+import { githubSlug } from './github-slug';
 import { runSteps, runStepsSliced, type Pace, type Steps } from './cooperative';
 import { spanTableFor } from './span-table';
 import type { Issue, IssueFix, MarkdownProfile, SourceMap } from './types';
@@ -16,12 +17,7 @@ const encoder = new TextEncoder();
 const MAX_LOCAL_ISSUES = 100;
 
 function slugForHeading(text: string): string {
-  return text
-    .replace(/<[^>]+>/g, '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .trim()
-    .replace(/\s+/g, '-') || 'section';
+  return githubSlug(text.replace(/<[^>]+>/g, '').trim());
 }
 
 /**

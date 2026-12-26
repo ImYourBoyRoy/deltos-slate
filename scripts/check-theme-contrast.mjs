@@ -163,6 +163,8 @@ export function pairsFor() {
     text(`--${status}`, `--${status}-surface`);
     text('--text', `--${status}-surface`);
   }
+  // Callout titles that have no status token of their own (markdown-view.css).
+  for (const token of ['--editor-link', '--editor-string']) text(token, '--app-bg');
   text('--action-text', '--action-bg');
   text('--action-text', '--action-hover');
   text('--selection-text', '--selection-bg');

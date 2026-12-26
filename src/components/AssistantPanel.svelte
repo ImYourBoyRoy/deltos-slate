@@ -141,7 +141,7 @@
 
   function removeProfile() {
     const profile = activeProfile;
-    if (!profile || !confirm(`Remove the ${profile.name} profile from Markdown Desktop? This does not delete models from Ollama.`)) return;
+    if (!profile || !confirm(`Remove the ${profile.name} profile from Deltos Slate? This does not delete models from Ollama.`)) return;
     const remaining = settings.ollamaProfiles.filter((item) => item.id !== profile.id);
     settings = {
       ...settings,
@@ -160,7 +160,7 @@
       return;
     }
     if (!isTauri) {
-      errorMessage = 'Model discovery is available in the Markdown Desktop app, not the browser preview.';
+      errorMessage = 'Model discovery is available in the Deltos Slate app, not the browser preview.';
       return;
     }
     busy = 'refreshing';

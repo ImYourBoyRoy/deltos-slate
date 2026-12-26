@@ -18,7 +18,6 @@ function setup(html: string, overrides: Partial<AttachmentDependencies> = {}) {
   const deps: AttachmentDependencies = {
     documentId: () => 'doc',
     allowRemoteMedia: () => true,
-    isEditable: () => false,
     onOpenMedia: vi.fn(),
     onOpenLink: vi.fn(),
     onRejected: vi.fn(),
@@ -70,6 +69,31 @@ describe('markdown view attachments', () => {
     controller.disconnect();
   });
 
+  it('loads the picture source for the active theme and swaps it when the theme changes', async () => {
+    const { resolveAsset } = await import('./ipc');
+    vi.mocked(resolveAsset).mockImplementation(async (_id, target) => ({ assetId: target, mime: 'image/png', dataUri: `data:image/png;base64,${btoa(target)}` }));
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private readonly callback: (entries: unknown[]) => void) {}
+      observe(target: Element) { this.callback([{ target, isIntersecting: true }]); }
+      unobserve() {}
+      disconnect() {}
+    });
+    document.documentElement.dataset.theme = 'ink';
+    const { host, controller, render } = setup('<picture><source media="(prefers-color-scheme: dark)" srcset="dark.png 1x"><source media="(prefers-color-scheme: light)" srcset="light.png"><img src="plain.png" alt="Logo"></picture>');
+    controller.enhance(render);
+    const image = host.querySelector('img')!;
+    const shown = (name: string) => vi.waitFor(() => expect(image.src).toBe(`data:image/png;base64,${btoa(name)}`));
+    await shown('dark.png');
+    expect(host.querySelector('source[srcset]')).toBeNull();
+    expect(image.dataset.source).toBe('plain.png');
+    document.documentElement.dataset.theme = 'paper';
+    document.dispatchEvent(new CustomEvent('deltos-slate:themechange'));
+    await shown('light.png');
+    controller.disconnect();
+    vi.unstubAllGlobals();
+    delete document.documentElement.dataset.theme;
+  });
+
   it('keeps iframes inert until an allowed provider loads', () => {
     const { host, controller, render } = setup('<iframe src="https://www.youtube.com/embed/abc"></iframe>');
     controller.enhance(render);
@@ -99,17 +123,6 @@ describe('markdown view attachments', () => {
       const relative = new MouseEvent('click', { bubbles: true, cancelable: true });
       host.querySelector('#r')!.dispatchEvent(relative);
       expect(relative.defaultPrevented).toBe(true);
-      expect(deps.onOpenLink).toHaveBeenCalledWith('notes/other.md');
-    });
-
-    it('swallows plain clicks inside visual-edit blocks but honours ctrl-click', () => {
-      const { host, deps, controller } = setup('<p data-visual-editable="true"><a href="notes/other.md">b</a></p>', { isEditable: () => true });
-      controller.attachLinks(host);
-      const plain = new MouseEvent('click', { bubbles: true, cancelable: true });
-      host.querySelector('a')!.dispatchEvent(plain);
-      expect(plain.defaultPrevented).toBe(true);
-      expect(deps.onOpenLink).not.toHaveBeenCalled();
-      host.querySelector('a')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
       expect(deps.onOpenLink).toHaveBeenCalledWith('notes/other.md');
     });
 

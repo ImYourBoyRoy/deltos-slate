@@ -68,14 +68,34 @@ const MONOCHROME_XML = `<?xml version="1.0" encoding="utf-8"?>
 `;
 
 /**
- * Splash icon: the launcher artwork with 12% extra padding. The system masks the
- * splash icon to a circle 2/3 of its 288dp canvas, which is tighter than the
- * launcher's safe zone, so the artwork's corners would otherwise be clipped.
+ * Splash icon: the blank slate the launch animation starts from (index.html, #launch), same shape,
+ * same 148dp box, centred in the 288dp splash canvas, so the web page takes over without a jump.
  */
 const SPLASH_ICON_XML = `<?xml version="1.0" encoding="utf-8"?>
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@mipmap/ic_launcher_foreground"
-    android:inset="12%" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp" android:height="288dp" android:viewportWidth="288" android:viewportHeight="288">
+  <group android:translateX="70" android:translateY="70" android:scaleX="0.11802" android:scaleY="0.11802">
+    <path android:pathData="M250 38H845Q866 38 881 53L1131 303Q1147 319 1147 342V1076A138 138 0 0 1 1009 1214H250A130 130 0 0 1 120 1084V168A130 130 0 0 1 250 38Z" android:strokeWidth="12">
+      <aapt:attr name="android:fillColor">
+        <gradient android:type="linear" android:startX="120" android:startY="38" android:endX="480" android:endY="1214">
+          <item android:offset="0" android:color="#FF111A2E" /><item android:offset="0.55" android:color="#FF0A0F1E" /><item android:offset="1" android:color="#FF050F33" />
+        </gradient>
+      </aapt:attr>
+      <aapt:attr name="android:strokeColor">
+        <gradient android:type="linear" android:startX="120" android:startY="38" android:endX="120" android:endY="1214">
+          <item android:offset="0" android:color="#FF5F7BB4" /><item android:offset="0.5" android:color="#FF2B4478" /><item android:offset="1" android:color="#FF1C2B4D" />
+        </gradient>
+      </aapt:attr>
+    </path>
+    <path android:pathData="M865 48V240Q865 316 941 316H1138Z">
+      <aapt:attr name="android:fillColor">
+        <gradient android:type="linear" android:startX="865" android:startY="48" android:endX="1056" android:endY="316">
+          <item android:offset="0" android:color="#FFA9BBDF" /><item android:offset="1" android:color="#FF5F7197" />
+        </gradient>
+      </aapt:attr>
+    </path>
+  </group>
+</vector>
 `;
 
 function write(relative, data) {

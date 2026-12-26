@@ -36,10 +36,10 @@ function findEntries(root, predicate, directories = false) {
 
 if (!existsSync(binary)) failures.push(`missing release binary: ${binary}`);
 else if (statSync(binary).size < 100_000) failures.push(`release binary is unexpectedly small: ${binary}`);
-if (config.productName !== 'Markdown Desktop') failures.push('unexpected Tauri productName');
+if (config.productName !== 'Deltos Slate') failures.push('unexpected Tauri productName');
 if (config.bundle?.publisher !== 'Roy Dawson IV') failures.push('bundle publisher must be Roy Dawson IV');
 if (config.bundle?.category !== 'Productivity') failures.push('bundle category must be Productivity');
-if (config.bundle?.homepage !== 'https://github.com/ImYourBoyRoy/markdown-desktop') failures.push('bundle homepage must point to the public Markdown Desktop repository');
+if (config.bundle?.homepage !== 'https://github.com/ImYourBoyRoy/markdown-desktop') failures.push('bundle homepage must point to the public Deltos Slate repository');
 if (config.bundle?.windows?.nsis?.installMode !== 'both') failures.push('Windows NSIS installer must support per-user and per-machine installation');
 if (!Array.isArray(config.bundle?.icon) || config.bundle.icon.length === 0) failures.push('no bundle icons configured');
 const associatedExtensions = new Set((config.bundle?.fileAssociations ?? []).flatMap((association) => association.ext ?? []));

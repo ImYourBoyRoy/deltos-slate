@@ -2,7 +2,7 @@
  * Actual application UI with simulated IPC for the phone document-surface gate
  * (scripts/mobile_document_browser.mjs). Never a native filesystem test.
  * Query parameters pick the scenario:
- *   ?welcome=1    no startup document (welcome screen)
+ *   ?welcome=1    no startup document (home screen)
  *   ?recent=N     N recent documents (a mix of imported copies and folder files)
  *   ?plain=1      document 1 is a short two-paragraph text instead of the rich page
  *   ?issues=1     the rich document carries compatibility warnings
@@ -37,6 +37,7 @@ let RICH = [
   '#### Snippet',
   '```js\nconst veryLongLine = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";\nconsole.log(veryLongLine.length);\n```',
   `![panorama](${WIDE_SVG})`,
+  '<div align="center">Trail notes, set as HTML</div>',
   '---',
   'Closing paragraph so the document scrolls a little. '.repeat(10),
 ].join('\n\n');
@@ -47,7 +48,7 @@ const documents = new Map<string, { title: string; path: string; source: string 
 for (let index = 1; index <= Math.max(docCount, 1); index += 1) {
   documents.set(`doc-${index}`, {
     title: index === 1 ? 'Field notes' : `Notes ${index}`,
-    path: `/simulated/docs/${index === 1 ? 'field-notes' : `notes-${index}`}.md`,
+    path: `/simulated/docs/${index === 1 ? (params.has('issues') ? 'README' : 'field-notes') : `notes-${index}`}.md`,
     source: index === 1 && !params.has('plain') ? RICH : index === 1 ? PLAIN : `# Notes ${index}\n\nBody of notes ${index}.`,
   });
 }
@@ -67,7 +68,8 @@ function inline(text: string): string {
   return escapeHtml(text)
     .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt: string, src: string) => `<img alt="${alt}" src="${src}">`)
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>');
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 }
 function blockHtml(text: string, line: number): { html: string; kind: string; attrs: Record<string, number> } {
   const pos = `data-sourcepos="${line}:1-${line}:${text.length}"`;
@@ -89,7 +91,7 @@ function blockHtml(text: string, line: number): { html: string; kind: string; at
     return { html: `<table ${pos}><thead>${tr(head, 'th')}</thead><tbody>${body.map((row) => tr(row, 'td')).join('')}</tbody></table>`, kind: 'table', attrs: {} };
   }
   if (/^- \[[ x]\] /.test(text)) {
-    const items = text.split('\n').map((item) => `<li><input type="checkbox" disabled${item.startsWith('- [x]') ? ' checked' : ''}> ${inline(item.slice(6))}</li>`);
+    const items = text.split('\n').map((item, index) => `<li data-map-id="fixture-task-${line + index}" data-sourcepos="${line + index}:1-${line + index}:${item.length}"><input type="checkbox" disabled=""${item.startsWith('- [x]') ? ' checked=""' : ''}> ${inline(item.slice(6))}</li>`);
     return { html: `<ul ${pos}>${items.join('')}</ul>`, kind: 'list', attrs: {} };
   }
   if (text.startsWith('- ')) {
@@ -115,6 +117,14 @@ async function render(source: string): Promise<RenderedSource> {
     const mapId = `fixture-${from}`;
     html.push(block.html.replace(/^<(\w+) /, `<$1 data-map-id="${mapId}" `));
     spans.push({ mapId, kind: block.kind, sourceByteStart: encoder.encode(source.slice(0, from)).length, sourceByteEnd: encoder.encode(source.slice(0, from + text.length)).length, attrs: block.attrs });
+    if (/^- \[[ x]\] /.test(text)) {
+      let start = from;
+      text.split('\n').forEach((item, index) => {
+        const byte = encoder.encode(source.slice(0, start)).length;
+        spans.push({ mapId: `fixture-task-${line + index}`, kind: 'task_item', sourceByteStart: byte, sourceByteEnd: byte + encoder.encode(item).length, attrs: { checked: item.startsWith('- [x]') } });
+        start += item.length + 1;
+      });
+    }
     if (block.kind === 'heading') headings.push({ level: Number(block.attrs.level), text: text.replace(/^#+ /, ''), slug: text.replace(/^#+ /, '').toLowerCase().replace(/[^a-z0-9]+/g, '-') });
     for (const link of text.matchAll(/(?<!!)\[([^\]]+)\]\(([^)]+)\)/g)) links.push({ target: link[2] ?? '', label: link[1] ?? '', kind: 'external', status: 'ok' });
   }
@@ -142,7 +152,7 @@ function fileNode(paths: string[]) {
 }
 const IMPORT_ID = '0123456789abcdef0123456789abcdef';
 const recentPaths = Array.from({ length: recentCount }, (_unused, index) => (index % 2 === 0
-  ? `/data/data/com.markdownnative.desktop/files/imports/${IMPORT_ID.slice(0, 31)}${index}/Trip plan ${index + 1}.md`
+  ? `/data/data/com.deltos.slate/files/imports/${IMPORT_ID.slice(0, 31)}${index}/Trip plan ${index + 1}.md`
   : `/storage/emulated/0/Documents/Journal/entry-${index + 1}.md`));
 
 const GONE = '/simulated/docs/gone-pin.md';
@@ -152,8 +162,44 @@ let pins: string[] = [
 ];
 const pinList = () => pins.map((path) => ({ path, exists: path !== GONE }));
 
+// ?library=1: the phone's own documents, with real create/rename/move/delete.
+const libraryFiles = params.has('library') ? ['Ideas.slate', 'trips/Lisbon.md'] : null;
+const LIBRARY = '/simulated/My documents';
+const libraryInfo = () => ({ id: 'ws', name: 'My documents', displayPath: LIBRARY, root: fileNode(libraryFiles!), indexedFiles: libraryFiles!.length, indexing: false, scanDepth: 12, truncated: false, warnings: [], library: true });
+const libraryCalls: Array<{ command: string; args: Record<string, unknown> }> = [];
+function libraryCommand(command: string, args: Record<string, unknown>): unknown {
+  if (!libraryFiles) return undefined;
+  const from = String(args.relativePath ?? '');
+  const at = libraryFiles.indexOf(from);
+  switch (command) {
+    case 'open_library': case 'refresh_workspace': return libraryInfo();
+    case 'list_library': return { files: libraryFiles.map((relativePath, index) => ({ relativePath, title: '', excerpt: 'My document.', tags: [], modified: Math.floor(Date.now() / 1000) - index * 60, size: 40 })), folders: [...new Set(libraryFiles.filter((path) => path.includes('/')).map((path) => path.split('/')[0]))], groups: [], groupsError: '', truncated: false, indexing: false };
+    case 'match_library': return [];
+    case 'create_workspace_file': libraryFiles.push([args.folder, args.name].filter(Boolean).join('/')); return { relativePath: libraryFiles.at(-1), updated: [], notUpdated: [] };
+    case 'move_workspace_entry': {
+      const name = from.split('/').pop()!;
+      const next = args.newName ? from.replace(name, `${String(args.newName)}.${name.split('.').pop()}`) : [args.newFolder, name].filter(Boolean).join('/');
+      libraryFiles[at] = next;
+      return { relativePath: next, updated: [], notUpdated: [] };
+    }
+    case 'trash_workspace_entry':
+      if (from.startsWith('Recently deleted/')) libraryFiles.splice(at, 1);
+      else libraryFiles[at] = `Recently deleted/${from.split('/').pop()}`;
+      return null;
+    case 'library_target': libraryFiles.push(String(args.fileName)); return { token: 'library', relativePath: args.fileName };
+    case 'begin_share': return { token: 'share', kind: 'export' };
+    case 'export_textpack': return { embedded: 1, skipped: [] };
+    case 'share_exported': case 'print_page': case 'write_text_export': return null;
+    case 'open_workspace_document':
+      documents.set(`ws:${from}`, { title: from.split('/').pop()!.replace(/\.[^.]+$/, ''), path: `${LIBRARY}/${from}`, source: `# ${from}\n\nMy document.` });
+      return opened(`ws:${from}`);
+    default: return undefined;
+  }
+}
+
 Object.assign(window, {
   mobileFixture: fixture,
+  libraryCalls,
   __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => undefined },
   __TAURI_INTERNALS__: {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
@@ -161,6 +207,8 @@ Object.assign(window, {
     unregisterCallback: (id: number) => callbacks.delete(id),
     invoke: async (command: string, args: Record<string, unknown> = {}) => {
       fixture.calls.push(command);
+      const mine = libraryCommand(command, args);
+      if (mine !== undefined) { libraryCalls.push({ command, args }); return mine; }
       if (command === 'plugin:event|listen') { events.set(args.event as string, args.handler as number); return args.handler; }
       if (command === 'plugin:event|unlisten') { events.delete(args.event as string); return; }
       if (command === 'plugin:window|set_title') return;
@@ -173,6 +221,7 @@ Object.assign(window, {
       }
       if (command === 'open_document_grant') return opened(String(args.token));
       if (command === 'read_document') return opened(String(args.documentId));
+      if (command === 'create_untitled_document') { const blank = await opened('doc-1', String(args.source ?? '')); return { ...blank, id: 'untitled:1', title: 'Untitled', meta: { ...blank.meta, path: '', fileName: 'Untitled.md' } }; }
       if (command === 'open_workspace_document') {
         const rel = String(args.relativePath);
         documents.set(`ws:${rel}`, { title: rel.split('/').pop()!.replace(/\.md$/, ''), path: `/simulated/notes/${rel}`, source: `# ${rel}\n\nWorkspace document.` });
@@ -195,6 +244,13 @@ Object.assign(window, {
       if (command === 'pin_workspace_document') return pinList();
       if (command === 'reopen_last_workspace') return null;
       if (command === 'get_recent_documents') return recentPaths;
+      if (command === 'get_recent_previews') {
+        // An untitled import, a titled folder file, and a third whose file is gone.
+        return recentPaths.map((path, index) => ({ path, title: index === 1 ? 'A week by the sea' : '', excerpt: index === 2 ? '' : 'Two nights in the harbour town, then the coast path north. Book the early ferry; the afternoon one fills up.', modified: index === 2 ? 0 : Math.floor(Date.now() / 1000) - (index + 1) * 86_400, missing: index === 2 }));
+      }
+      if (command === 'issue_recent_document_grant') return { token: 'doc-1', kind: 'document' };
+      if (command === 'resolve_asset') return { assetId: 'panorama', dataUri: WIDE_SVG, mime: 'image/svg+xml' };
+      if (command === 'list_versions') return [];
       if (command === 'set_recent_documents') return args.paths;
       if (command === 'validate_recent_document_paths') return args.paths ?? recentPaths;
       if (command === 'pick_markdown_path') return null;
@@ -203,7 +259,7 @@ Object.assign(window, {
       if (command === 'render_source') return render(args.source as string);
       if (command === 'lint_document_references') return [];
       if (command === 'save_recovery' || command === 'clear_recovery' || command === 'discard_recovery' || command === 'close_document' || command === 'set_update_shutdown_approval' || command === 'complete_shutdown') return;
-      if (command === 'save_document') return { revision: 'saved', meta: (await opened('doc-1', String(args.source))).meta };
+      if (command === 'save_document') return { revision: 'saved', meta: (await opened(String(args.documentId ?? 'doc-1'), String(args.source))).meta };
       if (command === 'inspect_document') return { diskSource: documents.get('doc-1')!.source, currentRevision: 'baseline', diskMeta: (await opened('doc-1')).meta };
       if (command === 'plugin:updater|check') return null;
       if (command.startsWith('plugin:store|')) return command === 'plugin:store|get' ? [null, false] : command === 'plugin:store|load' ? 1 : undefined;

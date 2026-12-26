@@ -14,6 +14,8 @@ import type { RecoveryInfo } from './types';
 export class AppDialogState {
   settings = $state(false);
   about = $state(false);
+  /** Earlier versions of this document. */
+  versionsTabId = $state<string | undefined>();
   defaultApp = $state(false);
   palette = $state(false);
   recent = $state(false);
@@ -97,7 +99,7 @@ export class AppDialogState {
   }
 }
 
-const APP_DIALOGS = Symbol('markdown-desktop.app-dialogs');
+const APP_DIALOGS = Symbol('deltos-slate.app-dialogs');
 
 export function provideAppDialogs(state: AppDialogState): AppDialogState {
   setContext(APP_DIALOGS, state);
@@ -125,6 +127,7 @@ export interface AppDialogActions {
   reloadFromConflict(): void;
   restoreRecovery(): void;
   discardRecovery(): void;
+  discardAllRecovery(): void;
   retryRecovery(): void;
   dismissRecoveryError(): void;
   cancelShutdown(): void;

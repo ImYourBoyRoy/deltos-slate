@@ -54,6 +54,18 @@ describe('DocumentLoadingController', () => {
     expect(loading.state).toBeNull();
   });
 
+  it('does not wait when the document is already on screen, because nothing mounts again', async () => {
+    const loading = createController();
+    loading.renderedMapReady();
+    const generation = loading.begin('Open');
+    const prepared = loading.prepareCommit(generation, document_);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await prepared).toBe(true);
+    void loading.finishCommit(generation);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(loading.state).toBeNull();
+  });
+
   it('does not wait for a rendered map when the rendered pane is hidden', async () => {
     const loading = createController(false);
     const generation = loading.begin('Open');

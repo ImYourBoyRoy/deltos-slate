@@ -260,7 +260,9 @@ async function selectionChecks(page, label, { crlf = false } = {}) {
     [`Step ${section}.two`, 'ordered item'],
     [`alpha-${section}`, 'table cell'],
     [`const section${section} =`, 'code fence line'],
-    [`inline code ${section}`, 'text running into a link', { until: `link ${section}`, mirror: `[link ${section}](https://example.com/${section})` }],
+    [`inline code ${section}`, 'text running into a link', { until: `link ${section}`, mirror: `inline code ${section}\`, a [link ${section}](https://example.com/${section})` }],
+    // Released just beside the link instead of on it: the same text is selected.
+    [`inline code ${section}`, 'text up to the edge of a link', { until: `link ${section}`, beyond: 3, mirror: `inline code ${section}\`, a [link ${section}](https://example.com/${section})` }],
     [`Quote ${section}: a block`, 'block quote'],
     [`Footnote text ${section}.`, 'footnote'],
     [`bold ${section}`, 'bold text'],
@@ -268,7 +270,7 @@ async function selectionChecks(page, label, { crlf = false } = {}) {
   for (const [probe, name, options = {}] of probes) {
     const target = await textBox(page, '.rendered-pane .markdown-view', probe, options);
     if (!check(target, `${label}: found ${name} "${probe}" in the rendered pane`)) continue;
-    await drag(page, target);
+    await drag(page, { ...target, x2: target.x2 + (options.beyond ?? 0) });
     const wanted = options.mirror ?? probe;
     const result = await waitFor(page, mirrorText, (text) => text.includes(wanted), 250);
     check(!result.timedOut, `${label}: ${name} "${wanted}" is inside the Raw mirror (got ${JSON.stringify(result.value.slice(0, 80))})`);

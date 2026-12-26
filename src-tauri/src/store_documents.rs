@@ -31,7 +31,7 @@ pub(crate) async fn open_path_with_source(
 ) -> Result<OpenedDocument, CommandError> {
     let path = security::canonical_existing(&path.to_string_lossy())
         .map_err(|error| CommandError::PathDenied(error.to_string()))?;
-    if !security::is_markdown(&path) {
+    if !security::is_document(&path) {
         return Err(CommandError::Invalid(
             "Only Markdown documents can be opened here.".into(),
         ));
@@ -64,7 +64,13 @@ pub async fn create_untitled_document(
     app: AppHandle,
     profile: Option<String>,
     compatibility_target: Option<String>,
+    source: Option<String>,
 ) -> Result<tauri::ipc::Response, CommandError> {
+    // A template: text the new document starts with. Nothing is on disk yet.
+    let source = source.unwrap_or_default();
+    if source.len() > 1024 * 1024 {
+        return Err(CommandError::TooLarge("The template is too large.".into()));
+    }
     run_blocking(move || {
         let state = app.state::<SharedState>();
         let id = format!("{UNTITLED_DOCUMENT_PREFIX}{}", Uuid::new_v4());
@@ -85,7 +91,7 @@ pub async fn create_untitled_document(
         let profile = profile.as_deref().unwrap_or("github");
         let mut opened = load_opened_document_from_source(
             &record,
-            "",
+            &source,
             profile,
             compatibility_target.as_deref(),
             None,
@@ -113,7 +119,7 @@ pub async fn open_workspace_document(
 ) -> Result<tauri::ipc::Response, CommandError> {
     let workspace = workspace_record(&state, &workspace_id)?;
     let path = security::safe_child(&workspace.root, &relative_path)?;
-    if !security::is_markdown(&path) {
+    if !security::is_document(&path) {
         return Err(CommandError::Message(
             "Only Markdown documents can be opened here.".into(),
         ));
@@ -173,7 +179,7 @@ pub async fn open_document_link(
         workspace_id.as_ref().map(|_| root.as_path()),
         &target,
     )?;
-    if !security::is_markdown(&path) {
+    if !security::is_document(&path) {
         return Err(CommandError::Message(
             "Only Markdown documents can be opened from a link.".into(),
         ));
@@ -492,6 +498,16 @@ pub(crate) async fn load_document_path_on_worker(
     recovered: Option<RecoveredSource>,
 ) -> Result<LoadedDocumentPath, CommandError> {
     let loaded = tauri::async_runtime::spawn_blocking(move || {
+        let (path, workspace_id, workspace_root) = if crate::textpack::is_pack(&path) {
+            // The working copy lives outside the workspace and carries its own
+            // images, so it is authorized by its own folder only.
+            (crate::textpack::open(&path)?, None, None)
+        } else {
+            if crate::textpack::user_path(&path).is_file() {
+                crate::textpack::sync(&path)?;
+            }
+            (path, workspace_id, workspace_root)
+        };
         let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
         let (record, disk_source) = build_document_record_from_bytes(&path, workspace_id, &bytes)?;
         let (source, revision) = match recovered {
@@ -673,14 +689,15 @@ pub(crate) fn document_meta(
     record: &StoredDocument,
     profile: &str,
 ) -> Result<DocumentMeta> {
-    let modified_at = fs::metadata(path)
+    let shown = crate::textpack::user_path(path);
+    let modified_at = fs::metadata(&shown)
         .ok()
         .and_then(|metadata| metadata.modified().ok())
         .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
         .map(|value| value.as_secs().to_string());
     Ok(DocumentMeta {
-        path: crate::display_path::display_string(path),
-        file_name: path
+        path: crate::display_path::display_string(&shown),
+        file_name: shown
             .file_name()
             .and_then(|v| v.to_str())
             .unwrap_or_default()

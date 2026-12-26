@@ -1,0 +1,30 @@
+/*
+ * Tablets: the desktop layout under a finger. The window can be narrower than the desktop floor
+ * (820px on an upright iPad), and everything that is tapped is at least 40px tall.
+ * UNLAYERED, so it wins over the layered desktop sizes without repeating their selectors.
+ */
+@media (pointer: coarse) {
+  html, body { min-width: 0; }
+  :root[data-layout='regular'] {
+    & .desktop-toolbar { height: auto; min-height: 56px; }
+    & .desktop-toolbar .icon-button { width: 44px; height: 44px; }
+    & .desktop-toolbar .command-trigger { min-height: 44px; }
+    & .desktop-toolbar kbd { display: none; }
+    & .view-switcher button { min-height: 40px; min-width: 56px; font-size: .875rem; }
+    & .document-tabs-bar, & .tabs-bar, & .tab-strip { height: auto; min-height: 46px; }
+    & .document-tab-main, & .tab-close, & .new-tab { min-width: 40px; min-height: 44px; }
+    & .rb { height: auto; min-height: 52px; }
+    & .rb :is(button, select) { min-width: 42px; min-height: 44px; }
+    & [role='menu'] :is([role='menuitem'], [role='menuitemcheckbox']) { min-height: 44px; }
+    & #document-more-trigger, & .compatibility-indicator { min-width: 44px; min-height: 44px; }
+    & :is(.sidebar-tabs, .right-tabs, .sidebar-heading) button { min-width: 40px; min-height: 44px; }
+    & [role='treeitem'] > :is(button, div) { min-height: 40px; }
+    & .home button { min-height: 44px; }
+    & .live-host .cm-live-table-tools button { min-height: 44px; padding-inline: 14px; }
+  }
+}
+@media (pointer: coarse) and (max-width: 900px) {
+  /* Upright: the breadcrumb repeats the tab, so its room goes to search and the views. */
+  :root[data-layout='regular'] .desktop-toolbar .breadcrumb .crumb-root,
+  :root[data-layout='regular'] .desktop-toolbar .breadcrumb .crumb-separator { display: none; }
+}

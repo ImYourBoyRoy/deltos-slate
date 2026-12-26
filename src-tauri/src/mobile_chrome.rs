@@ -50,6 +50,16 @@ mod platform {
         enabled: bool,
     }
 
+    #[derive(serde::Deserialize)]
+    struct QuickNote {
+        asked: bool,
+    }
+
+    #[derive(serde::Serialize)]
+    struct OrientationArgs {
+        mode: &'static str,
+    }
+
     pub(crate) fn init() -> TauriPlugin<tauri::Wry> {
         Builder::new("system-chrome")
             .setup(|app, api| {
@@ -79,10 +89,100 @@ mod platform {
             .run_mobile_plugin::<()>("setImmersive", ImmersiveArgs { enabled })
             .map_err(|error| CommandError::Message(error.to_string()))
     }
+
+    pub(crate) fn orientation(app: &AppHandle, mode: &'static str) -> Result<(), CommandError> {
+        let handle = app
+            .try_state::<ChromeHandle>()
+            .ok_or_else(|| CommandError::Unavailable("system chrome is not ready".into()))?;
+        handle
+            .0
+            .run_mobile_plugin::<()>("setOrientation", OrientationArgs { mode })
+            .map_err(|error| CommandError::Message(error.to_string()))
+    }
+
+    pub(crate) fn quick_note(app: &AppHandle) -> Result<bool, CommandError> {
+        let handle = app
+            .try_state::<ChromeHandle>()
+            .ok_or_else(|| CommandError::Unavailable("system chrome is not ready".into()))?;
+        handle
+            .0
+            .run_mobile_plugin::<QuickNote>("takeQuickNote", ())
+            .map(|answer| answer.asked)
+            .map_err(|error| CommandError::Message(error.to_string()))
+    }
+
+    pub(crate) fn keyboard(app: &AppHandle) -> Result<(), CommandError> {
+        let handle = app
+            .try_state::<ChromeHandle>()
+            .ok_or_else(|| CommandError::Unavailable("system chrome is not ready".into()))?;
+        handle
+            .0
+            .run_mobile_plugin::<()>("showKeyboard", ())
+            .map_err(|error| CommandError::Message(error.to_string()))
+    }
 }
 
 #[cfg(target_os = "android")]
 pub(crate) use platform::init;
+
+/// The three ways the screen can behave; anything else is refused.
+pub(crate) fn parse_orientation(raw: &str) -> Option<&'static str> {
+    ["auto", "portrait", "landscape"]
+        .into_iter()
+        .find(|mode| *mode == raw)
+}
+
+/// Keep the app upright or on its side, or follow the phone again. Non-Android
+/// builds accept and ignore the call.
+#[tauri::command]
+pub async fn set_orientation(app: tauri::AppHandle, mode: String) -> Result<(), CommandError> {
+    let mode = parse_orientation(&mode)
+        .ok_or_else(|| CommandError::Invalid("unknown screen orientation".into()))?;
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(move || platform::orientation(&app, mode))
+            .await
+            .map_err(|error| CommandError::Message(error.to_string()))?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, mode);
+        Ok(())
+    }
+}
+
+/// Whether the app was opened with "New note" on its icon; answers once.
+#[tauri::command]
+pub async fn take_quick_note(app: tauri::AppHandle) -> Result<bool, CommandError> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(move || platform::quick_note(&app))
+            .await
+            .map_err(|error| CommandError::Message(error.to_string()))?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(false)
+    }
+}
+
+/// Bring up the on-screen keyboard for the field the page has focused. Only
+/// needed when nobody has touched the page yet; other builds ignore the call.
+#[tauri::command]
+pub async fn show_keyboard(app: tauri::AppHandle) -> Result<(), CommandError> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(move || platform::keyboard(&app))
+            .await
+            .map_err(|error| CommandError::Message(error.to_string()))?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
 
 /// Report the page colour under the system bars. Invalid colours are refused;
 /// non-Android builds accept and ignore the call.
@@ -127,7 +227,15 @@ pub async fn set_immersive(app: tauri::AppHandle, enabled: bool) -> Result<(), C
 
 #[cfg(test)]
 mod tests {
-    use super::parse_background;
+    use super::{parse_background, parse_orientation};
+
+    #[test]
+    fn only_the_three_orientations_are_accepted() {
+        assert_eq!(parse_orientation("landscape"), Some("landscape"));
+        assert_eq!(parse_orientation("auto"), Some("auto"));
+        assert_eq!(parse_orientation("Portrait"), None);
+        assert_eq!(parse_orientation(""), None);
+    }
 
     #[test]
     fn accepts_only_six_digit_hex_colours() {

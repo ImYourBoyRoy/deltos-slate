@@ -10,8 +10,6 @@ import {
   buildSourceSelectionIndex,
   querySourceIntervalEntries,
 } from './source-selection-index';
-import { measureRenderCommitStrategies } from './markdown-view-dom-commit';
-import { defined } from '../test-support';
 import type { SourceMap } from './types';
 
 const enabled = import.meta.env.MARKDOWN_DESKTOP_PHASE0 === '1';
@@ -93,21 +91,9 @@ function buildBenchmarkDocument(blockCount: number): {
       host.innerHTML = html;
       expect(attachSourceMapIds(host, source, sourceMap)).toBe(blockCount);
     });
-    const [fullMeasurement, incrementalMeasurement] = measureRenderCommitStrategies(
-      html,
-      'p-0',
-      source,
-      sourceMap,
-      attachSourceMapIds,
-      SAMPLE_COUNT,
-    );
-    const full = defined(fullMeasurement, 'full commit measurement');
-    const incremental = defined(incrementalMeasurement, 'incremental commit measurement');
 
     expect(index.entries).toHaveLength(blockCount);
     expect(querySourceIntervalEntries(index.visualIntervalIndex, { from: 0, to: 12 })).not.toHaveLength(0);
-    expect(full.blockCount).toBe(blockCount);
-    expect(incremental.blockCount).toBe(blockCount);
 
     console.error(`PHASE0_FRONTEND_BENCHMARK=${JSON.stringify({
       blockCount,
@@ -117,11 +103,6 @@ function buildBenchmarkDocument(blockCount: number): {
       index: indexTiming,
       selectionQueries: { ...queryTiming, operations: 2_000 },
       mapAttachment: attachmentTiming,
-      domCommit: {
-        fullMedianMs: full.durationMs,
-        incrementalMedianMs: incremental.durationMs,
-        speedup: full.durationMs / Math.max(incremental.durationMs, 0.001),
-      },
     })}`);
   });
 });

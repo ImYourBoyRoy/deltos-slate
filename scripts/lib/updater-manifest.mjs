@@ -114,7 +114,7 @@ export function checkSignatureFormat(publicKey, signatureBase64) {
 
 /** Release asset names that must exist for a version (mirrors the release matrix). */
 export function expectedReleaseAssets(version) {
-  const prefix = `Markdown-Desktop-${version}`;
+  const prefix = `Deltos-Slate-${version}`;
   return {
     windowsSetup: `${prefix}-Windows-x64-setup.exe`,
     windowsMsi: `${prefix}-Windows-x64.msi`,

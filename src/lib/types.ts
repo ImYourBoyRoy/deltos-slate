@@ -109,6 +109,25 @@ export interface RenderedBlock {
   html: string;
 }
 
+/** What went into an exported bundle, and what stayed outside (`target (reason)`). */
+export interface BundleReport {
+  embedded: number;
+  skipped: string[];
+}
+
+/** Outcome of a change in the workspace; paths are workspace-relative. */
+export interface FileChange {
+  relativePath: string;
+  updated: string[];
+  notUpdated: string[];
+}
+
+/** A folder a cloud storage app keeps in sync on this computer. */
+export interface StorageLocation {
+  id: string;
+  label: string;
+}
+
 export interface FileNode {
   id: string;
   name: string;
@@ -137,6 +156,8 @@ export interface WorkspaceInfo {
   scanDepth: number;
   truncated: boolean;
   warnings: WorkspaceWarning[];
+  /** The phone's own documents, not a folder the user picked. */
+  library?: boolean;
 }
 
 export interface RecoveryInfo {

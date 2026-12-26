@@ -18,7 +18,9 @@ use walkdir::WalkDir;
 
 pub const DEFAULT_SCAN_DEPTH: usize = 3;
 pub const MAX_SCAN_DEPTH: usize = 12;
-pub const MAX_TREE_NODES: usize = 5000;
+pub const MAX_TREE_NODES: usize = 20_000;
+/// Documents the index, search and the library screen cover.
+pub const MAX_DOCUMENTS: usize = 50_000;
 /// Keep background indexing/search from reading arbitrarily large files into
 /// memory. Opening a document uses the same application import ceiling.
 pub const MAX_INDEX_FILE_BYTES: u64 = 30 * 1024 * 1024;
@@ -137,7 +139,7 @@ pub fn build_tree(
                         }
                         *count += 1;
                         children.push(child);
-                    } else if security::is_markdown(&path) {
+                    } else if security::is_document(&path) {
                         *count += 1;
                         children.push(build_tree(
                             root,
@@ -203,7 +205,7 @@ pub fn count_markdown_tree(node: &FileNode) -> usize {
 
 /// Bump when the index layout or tokenizer changes. The index is a derived
 /// cache, so a different version simply rebuilds it.
-pub const INDEX_SCHEMA_VERSION: i64 = 2;
+pub const INDEX_SCHEMA_VERSION: i64 = 3;
 
 /// Files modified this recently are re-read even when size and mtime match,
 /// because coarse filesystem timestamps can hide a same-size edit.
@@ -273,7 +275,7 @@ fn ensure_index_schema(connection: &Connection) -> Result<(), anyhow::Error> {
     let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version != 0 && version != INDEX_SCHEMA_VERSION {
         connection.execute_batch(
-            "DROP TABLE IF EXISTS markdown_fts; DROP TABLE IF EXISTS markdown_links; DROP TABLE IF EXISTS link_refs; DROP TABLE IF EXISTS files;",
+            "DROP TABLE IF EXISTS markdown_fts; DROP TABLE IF EXISTS markdown_links; DROP TABLE IF EXISTS link_refs; DROP TABLE IF EXISTS tags; DROP TABLE IF EXISTS files;",
         )?;
     }
     connection.execute_batch(&format!(
@@ -282,8 +284,12 @@ fn ensure_index_schema(connection: &Connection) -> Result<(), anyhow::Error> {
             path TEXT NOT NULL UNIQUE,
             mtime_ns INTEGER NOT NULL,
             size INTEGER NOT NULL,
-            hash TEXT NOT NULL
+            hash TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            excerpt TEXT NOT NULL DEFAULT ''
          );
+         CREATE TABLE IF NOT EXISTS tags(path TEXT NOT NULL, tag TEXT NOT NULL);
+         CREATE INDEX IF NOT EXISTS tags_path ON tags(path);
          CREATE VIRTUAL TABLE IF NOT EXISTS markdown_fts USING fts5(
             document_id UNINDEXED, path UNINDEXED, title, source,
             tokenize = 'unicode61 remove_diacritics 2'
@@ -445,6 +451,7 @@ pub fn index_workspace(
             "INSERT INTO markdown_fts(rowid, document_id, path, title, source) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![row_id, stable_id(&key), key, title, source],
         )?;
+        describe(&transaction, row_id, &key, &source)?;
         replace_link_refs(&transaction, &key, &source)?;
         changed_sources.push(path);
     }
@@ -491,6 +498,7 @@ fn remove_indexed_file(
 ) -> Result<(), anyhow::Error> {
     transaction.execute("DELETE FROM markdown_fts WHERE rowid = ?1", params![id])?;
     transaction.execute("DELETE FROM files WHERE id = ?1", params![id])?;
+    transaction.execute("DELETE FROM tags WHERE path = ?1", params![path])?;
     transaction.execute(
         "DELETE FROM link_refs WHERE source_path = ?1",
         params![path],
@@ -499,6 +507,27 @@ fn remove_indexed_file(
         "DELETE FROM markdown_links WHERE source_path = ?1",
         params![path],
     )?;
+    Ok(())
+}
+
+/// What the library screen shows of a document without opening it.
+fn describe(
+    transaction: &rusqlite::Transaction<'_>,
+    id: i64,
+    path: &str,
+    source: &str,
+) -> Result<(), anyhow::Error> {
+    let (title, excerpt) = crate::document_preview::summarize(source);
+    transaction
+        .prepare_cached("UPDATE files SET title = ?1, excerpt = ?2 WHERE id = ?3")?
+        .execute(params![title, excerpt, id])?;
+    transaction
+        .prepare_cached("DELETE FROM tags WHERE path = ?1")?
+        .execute(params![path])?;
+    let mut insert = transaction.prepare_cached("INSERT INTO tags(path, tag) VALUES (?1, ?2)")?;
+    for tag in crate::document_tags::tags(source) {
+        insert.execute(params![path, tag])?;
+    }
     Ok(())
 }
 
@@ -555,7 +584,7 @@ fn resolve_links_for_source(
     )?;
     for (line, url) in refs {
         if let Ok(target) = crate::asset_ops::resolve_local_reference(base, Some(root), &url)
-            && security::is_markdown(&target)
+            && security::is_document(&target)
         {
             insert.execute(params![source_path, target.to_string_lossy(), line, url])?;
         }
@@ -577,7 +606,7 @@ pub fn search_files(root: &Path, query: &str, max_depth: usize) -> Vec<SearchRes
     let results = bounded_markdown_walk(root, max_depth, &mut warnings)
         .into_iter()
         .filter_map(|path| {
-            if !security::is_markdown(&path) {
+            if !security::is_document(&path) {
                 return None;
             }
             let bytes = read_bounded_markdown(&path).ok()?;
@@ -611,11 +640,38 @@ pub fn search_files(root: &Path, query: &str, max_depth: usize) -> Vec<SearchRes
     results
 }
 
-fn bounded_markdown_walk(
+pub(crate) fn bounded_markdown_walk(
     root: &Path,
     max_depth: usize,
     warnings: &mut Vec<WorkspaceWarning>,
 ) -> Vec<PathBuf> {
+    walk_documents(root, max_depth, warnings)
+        .into_iter()
+        .map(walkdir::DirEntry::into_path)
+        .collect()
+}
+
+/// The same walk with each file's metadata, which the directory listing
+/// already holds on Windows.
+pub(crate) fn bounded_document_walk(
+    root: &Path,
+    max_depth: usize,
+    warnings: &mut Vec<WorkspaceWarning>,
+) -> Vec<(PathBuf, walkdir::Metadata)> {
+    walk_documents(root, max_depth, warnings)
+        .into_iter()
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            Some((entry.into_path(), metadata))
+        })
+        .collect()
+}
+
+fn walk_documents(
+    root: &Path,
+    max_depth: usize,
+    warnings: &mut Vec<WorkspaceWarning>,
+) -> Vec<walkdir::DirEntry> {
     let mut files = Vec::new();
     let walker = WalkDir::new(root)
         .max_depth(max_depth)
@@ -626,17 +682,17 @@ fn bounded_markdown_walk(
         // `build` or `dist`).
         .filter_entry(|entry| entry.depth() == 0 || !should_ignore(entry.path()));
     for entry in walker {
-        if files.len() >= MAX_TREE_NODES {
+        if files.len() >= MAX_DOCUMENTS {
             warnings.push(WorkspaceWarning {
                 path: root.to_string_lossy().into_owned(),
                 kind: "truncated".into(),
-                message: "Workspace indexing reached the 5000-file limit".into(),
+                message: format!("Only the first {MAX_DOCUMENTS} documents are covered"),
             });
             break;
         }
         match entry {
-            Ok(entry) if entry.file_type().is_file() && security::is_markdown(entry.path()) => {
-                files.push(entry.into_path())
+            Ok(entry) if entry.file_type().is_file() && security::is_document(entry.path()) => {
+                files.push(entry)
             }
             Ok(_) => {}
             Err(error) => {
@@ -655,7 +711,18 @@ fn bounded_markdown_walk(
     files
 }
 
-fn read_bounded_markdown(path: &Path) -> std::io::Result<Vec<u8>> {
+/// Read a document for indexing, search or link updates. A file that a sync
+/// client keeps online only is skipped: scanning must not download a drive.
+pub(crate) fn read_bounded_markdown(path: &Path) -> std::io::Result<Vec<u8>> {
+    if crate::cloud_folders::is_online_only(&fs::metadata(path)?) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "the file is stored online only",
+        ));
+    }
+    if crate::textpack::is_pack(path) {
+        return crate::textpack::read_text(path).map_err(std::io::Error::other);
+    }
     let file = fs::File::open(path)?;
     let length = file.metadata()?.len();
     if length > MAX_INDEX_FILE_BYTES {
@@ -1004,7 +1071,7 @@ mod tests {
         let name = index_file_name(&stable_id("C:/work"));
         assert!(!name.contains(':') && !name.contains('/') && !name.contains('\\'));
         assert!(
-            name.starts_with("id_") && name.ends_with(".v2.sqlite3"),
+            name.starts_with("id_") && name.ends_with(".v3.sqlite3"),
             "{name}"
         );
         assert_eq!(sanitize_file_component(""), "_");

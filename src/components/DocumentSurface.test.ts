@@ -8,7 +8,7 @@ import { reader } from '../lib/reader-state.svelte';
 import DocumentSurface from './DocumentSurface.svelte';
 
 const IMPORT_ID = '0123456789abcdef0123456789abcdef';
-const IMPORTED = `/data/data/com.markdownnative.desktop/files/imports/${IMPORT_ID}/Trip plan.md`;
+const IMPORTED = `/data/data/com.deltos.slate/files/imports/${IMPORT_ID}/Trip plan.md`;
 const FOLDER_FILE = '/storage/emulated/0/Documents/Journal/entry.md';
 
 function makeModel(overrides: Partial<DocumentSurfaceModel> = {}): DocumentSurfaceModel {
@@ -16,7 +16,7 @@ function makeModel(overrides: Partial<DocumentSurfaceModel> = {}): DocumentSurfa
   const model = {
     showWelcome: false,
     recentDocuments: [] as string[],
-    shortcuts: { open: 'Ctrl+O', quickOpen: 'Ctrl+P', commands: 'Ctrl+Shift+P' },
+    recentPreviews: [],
     find,
     editing: false,
     sourceViewVisible: false,
@@ -39,8 +39,8 @@ function makeModel(overrides: Partial<DocumentSurfaceModel> = {}): DocumentSurfa
 
 function makeActions() {
   const names = [
-    'openFile', 'openFolder', 'openRecent', 'retryPreview', 'copySource', 'exportHtml',
-    'revealCompatibilityIssues', 'toggleSource', 'toggleReaderFullscreen', 'findKeydown', 'findQuery',
+    'openFile', 'openFolder', 'openRecent', 'retryPreview', 'copySource', 'exportDocument', 'newDocument', 'openTour', 'openCloud', 'libraryName',
+    'revealCompatibilityIssues', 'toggleReaderFullscreen', 'findKeydown', 'findQuery',
     'findReplacement', 'findCaseSensitive', 'findMove', 'findClose', 'findReplace', 'findReplaceAll',
   ] as const;
   return Object.fromEntries(names.map((name) => [name, vi.fn()])) as unknown as DocumentSurfaceActions & Record<(typeof names)[number], ReturnType<typeof vi.fn>>;
@@ -50,67 +50,37 @@ const tab = { id: 'tab-1', title: 'Field notes', html: '', source: '', renderedS
 
 afterEach(() => { layout.kind = 'regular'; });
 
-describe('DocumentSurface welcome', () => {
-  it('keeps the desktop welcome with headline, both buttons and shortcut hints', () => {
+describe('DocumentSurface home', () => {
+  it('shows the home screen with nothing open, with folders and cloud storage only where there is a desktop', async () => {
     const actions = makeActions();
-    render(DocumentSurface, { props: { active: null, model: makeModel({ showWelcome: true, recentDocuments: [FOLDER_FILE] }), actions } });
-    expect(screen.getByText('Markdown Desktop')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Open file' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Open folder' })).toBeTruthy();
-    expect(screen.getByText('Quick open')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /entry\.md/ }).getAttribute('title')).toBe(FOLDER_FILE);
-  });
-
-  for (const kind of ['compact', 'short'] as const) {
-    it(`shows a minimal welcome on phones with one primary button (${kind})`, async () => {
-      layout.kind = kind;
-      const actions = makeActions();
-      render(DocumentSurface, { props: { active: null, model: makeModel({ showWelcome: true, recentDocuments: [IMPORTED, FOLDER_FILE] }), actions } });
-      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Markdown');
-      expect(screen.queryByRole('button', { name: /workspace/i })).toBeNull();
-      expect(screen.queryByText('Markdown Desktop')).toBeNull();
-      expect(screen.queryByText(/Quick open/)).toBeNull();
-      expect(document.querySelector('.welcome-copy')).toBeNull();
-      await fireEvent.click(screen.getByRole('button', { name: 'Open file' }));
-      expect(actions.openFile).toHaveBeenCalledOnce();
-      // Recents: name + short detail, never the path.
-      expect(screen.getByText('Trip plan')).toBeTruthy();
-      expect(screen.getByText('Imported copy')).toBeTruthy();
-      expect(screen.getByText('entry')).toBeTruthy();
-      expect(screen.getByText('Journal')).toBeTruthy();
-      expect(document.body.textContent).not.toContain('/data/data');
-      expect(document.body.textContent).not.toContain('emulated');
-      expect(document.querySelector('.welcome-recent-list button[title]')).toBeNull();
-      await fireEvent.click(screen.getByRole('button', { name: /Journal/ }));
-      expect(actions.openRecent).toHaveBeenCalledWith(FOLDER_FILE);
-    });
-  }
-
-  it('shows an empty state without recent documents on phones', () => {
+    const view = render(DocumentSurface, { props: { active: null, model: makeModel({ showWelcome: true, recentDocuments: [FOLDER_FILE] }), actions } });
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Deltos Slate');
+    for (const [name, action] of [['New document', 'newDocument'], ['Open file', 'openFile'], ['Open folder', 'openFolder'], ['Open from cloud storage', 'openCloud']] as const) {
+      await fireEvent.click(screen.getByRole('button', { name }));
+      expect(actions[action], name).toHaveBeenCalledOnce();
+    }
+    view.unmount();
     layout.kind = 'compact';
-    render(DocumentSurface, { props: { active: null, model: makeModel({ showWelcome: true }), actions: makeActions() } });
-    expect(screen.getByText('Files you open show up here.')).toBeTruthy();
-    expect(document.querySelector('.welcome-recent')).toBeNull();
+    render(DocumentSurface, { props: { active: null, model: makeModel({ showWelcome: true, recentDocuments: [IMPORTED] }), actions } });
+    expect(screen.queryByRole('button', { name: /folder|cloud/ })).toBeNull();
+    expect(document.body.textContent).not.toContain('/data/data');
   });
 });
 
 describe('DocumentSurface chrome', () => {
-  it('renders the desktop header as a title, one quiet status and one document menu', async () => {
+  it('renders the desktop header as a title and one document menu', async () => {
     const actions = makeActions();
     const { container } = render(DocumentSurface, { props: { active: tab, model: makeModel({ renderedViewVisible: true, editing: true }), actions } });
     expect(screen.queryByText('MARKDOWN DOCUMENT')).toBeNull();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Field notes');
     // No chip row and no refresh strip: the commands live in the menu.
-    for (const name of ['Copy source', 'Export HTML', 'Focus reader', 'Show source', 'Refresh preview']) {
+    for (const name of ['Copy as Markdown', 'Export…', 'Full screen', 'Refresh page']) {
       expect(screen.queryByRole('button', { name }), name).toBeNull();
       expect(screen.queryByRole('menuitem', { name }), name).toBeNull();
     }
     expect(container.querySelector('.preview-retry')).toBeNull();
-    // The compatibility status is one quiet button: dot + label, with a text name.
-    const status = screen.getByRole('button', { name: 'GitHub README · No advisories' });
-    expect(status.querySelector('.compatibility-indicator-dot')).toBeTruthy();
-    await fireEvent.click(status);
-    expect(actions.revealCompatibilityIssues).toHaveBeenCalledOnce();
+    // Nothing is said about compatibility while there is nothing wrong.
+    expect(container.querySelector('.compatibility-indicator')).toBeNull();
 
     const trigger = screen.getByRole('button', { name: 'Document actions' });
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
@@ -118,24 +88,34 @@ describe('DocumentSurface chrome', () => {
     await fireEvent.click(trigger);
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.replace(/\s+/g, ' ').trim()))
-      .toEqual(['Copy source', 'Export HTML', 'Focus readerF11', 'Show source', 'Refresh preview', 'Compatibility report']);
+      .toEqual(['Copy as Markdown', 'Export…', 'Full screenF11', 'Refresh page', 'Check for GitHub']);
 
-    await fireEvent.click(screen.getByRole('menuitem', { name: 'Copy source' }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Copy as Markdown' }));
     expect(actions.copySource).toHaveBeenCalledOnce();
     expect(screen.queryByRole('menu')).toBeNull();
 
-    for (const [name, action] of [['Export HTML', 'exportHtml'], ['Focus reader', 'toggleReaderFullscreen'], ['Show source', 'toggleSource'], ['Refresh preview', 'retryPreview'], ['Compatibility report', 'revealCompatibilityIssues']] as const) {
+    for (const [name, action] of [['Export…', 'exportDocument'], ['Full screen', 'toggleReaderFullscreen'], ['Refresh page', 'retryPreview'], ['Check for GitHub', 'revealCompatibilityIssues']] as const) {
       await fireEvent.click(screen.getByRole('button', { name: 'Document actions' }));
       await fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${name}`) }));
       expect(actions[action], name).toHaveBeenCalled();
     }
   });
 
-  it('offers Show source only while editing and a read-only refresh only with a rendered view', async () => {
-    render(DocumentSurface, { props: { active: tab, model: makeModel({ renderedViewVisible: false, editing: false }), actions: makeActions() } });
+  it('offers Refresh only with a page showing, and earlier versions only for a document on disk', async () => {
+    const showVersions = vi.fn();
+    render(DocumentSurface, { props: { active: tab, model: makeModel(), actions: { ...makeActions(), showVersions } } });
     await fireEvent.click(screen.getByRole('button', { name: 'Document actions' }));
     const labels = screen.getAllByRole('menuitem').map((item) => item.textContent?.replace(/\s+/g, ' ').trim());
-    expect(labels).toEqual(['Copy source', 'Export HTML', 'Focus readerF11', 'Compatibility report']);
+    expect(labels).toEqual(['Copy as Markdown', 'Export…', 'Earlier versions…', 'Full screenF11', 'Check for GitHub']);
+    await fireEvent.click(screen.getByRole('menuitem', { name: /Earlier versions/ }));
+    expect(showVersions).toHaveBeenCalledOnce();
+  });
+
+  it('says so when a document has a problem on GitHub', async () => {
+    const actions = makeActions();
+    render(DocumentSurface, { props: { active: tab, model: makeModel({ compatibilitySummary: { label: '2 issues', detail: 'detail', errors: 0, warnings: 2, info: 0 } }), actions } });
+    await fireEvent.click(screen.getByRole('button', { name: '2 issues' }));
+    expect(actions.revealCompatibilityIssues).toHaveBeenCalledOnce();
   });
 
   it('supports the menu keyboard contract: arrows, Escape returns focus, outside press closes', async () => {
@@ -176,7 +156,7 @@ describe('DocumentSurface chrome', () => {
     render(DocumentSurface, { props: { active: tab, model: makeModel({ renderedViewVisible: true }), actions: makeActions() } });
     expect(screen.queryByText('MARKDOWN DOCUMENT')).toBeNull();
     expect(document.querySelector('.document-header, .header-actions')).toBeNull();
-    for (const name of ['Copy source', 'Export HTML', 'Focus reader', 'Refresh preview']) {
+    for (const name of ['Copy source', 'Export…', 'Focus reader', 'Refresh preview']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
     // Nothing to report: no compatibility row either.
@@ -188,9 +168,16 @@ describe('DocumentSurface chrome', () => {
     layout.kind = 'short';
     const actions = makeActions();
     const compatibilitySummary = { label: 'GitHub README · 2 advisories', detail: 'detail', errors: 0, warnings: 2, info: 0 };
-    render(DocumentSurface, { props: { active: tab, model: makeModel({ compatibilitySummary }), actions } });
+    render(DocumentSurface, { props: { active: { ...tab, meta: { ...tab.meta, fileName: 'README.md' } }, model: makeModel({ compatibilitySummary }), actions } });
     await fireEvent.click(screen.getByRole('button', { name: 'GitHub README · 2 advisories' }));
     expect(actions.revealCompatibilityIssues).toHaveBeenCalledOnce();
+  });
+
+  it('does not call a private note a GitHub README on phones', () => {
+    layout.kind = 'compact';
+    const compatibilitySummary = { label: 'GitHub README · 2 advisories', detail: 'detail', errors: 0, warnings: 2, info: 0 };
+    render(DocumentSurface, { props: { active: { ...tab, meta: { ...tab.meta, fileName: 'Garden plan.md' } }, model: makeModel({ compatibilitySummary }), actions: makeActions() } });
+    expect(screen.queryByRole('button', { name: /GitHub README/ })).toBeNull();
   });
 
   it('keeps the preview error banner with its retry on phones', async () => {

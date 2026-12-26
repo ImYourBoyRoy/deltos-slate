@@ -215,7 +215,22 @@ export function buildSourceSelectionIndexAsync(
   return runStepsSliced(buildSourceSelectionIndexSteps(source, sourceMap, expectedSourceHash), pace, isCurrent);
 }
 
+/** The shell and the rendered pane both need the index of a revision; the second one reuses the first's. */
+const builtIndexes = new WeakMap<SourceMap, { source: string; sourceHash: string; index: SourceSelectionIndex }>();
+
 export function* buildSourceSelectionIndexSteps(
+  source: string,
+  sourceMap: SourceMap,
+  expectedSourceHash: string,
+): Steps<SourceSelectionIndex> {
+  const kept = builtIndexes.get(sourceMap);
+  if (kept && kept.source === source && kept.sourceHash === expectedSourceHash) return kept.index;
+  const index = yield* computeSourceSelectionIndexSteps(source, sourceMap, expectedSourceHash);
+  builtIndexes.set(sourceMap, { source, sourceHash: expectedSourceHash, index });
+  return index;
+}
+
+function* computeSourceSelectionIndexSteps(
   source: string,
   sourceMap: SourceMap,
   expectedSourceHash: string,

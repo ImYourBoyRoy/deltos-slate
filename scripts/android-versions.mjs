@@ -18,7 +18,7 @@
  *
  * Update the table when a newer stable release ships (stable only; no alpha,
  * beta or RC). Last reviewed against Google Maven, Maven Central and
- * services.gradle.org on 2026-12-19.
+ * services.gradle.org on 2026-12-25.
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,8 @@ export const ANDROID_VERSIONS = {
   material: '1.14.0',
   lifecycleProcess: '2.11.1',
   coreSplashscreen: '1.2.0',
+  work: '2.12.0',
+  playServicesAuth: '22.0.0',
   testJunit: '1.3.0',
   espresso: '3.7.0',
   java: '17',
@@ -66,10 +68,26 @@ const edits = [
   ]],
 ];
 
-const OPEN_WITH_BEGIN = '<!-- markdown-desktop-open-with:begin (managed by scripts/android-versions.mjs; do not edit) -->';
-const OPEN_WITH_END = '<!-- markdown-desktop-open-with:end -->';
-const MARKDOWN_MIME_TYPES = ['text/markdown', 'text/x-markdown', 'text/plain'];
-const MARKDOWN_EXTENSIONS = ['md', 'markdown', 'mdown', 'mkdown'];
+const OPEN_WITH_BEGIN = '<!-- deltos-slate-open-with:begin (managed by scripts/android-versions.mjs; do not edit) -->';
+const OPEN_WITH_END = '<!-- deltos-slate-open-with:end -->';
+const MARKDOWN_MIME_TYPES = ['application/vnd.deltos.slate+zip', 'text/markdown', 'text/x-markdown', 'text/plain'];
+const MARKDOWN_EXTENSIONS = ['md', 'markdown', 'mdown', 'mkdown', 'slate', 'textpack'];
+/** Files of other apps that open by being converted; the app shows them and never changes them. */
+const CONVERTED_MIME_TYPES = [
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.ms-excel',
+  'application/vnd.oasis.opendocument.text',
+  'application/vnd.oasis.opendocument.spreadsheet',
+  'application/vnd.oasis.opendocument.presentation',
+  'text/csv',
+  'text/comma-separated-values',
+  'text/tab-separated-values',
+];
+const CONVERTED_EXTENSIONS = ['docx', 'xlsx', 'xls', 'pptx', 'odt', 'ods', 'odp', 'csv', 'tsv'];
+/** Shared to the app only: opening web pages belongs to the browser. */
+const SHARED_MIME_TYPES = ['text/html', 'application/vnd.google-apps.document', 'application/vnd.google-apps.spreadsheet', 'application/vnd.google-apps.presentation'];
 
 /**
  * Simple-glob path patterns (Android's matcher has no alternation, and `.*\.md`
@@ -78,7 +96,7 @@ const MARKDOWN_EXTENSIONS = ['md', 'markdown', 'mdown', 'mkdown'];
  */
 function extensionPatterns() {
   const patterns = [];
-  for (const extension of MARKDOWN_EXTENSIONS) {
+  for (const extension of [...MARKDOWN_EXTENSIONS, ...CONVERTED_EXTENSIONS]) {
     for (let dots = 0; dots <= 3; dots += 1) {
       patterns.push(`.*${'\\\\..*'.repeat(dots)}\\\\.${extension}`);
     }
@@ -87,13 +105,15 @@ function extensionPatterns() {
 }
 
 /**
- * The intent filters that make the app a handler for Markdown documents:
+ * The intent filters that make the app a handler for Markdown documents, and a
+ * viewer (never an editor: there is no EDIT action) for the files it converts:
  * VIEW by MIME type, VIEW by file extension (providers that report a generic
  * type), and SEND / SEND_MULTIPLE for the share sheet. Only `content:` URIs are
  * accepted; Rust never reads a `file:` URI from another app.
  */
 export function openWithFilters() {
-  const mimes = MARKDOWN_MIME_TYPES.map((type) => `                <data android:mimeType="${type}" />`).join('\n');
+  const data = (types) => types.map((type) => `                <data android:mimeType="${type}" />`).join('\n');
+  const mimes = data([...MARKDOWN_MIME_TYPES, ...CONVERTED_MIME_TYPES]);
   const patterns = extensionPatterns().map((pattern) => `                <data android:pathPattern="${pattern}" />`).join('\n');
   return [
     OPEN_WITH_BEGIN,
@@ -116,7 +136,9 @@ export function openWithFilters() {
     '                <action android:name="android.intent.action.SEND_MULTIPLE" />',
     '                <category android:name="android.intent.category.DEFAULT" />',
     mimes,
+    data(SHARED_MIME_TYPES),
     '            </intent-filter>',
+    '            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />',
     `            ${OPEN_WITH_END}`,
   ].join('\n');
 }
@@ -124,9 +146,9 @@ export function openWithFilters() {
 /** Insert (or replace) the managed intent-filter block inside `<activity>`. Pure and idempotent. */
 export function patchManifest(xml) {
   const block = openWithFilters();
-  const managed = /<!-- markdown-desktop-open-with:begin[\s\S]*?markdown-desktop-open-with:end -->/;
+  const managed = /<!-- deltos-slate-open-with:begin[\s\S]*?deltos-slate-open-with:end -->/;
   if (managed.test(xml)) return xml.replace(managed, () => block.trimStart());
-  if (xml.includes('markdown-desktop-open-with:begin')) {
+  if (xml.includes('deltos-slate-open-with:begin')) {
     throw new Error('AndroidManifest.xml: unterminated open-with block');
   }
   const close = xml.indexOf('</activity>');
@@ -135,6 +157,22 @@ export function patchManifest(xml) {
   }
   const indent = '            ';
   return `${xml.slice(0, close).trimEnd()}\n${indent}${block.trimStart()}\n        ${xml.slice(close)}`;
+}
+
+/** Permissions the app's own Kotlin code needs besides INTERNET. */
+const PERMISSIONS = [
+  // Tells mobile data from Wi-Fi (SecretVaultPlugin.kt); granted without asking.
+  'android.permission.ACCESS_NETWORK_STATE',
+  // Android 17 and later: asked for when a person connects to a server at home.
+  'android.permission.ACCESS_LOCAL_NETWORK',
+];
+
+export function ensurePermissions(xml) {
+  return PERMISSIONS.filter((name) => !xml.includes(`android:name="${name}"`)).reduce((text, name) => {
+    const at = text.indexOf('<application');
+    if (at === -1) throw new Error('AndroidManifest.xml: template changed, no <application> to patch');
+    return `${text.slice(0, at)}<uses-permission android:name="${name}" />\n    ${text.slice(at)}`;
+  }, xml);
 }
 
 /**
@@ -158,8 +196,8 @@ function installKotlinSource(root, name, changed) {
   }
 }
 
-const THEME_BEGIN = '<!-- markdown-desktop-window:begin (managed by scripts/android-versions.mjs; do not edit) -->';
-const THEME_END = '<!-- markdown-desktop-window:end -->';
+const THEME_BEGIN = '<!-- deltos-slate-window:begin (managed by scripts/android-versions.mjs; do not edit) -->';
+const THEME_END = '<!-- deltos-slate-window:end -->';
 /** App background colours (src/styles/app-shell.css --app-bg), painted before the webview. */
 export const WINDOW_BACKGROUNDS = { light: '#FFF2EFE8', dark: '#FF111214' };
 
@@ -175,27 +213,45 @@ export function patchTheme(xml, color) {
     `        <item name="android:colorBackground">${color}</item>`,
     `        ${THEME_END}`,
   ].join('\n');
-  const managed = /<!-- markdown-desktop-window:begin[\s\S]*?markdown-desktop-window:end -->/;
+  const managed = /<!-- deltos-slate-window:begin[\s\S]*?deltos-slate-window:end -->/;
   if (managed.test(xml)) return xml.replace(managed, () => block);
-  if (xml.includes('markdown-desktop-window:begin')) throw new Error('themes.xml: unterminated window block');
+  if (xml.includes('deltos-slate-window:begin')) throw new Error('themes.xml: unterminated window block');
   const placeholder = /<!-- Customize your theme here\. -->/;
   if (!placeholder.test(xml)) throw new Error('themes.xml: template changed, no placeholder to patch');
   return xml.replace(placeholder, () => block);
 }
 
-/** Add (or re-pin) the splash-screen dependency after the lifecycle one. Pure and idempotent. */
-export function ensureSplashDependency(gradle) {
-  const line = `implementation("androidx.core:core-splashscreen:${ANDROID_VERSIONS.coreSplashscreen}")`;
-  if (/androidx\.core:core-splashscreen:[\d.]+/.test(gradle)) {
-    return gradle.replace(/implementation\("androidx\.core:core-splashscreen:[\d.]+"\)/, line);
-  }
-  const anchor = /^([ \t]*)implementation\("androidx\.lifecycle:lifecycle-process:[\d.]+"\)/m;
-  if (!anchor.test(gradle)) throw new Error('app/build.gradle.kts: template changed, no dependency anchor for core-splashscreen');
-  return gradle.replace(anchor, (match, indent) => `${match}\n${indent}${line}`);
+/** Libraries the app's own Kotlin code needs, in the order they are listed. */
+const DEPENDENCIES = [
+  ['androidx.core:core-splashscreen', ANDROID_VERSIONS.coreSplashscreen],
+  // Backups while the app is closed (BackupWorker.kt).
+  ['androidx.work:work-runtime', ANDROID_VERSIONS.work],
+  // Signing in to Google Drive (GoogleAccessPlugin.kt).
+  ['com.google.android.gms:play-services-auth', ANDROID_VERSIONS.playServicesAuth],
+];
+
+/** Add (or re-pin) our dependencies after the lifecycle one. Pure and idempotent. */
+export function ensureDependencies(gradle) {
+  let previous = 'androidx.lifecycle:lifecycle-process';
+  return DEPENDENCIES.reduce((text, [name, version]) => {
+    const line = `implementation("${name}:${version}")`;
+    const pattern = (of) => new RegExp(`^([ \\t]*)implementation\\("${of.replaceAll('.', '\\.')}:[\\d.]+"\\)`, 'm');
+    const after = pattern(previous);
+    previous = name;
+    if (pattern(name).test(text)) return text.replace(pattern(name), (_, indent) => `${indent}${line}`);
+    if (!after.test(text)) throw new Error(`app/build.gradle.kts: template changed, no dependency anchor for ${name}`);
+    return text.replace(after, (match, indent) => `${match}\n${indent}${line}`);
+  }, gradle);
 }
 
 const BACK_ATTRIBUTE = 'android:enableOnBackInvokedCallback="true"';
-const STARTING_THEME = '@style/Theme.markdown_desktop.Starting';
+/** The phone's backup holds the person's documents and nothing else (res/xml). */
+const BACKUP_ATTRIBUTES = [
+  'android:allowBackup="true"',
+  'android:fullBackupContent="@xml/backup_rules"',
+  'android:dataExtractionRules="@xml/data_extraction_rules"',
+];
+const STARTING_THEME = '@style/Theme.deltos_slate.Starting';
 
 /**
  * Manifest attributes this app owns: predictive back (the Back gesture shows the
@@ -213,6 +269,12 @@ export function patchManifestAttributes(xml) {
     next = next.replace(application[0], () => tag);
   } else if (!application[0].includes(BACK_ATTRIBUTE)) {
     throw new Error('AndroidManifest.xml: enableOnBackInvokedCallback must be "true"');
+  }
+  for (const attribute of BACKUP_ATTRIBUTES) {
+    const tag = /<application\b[^>]*>/.exec(next)[0];
+    const name = attribute.slice(0, attribute.indexOf('='));
+    if (!tag.includes(`${name}=`)) next = next.replace(tag, () => tag.replace(/\s*>$/, `\n        ${attribute}>`));
+    else if (!tag.includes(attribute)) throw new Error(`AndroidManifest.xml: ${name} must be ${attribute.slice(name.length + 1)}`);
   }
   const currentActivity = /<activity\b[^>]*>/.exec(next)[0];
   if (/android:theme="/.test(currentActivity)) {
@@ -255,17 +317,17 @@ const argb = (hex) => `#FF${hex.slice(1)}`;
 /** `values/splash.xml`: the starting theme (icon on the theme background) plus one variant per palette entry. */
 export function splashStyles() {
   const variants = SPLASH_PALETTE.map(
-    ([id, hex]) => `    <style name="Theme.markdown_desktop.Starting.${id}">\n        <item name="windowSplashScreenBackground">${argb(hex)}</item>\n    </style>`,
+    ([id, hex]) => `    <style name="Theme.deltos_slate.Starting.${id}">\n        <item name="windowSplashScreenBackground">${argb(hex)}</item>\n    </style>`,
   ).join('\n');
   return `<?xml version="1.0" encoding="utf-8"?>
 <!-- Generated by scripts/android-versions.mjs; do not edit. -->
 <resources>
     <color name="splash_background">${WINDOW_BACKGROUNDS.light}</color>
     <!-- One splash on every API level (androidx core-splashscreen): the app icon on the theme background. -->
-    <style name="Theme.markdown_desktop.Starting" parent="Theme.SplashScreen">
+    <style name="Theme.deltos_slate.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splash_background</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_icon</item>
-        <item name="postSplashScreenTheme">@style/Theme.markdown_desktop</item>
+        <item name="postSplashScreenTheme">@style/Theme.deltos_slate</item>
     </style>
 ${variants}
 </resources>
@@ -321,14 +383,14 @@ export function applyAndroidVersions(root = project) {
   }
   const gradleFile = new URL('app/build.gradle.kts', root);
   const gradleBefore = readFileSync(gradleFile, 'utf8');
-  const gradleAfter = ensureSplashDependency(gradleBefore);
+  const gradleAfter = ensureDependencies(gradleBefore);
   if (gradleAfter !== gradleBefore) {
     writeFileSync(gradleFile, gradleAfter);
     changed.push('app/build.gradle.kts');
   }
   const manifest = new URL('app/src/main/AndroidManifest.xml', root);
   const manifestBefore = readFileSync(manifest, 'utf8');
-  const manifestAfter = patchManifestAttributes(patchManifest(manifestBefore));
+  const manifestAfter = ensurePermissions(patchManifestAttributes(patchManifest(manifestBefore)));
   if (manifestAfter !== manifestBefore) {
     writeFileSync(manifest, manifestAfter);
     changed.push('app/src/main/AndroidManifest.xml');
@@ -348,6 +410,10 @@ export function applyAndroidVersions(root = project) {
   installResources(root, changed);
   installKotlinSource(root, 'FileIntentPlugin.kt', changed);
   installKotlinSource(root, 'SystemChromePlugin.kt', changed);
+  installKotlinSource(root, 'SecretVault.kt', changed);
+  installKotlinSource(root, 'SecretVaultPlugin.kt', changed);
+  installKotlinSource(root, 'GoogleAccessPlugin.kt', changed);
+  installKotlinSource(root, 'BackupWorker.kt', changed);
   installKotlinSource(root, 'MainActivity.kt', changed);
   return changed;
 }

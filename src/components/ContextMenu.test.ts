@@ -53,8 +53,8 @@ describe('block-aware context menu', () => {
     expect(screen.getByRole('menuitem', { name: 'Copy rendered text' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Open file' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'About Markdown Desktop' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Edit in source' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'About Deltos Slate' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Edit in Raw' })).toBeTruthy();
   });
 
   it('exposes fence language/code actions and keeps reveal available', () => {
@@ -70,7 +70,7 @@ describe('block-aware context menu', () => {
     expect(screen.getByRole('menuitem', { name: 'Edit language in Block ribbon' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Copy code' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Delete code block' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Edit in source' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Edit in Raw' })).toBeTruthy();
   });
 
   it('offers safe duplicate and delete actions for ordinary mapped blocks', () => {
@@ -100,7 +100,7 @@ describe('block-aware context menu', () => {
 
     expect(screen.getByRole('menuitem', { name: 'Open link' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Copy link URL' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Edit in source' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Edit in Raw' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy();
   });
 });

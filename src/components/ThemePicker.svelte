@@ -53,8 +53,8 @@
             onkeydown={(event) => onKeydown(event, index)}>
             {#if theme.id === 'system'}
               <span class="theme-swatch theme-swatch-system" aria-hidden="true">
-                <span class="swatch-half" data-theme-preview="paper">{@render mock()}</span>
-                <span class="swatch-half swatch-half-dark" data-theme-preview="ink">{@render mock()}</span>
+                <span class="swatch-half" data-theme-preview="mist">{@render mock()}</span>
+                <span class="swatch-half swatch-half-dark" data-theme-preview="slate">{@render mock()}</span>
               </span>
             {:else}
               <span class="theme-swatch" data-theme-preview={theme.id} aria-hidden="true">{@render mock()}</span>

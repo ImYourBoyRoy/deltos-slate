@@ -35,6 +35,20 @@ describe('BackGuard', () => {
     expect(guard.entryPushed).toBe(true);
   });
 
+  it('closes one layer when Android reports Back itself, and none when nothing is open', () => {
+    const { host, flush } = fakeHost();
+    const guard = new BackGuard(host, closeTop, () => open);
+    guard.press();
+    expect(closeTop).not.toHaveBeenCalled();
+    open = true;
+    guard.sync(true);
+    guard.press();
+    expect(closeTop).toHaveBeenCalledTimes(1);
+    guard.sync(false);
+    flush();
+    expect(host.history.back).toHaveBeenCalledTimes(1);
+  });
+
   it('closes the top overlay when Back pops the entry', () => {
     const { host, pop, flush } = fakeHost();
     const guard = new BackGuard(host, closeTop, () => open);
@@ -90,6 +104,21 @@ describe('BackGuard', () => {
     flush();
     expect(host.history.back).toHaveBeenCalledTimes(1);
     pop();
+    expect(closeTop).not.toHaveBeenCalled();
+  });
+
+  it('never steps out of the page when an overlay opens while the last one is still going back', () => {
+    const { host, pop, flush } = fakeHost();
+    const guard = new BackGuard(host, closeTop, () => open);
+    guard.sync(true);
+    guard.sync(false);
+    flush();
+    expect(host.history.back).toHaveBeenCalledTimes(1);
+    guard.sync(true);
+    expect(host.history.pushState).toHaveBeenCalledTimes(1);
+    pop();
+    expect(host.history.pushState).toHaveBeenCalledTimes(2);
+    expect(guard.entryPushed).toBe(true);
     expect(closeTop).not.toHaveBeenCalled();
   });
 

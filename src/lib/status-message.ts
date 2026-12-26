@@ -19,11 +19,11 @@ export interface ToastInfo {
 }
 
 /** State echoes rather than news: they never earn a snackbar or a toast. */
-export const STATUS_CHATTER = /^(Ready|Editing Markdown…|Rendered from the current source|Visual editing enabled|Reading view restored|Selected the block in the Markdown source editor|Selected containing Markdown block)$/;
+export const STATUS_CHATTER = /^Ready$/;
 
 const ERROR = /\b(could not|couldn[’']t|can[’']?t|cannot|unable|failed|failure|error|unavailable|no longer|not found|rejected|denied|invalid|missing|moved or deleted)\b/i;
-const WARNING = /\b(unsaved|changed on disk|stale|protected|paused|wait|finish|refresh|cancelled|not supported|skipped|truncated|too large|unsafe)\b/i;
-const SUCCESS = /^(saved|inserted|applied|copied|opened|restored|created|exported|installed|cleared|removed|moved|deleted|updated|reloaded|replaced|unlinked|kept|image saved|asset revealed|workspace index ready|rich clipboard|html imported)\b/i;
+const WARNING = /\b(unsaved|not saved|changed on disk|changed by another app|stale|protected|paused|wait|finish|refresh|cancelled|not supported|skipped|truncated|too large|unsafe|on this device only)\b/i;
+const SUCCESS = /^(saved|inserted|applied|copied|opened|restored|created|exported|installed|cleared|removed|moved|deleted|pasted|updated|reloaded|replaced|unlinked|kept|image saved|asset revealed|search is ready|web page imported|word document imported)\b/i;
 
 export function isStatusChatter(message: string): boolean {
   return STATUS_CHATTER.test(message.trim());

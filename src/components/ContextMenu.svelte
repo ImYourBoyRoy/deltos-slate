@@ -11,6 +11,7 @@
     contextSpan,
     contextTarget = null,
     hasActiveDocument,
+    sheet = false,
     onKeydown,
     onCopyContextContent,
     onCopyContextMarkdown,
@@ -39,6 +40,8 @@
     contextSpan: MappedSpan | null | undefined;
     contextTarget?: { kind: 'link' | 'image'; target: string; mapId: string } | null;
     hasActiveDocument: boolean;
+    /** A phone's long press on a link or picture: a short bottom sheet. */
+    sheet?: boolean;
     onKeydown: (event: KeyboardEvent) => void;
     onCopyContextContent: () => void;
     onCopyContextMarkdown: () => void;
@@ -65,8 +68,15 @@
   } = $props();
 </script>
 
-{#if contextMenu}
-  <div class="context-menu" role="menu" tabindex="-1" aria-label="Markdown Desktop actions" style={`left: ${contextMenu.x}px; top: ${contextMenu.y}px`} onpointerdown={(event) => event.stopPropagation()} oncontextmenu={(event) => event.stopPropagation()} onkeydown={onKeydown}>
+{#if contextMenu && sheet && contextTarget}
+  <div class="file-menu-scrim" aria-hidden="true"></div>
+  <div class="context-menu file-menu" role="menu" tabindex="-1" aria-label={contextTarget.kind === 'link' ? 'Link actions' : 'Picture actions'} onpointerdown={(event) => event.stopPropagation()} oncontextmenu={(event) => { event.preventDefault(); event.stopPropagation(); }} onkeydown={onKeydown}>
+    <div class="file-menu-title" aria-hidden="true">{contextTarget.target}</div>
+    <button id="context-menu-first-item" type="button" role="menuitem" onclick={onOpenLink}>{contextTarget.kind === 'link' ? 'Open link' : 'Open picture'}</button>
+    <button type="button" role="menuitem" onclick={() => onCopyContextValue(contextTarget.target, contextTarget.kind === 'link' ? 'the link' : 'the picture address')}>{contextTarget.kind === 'link' ? 'Copy link' : 'Copy picture address'}</button>
+  </div>
+{:else if contextMenu}
+  <div class="context-menu" role="menu" tabindex="-1" aria-label="Deltos Slate actions" style={`left: ${contextMenu.x}px; top: ${contextMenu.y}px`} onpointerdown={(event) => event.stopPropagation()} oncontextmenu={(event) => event.stopPropagation()} onkeydown={onKeydown}>
     {#if contextSpan}
       <div class="context-menu-label">{spanLabel(contextSpan.kind)}</div>
       <button id="context-menu-first-item" type="button" role="menuitem" onclick={onCopyContextMarkdown}>Copy Markdown</button>
@@ -115,7 +125,7 @@
         <button type="button" role="menuitem" onclick={onOpenLink}>Open image URL</button>
         <button type="button" role="menuitem" onclick={() => onCopyContextValue(contextTarget.target, 'the image URL')}>Copy image URL</button>
       {/if}
-      <button type="button" role="menuitem" onclick={onRevealSource}>Edit in source</button>
+      <button type="button" role="menuitem" onclick={onRevealSource}>Edit in Raw</button>
       <div class="context-menu-divider" role="separator"></div>
       <button type="button" role="menuitem" onclick={onOpenFile}>Open file</button>
       <button type="button" role="menuitem" onclick={onOpenFolder}>Open folder</button>
@@ -124,7 +134,7 @@
         <button type="button" role="menuitem" onclick={onSourceView}>Raw view</button>
       {/if}
       <button type="button" role="menuitem" onclick={onOpenSettings}>Settings</button>
-      <button type="button" role="menuitem" onclick={onOpenAbout}>About Markdown Desktop</button>
+      <button type="button" role="menuitem" onclick={onOpenAbout}>About Deltos Slate</button>
     {:else}
       <button id="context-menu-first-item" type="button" role="menuitem" onclick={onCopyContextContent}>Copy {hasActiveDocument ? 'source or selection' : 'selection'}</button>
       <button type="button" role="menuitem" onclick={onOpenFile}>Open file</button>
@@ -134,7 +144,7 @@
         <button type="button" role="menuitem" onclick={onSourceView}>Raw view</button>
       {/if}
       <button type="button" role="menuitem" onclick={onOpenSettings}>Settings</button>
-      <button type="button" role="menuitem" onclick={onOpenAbout}>About Markdown Desktop</button>
+      <button type="button" role="menuitem" onclick={onOpenAbout}>About Deltos Slate</button>
     {/if}
   </div>
 {/if}

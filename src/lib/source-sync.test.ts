@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applySourceDocumentChanges, sourceDocumentChange, sourceDocumentChangeFromRange } from './source-sync';
+import { applySourceDocumentChanges, sourceDocumentChange } from './source-sync';
 
 describe('source document range synchronization', () => {
   it('replaces only the edited span instead of the whole document', () => {
@@ -24,19 +24,6 @@ describe('source document range synchronization', () => {
       from: 9,
       to: 9,
       insert: 'x',
-    });
-  });
-
-  it('uses an explicit visual-draft range when the splice still matches', () => {
-    expect(sourceDocumentChangeFromRange(
-      '# Title\n\nBody',
-      '# Title\n\nBody typed',
-      { from: 9, to: 13 },
-      'Body typed',
-    )).toEqual({
-      from: 9,
-      to: 13,
-      insert: 'Body typed',
     });
   });
 

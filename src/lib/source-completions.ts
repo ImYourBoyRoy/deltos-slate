@@ -1,4 +1,5 @@
 import { filterSlashCommands, sourceTextIsInsideFence, type SlashCommand } from './slash';
+import { collectTocHeadings } from './toc';
 import type { MarkdownProfile } from './types';
 
 export type SourceCompletionKind = 'slash' | 'heading' | 'reference' | 'path' | 'fence-language' | 'html-tag' | 'html-attribute' | 'snippet' | 'word';
@@ -25,11 +26,12 @@ const FENCE_LANGUAGES = [
   'bash', 'c', 'cpp', 'css', 'diff', 'dockerfile', 'go', 'graphql', 'html', 'ini',
   'java', 'javascript', 'json', 'jsx', 'kotlin', 'markdown', 'powershell', 'python',
   'rust', 'shell', 'sql', 'swift', 'toml', 'tsx', 'typescript', 'xml', 'yaml',
+  'mermaid', 'math', 'geojson', 'topojson', 'stl', 'dot', 'ruby', 'php', 'csharp', 'lua', 'r', 'scala', 'svelte', 'vue', 'text',
 ] as const;
 
 const EXTENDED_HTML_TAGS = [
   'audio', 'details', 'figcaption', 'figure', 'iframe', 'kbd', 'mark', 'samp',
-  'small', 'source', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'tfoot',
+  'picture', 'small', 'source', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'tfoot',
   'th', 'thead', 'tr', 'u', 'video',
 ] as const;
 
@@ -39,7 +41,7 @@ const EXTENDED_HTML_ATTRIBUTES: Record<string, readonly string[]> = {
   details: ['open'],
   iframe: ['src', 'title', 'width', 'height', 'loading', 'allow', 'allowfullscreen', 'referrerpolicy'],
   img: ['src', 'alt', 'title', 'width', 'height', 'loading', 'decoding'],
-  source: ['src', 'type', 'media'],
+  source: ['src', 'srcset', 'type', 'media'],
   table: ['align'],
   video: ['src', 'controls', 'autoplay', 'loop', 'muted', 'poster', 'preload', 'width', 'height'],
 };
@@ -67,25 +69,6 @@ function uniqueOptions(options: readonly SourceCompletionOption[]): SourceComple
 
 function optionList(values: readonly string[], type: SourceCompletionOption['type'], detail: string): SourceCompletionOption[] {
   return values.map((value) => ({ label: value, detail, type }));
-}
-
-function headingsInSource(source: string): string[] {
-  const slugs: string[] = [];
-  const used = new Map<string, number>();
-  for (const line of source.split(/\r\n|\r|\n/)) {
-    const match = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
-    if (!match) continue;
-    const base = (match[1] ?? '')
-      .toLowerCase()
-      .replace(/<[^>]+>/g, '')
-      .replace(/[^\p{L}\p{N}\s-]/gu, '')
-      .trim()
-      .replace(/\s+/g, '-') || 'section';
-    const count = used.get(base) ?? 0;
-    used.set(base, count + 1);
-    slugs.push(count ? `${base}-${count}` : base);
-  }
-  return slugs;
 }
 
 function referenceLabelsInSource(source: string): string[] {
@@ -201,10 +184,10 @@ export function sourceCompletionContext(
 
   if (sourceTextIsInsideFence(before)) return null;
 
-  const heading = /(?:\]\(\s*#|href\s*=\s*["']#)([\w-]*)$/i.exec(before);
+  const heading = /(?:\]\(\s*#|href\s*=\s*["']#)([\p{L}\p{M}\p{N}\p{Pc}-]*)$/iu.exec(before);
   if (heading) {
     const query = heading[1] ?? '';
-    const values = uniqueOptions((headingSlugs.length ? headingSlugs : headingsInSource(source)).map((slug) => ({
+    const values = uniqueOptions((headingSlugs.length ? headingSlugs : collectTocHeadings(source).map((heading) => heading.slug)).map((slug) => ({
       label: `#${slug}`,
       detail: 'Heading in this document',
       type: 'constant' as const,
@@ -216,7 +199,7 @@ export function sourceCompletionContext(
       to: position,
       query,
       options: values,
-      validFor: /^[\w-]*$/,
+      validFor: /^[\p{L}\p{M}\p{N}\p{Pc}-]*$/u,
     } : null;
   }
 

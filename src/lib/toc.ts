@@ -1,4 +1,5 @@
 import type { EditResult, TextSelection } from './formatting';
+import { createSlugger } from './github-slug';
 import { markdownLineEnding } from './inserts';
 
 export interface TocHeading {
@@ -57,35 +58,8 @@ export function collectTocHeadings(source: string): TocHeading[] {
     }
   }
 
-  const usedSlugs = new Set<string>();
-  return headings.map((heading) => {
-    const base = slugifyHeading(heading.text);
-    const slugBase = base || 'heading';
-    let slug = slugBase;
-    let suffix = 2;
-    while (usedSlugs.has(slug)) {
-      slug = `${slugBase}-${suffix}`;
-      suffix += 1;
-    }
-    usedSlugs.add(slug);
-    return { ...heading, slug };
-  });
-}
-
-/** Match the heading slug behavior used by the Rust renderer. */
-export function slugifyHeading(value: string): string {
-  let result = '';
-  let pendingDash = false;
-  for (const character of value.toLowerCase()) {
-    if (/^[\p{L}\p{N}]$/u.test(character)) {
-      if (pendingDash && result) result += '-';
-      pendingDash = false;
-      result += character;
-    } else if (/^[\s-]$/u.test(character)) {
-      pendingDash = true;
-    }
-  }
-  return result.replace(/^-+|-+$/g, '');
+  const slug = createSlugger();
+  return headings.map((heading) => ({ ...heading, slug: slug(heading.text) }));
 }
 
 /** Build a GitHub-portable blockquote TOC using ordinary Markdown links. */
@@ -128,7 +102,9 @@ function headingText(value: string): string {
     .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
     .replace(/<[^>]+>/gu, '')
-    .replace(/[*_~`]/gu, '')
+    .replace(/[*~`]/gu, '')
+    // Emphasis underscores go; the one in `snake_case` is part of the anchor.
+    .replace(/(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, '')
     .replace(/\s+/gu, ' ')
     .trim();
 }

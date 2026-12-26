@@ -1,12 +1,21 @@
 mod acceptance;
 mod asset_ops;
 mod assistant;
+mod bundle_export;
+mod cloud_folders;
+mod convert;
+mod convert_commands;
 mod default_app;
 mod display_path;
 mod document_lint;
+mod document_preview;
+mod document_tags;
 mod drag_open;
 #[cfg(test)]
 mod github_host_oracle;
+#[cfg(desktop)]
+mod legacy_data;
+mod library_groups;
 mod markdown;
 mod markdown_incremental;
 mod markdown_source_map;
@@ -14,10 +23,12 @@ mod media_stream;
 mod mobile_chrome;
 mod mobile_files;
 mod mobile_intents;
+mod mobile_library;
 mod model;
 mod performance;
 #[cfg(test)]
 mod phase0_benchmark;
+mod places;
 mod reading_state;
 mod reference_validation;
 mod remote_tls;
@@ -26,6 +37,7 @@ mod security;
 mod settings;
 mod source_format;
 mod store;
+mod textpack;
 mod watch;
 mod workspace_scan;
 
@@ -34,6 +46,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_log::log;
+
+/// One rendered document as JSON, for `examples/render_bridge.rs` only.
+#[doc(hidden)]
+pub fn render_for_tests(source: &str, profile: &str) -> String {
+    let rendered = markdown::render(source, profile);
+    serde_json::json!({
+        "html": rendered.html,
+        "headings": rendered.headings,
+        "links": rendered.links,
+        "issues": rendered.issues,
+        "sourceMap": rendered.source_map,
+        "blocks": rendered.blocks,
+    })
+    .to_string()
+}
 
 /// Event delivery can fail while a window is closing; record it instead of
 /// silently discarding the error.
@@ -86,12 +113,19 @@ async fn startup_paths(app: AppHandle) -> Result<Vec<store::PathGrant>, store::C
 fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let file = SubmenuBuilder::new(app, "File")
         .item(&MenuItemBuilder::with_id("new-document", "New Document").build(app)?)
+        .item(&MenuItemBuilder::with_id("quick-note", "Quick Note").build(app)?)
+        .item(&MenuItemBuilder::with_id("new-from-template", "New from Template…").build(app)?)
+        .item(&MenuItemBuilder::with_id("library", "Library").build(app)?)
+        .item(&MenuItemBuilder::with_id("backup", "Backup and Sync…").build(app)?)
         .item(&MenuItemBuilder::with_id("open-file", "Open File…").build(app)?)
         .item(&MenuItemBuilder::with_id("open-recent", "Open Recent…").build(app)?)
         .item(&MenuItemBuilder::with_id("open-folder", "Open Folder…").build(app)?)
+        .item(&MenuItemBuilder::with_id("open-cloud", "Open from Cloud Storage…").build(app)?)
+        .item(&MenuItemBuilder::with_id("open-google-link", "Open a Google Docs Link…").build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("save", "Save").build(app)?)
         .item(&MenuItemBuilder::with_id("save-as", "Save As…").build(app)?)
+        .item(&MenuItemBuilder::with_id("export", "Export…").build(app)?)
         .item(&MenuItemBuilder::with_id("reload", "Reload from Disk").build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("print", "Print").build(app)?)
@@ -109,9 +143,9 @@ fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         .item(&MenuItemBuilder::with_id("command-palette", "Command Palette").build(app)?)
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
-        .item(&MenuItemBuilder::with_id("mode-rendered", "Rendered").build(app)?)
-        .item(&MenuItemBuilder::with_id("mode-source", "Source").build(app)?)
-        .item(&MenuItemBuilder::with_id("mode-split", "Split").build(app)?)
+        .item(&MenuItemBuilder::with_id("mode-rendered", "Read").build(app)?)
+        .item(&MenuItemBuilder::with_id("mode-source", "Raw Markdown").build(app)?)
+        .item(&MenuItemBuilder::with_id("mode-split", "Split View").build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("toggle-left", "Toggle Left Sidebar").build(app)?)
         .item(&MenuItemBuilder::with_id("toggle-right", "Toggle Right Sidebar").build(app)?)
@@ -119,18 +153,18 @@ fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let navigate = SubmenuBuilder::new(app, "Navigate")
         .item(&MenuItemBuilder::with_id("back", "Back").build(app)?)
         .item(&MenuItemBuilder::with_id("forward", "Forward").build(app)?)
-        .item(&MenuItemBuilder::with_id("quick-open", "Quick Open").build(app)?)
+        .item(&MenuItemBuilder::with_id("quick-open", "Search…").build(app)?)
         .item(&MenuItemBuilder::with_id("go-heading", "Go to Heading").build(app)?)
         .build()?;
     let tools = SubmenuBuilder::new(app, "Tools")
         .item(&MenuItemBuilder::with_id("check-links", "Check Links").build(app)?)
-        .item(&MenuItemBuilder::with_id("reindex", "Reindex Workspace").build(app)?)
+        .item(&MenuItemBuilder::with_id("reindex", "Refresh Files").build(app)?)
         .item(&MenuItemBuilder::with_id("settings", "Settings").build(app)?)
         .build()?;
     let help = SubmenuBuilder::new(app, "Help")
         .item(&MenuItemBuilder::with_id("check-for-updates", "Check for Updates…").build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("about", "About Markdown Desktop").build(app)?)
+        .item(&MenuItemBuilder::with_id("about", "About Deltos Slate").build(app)?)
         .build()?;
     MenuBuilder::new(app)
         .item(&file)
@@ -160,11 +194,18 @@ fn app_log_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .level_for("markup5ever", LevelFilter::Warn)
         .level_for("selectors", LevelFilter::Warn)
         .level_for("notify", LevelFilter::Info)
+        // The FTP client traces every command, the password included.
+        .level_for("suppaftp", LevelFilter::Warn)
+        .level_for("russh", LevelFilter::Warn)
+        .level_for("russh_sftp", LevelFilter::Warn)
         .build()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before anything opens the data folder.
+    #[cfg(desktop)]
+    legacy_data::adopt();
     let builder = tauri::Builder::default();
     // The single-instance plugin must be initialized before later plugins.
     // Desktop only: a phone has exactly one activity per app.
@@ -201,7 +242,9 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(mobile_intents::init())
-        .plugin(mobile_chrome::init());
+        .plugin(mobile_chrome::init())
+        .plugin(places::init())
+        .plugin(places::init_google());
     // The signed Tauri updater and window-state restoration are desktop
     // features; mobile updates come from the store.
     #[cfg(desktop)]
@@ -223,6 +266,7 @@ pub fn run() {
         .manage(store::initial_state())
         .manage(ShutdownApproval::default())
         .manage(settings::SettingsStore::default())
+        .manage(convert_commands::StagedConversions::default())
         .manage(reading_state::ReadingStateStore::default())
         .register_asynchronous_uri_scheme_protocol(
             "markdown-media",
@@ -247,6 +291,12 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            textpack::init(app.handle());
+            textpack::spawn_cleanup(app.handle().clone());
+            convert_commands::spawn_cleanup(app.handle().clone());
+            places::start(app.handle());
+            let versions = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || store::sweep_versions(&versions));
             #[cfg(desktop)]
             app.set_menu(build_menu(app.handle())?)?;
             #[cfg(mobile)]
@@ -257,6 +307,9 @@ pub fn run() {
             startup_paths,
             mobile_chrome::set_system_chrome,
             mobile_chrome::set_immersive,
+            mobile_chrome::set_orientation,
+            mobile_chrome::take_quick_note,
+            mobile_chrome::show_keyboard,
             reference_validation::validate_reference_edit,
             complete_shutdown,
             set_update_shutdown_approval,
@@ -269,6 +322,7 @@ pub fn run() {
             settings::get_app_setting,
             settings::set_app_setting,
             settings::get_recent_documents,
+            document_preview::get_recent_previews,
             settings::set_recent_documents,
             settings::get_pinned_documents,
             settings::set_document_pinned,
@@ -285,12 +339,53 @@ pub fn run() {
             store::pick_import_path,
             store::pick_image_path,
             store::pick_save_path,
+            store::pick_export_path,
+            store::create_workspace_file,
+            store::duplicate_workspace_file,
+            store::move_workspace_entry,
+            store::move_workspace_entries,
+            store::trash_workspace_entries,
+            store::create_workspace_folder,
+            store::list_library,
+            store::match_library,
+            store::change_groups,
+            store::trash_workspace_entry,
+            store::reveal_workspace_entry,
+            cloud_folders::list_storage_locations,
+            places::commands::places_list,
+            places::commands::places_connect,
+            places::commands::places_trust,
+            places::commands::places_google,
+            places::commands::places_google_cancel,
+            places::commands::places_browse,
+            places::commands::places_create_folder,
+            places::commands::places_pick_folder,
+            places::commands::places_pick_key,
+            places::commands::places_save,
+            places::commands::places_remove,
+            places::commands::places_set_auto,
+            places::commands::places_run,
+            places::commands::places_cancel,
+            places::commands::places_restore,
+            mobile_library::open_library,
+            mobile_library::library_target,
+            mobile_library::begin_share,
+            mobile_library::share_exported,
+            mobile_library::print_page,
+            bundle_export::export_textpack,
+            bundle_export::write_text_export,
             store::validate_recent_document_paths,
             store::issue_recent_document_grant,
             store::open_document_grant,
             store::create_untitled_document,
             store::open_workspace_grant,
             store::read_import_grant,
+            convert_commands::convert_import,
+            convert_commands::convert_google_link,
+            convert_commands::stage_converted_html,
+            convert_commands::open_converted,
+            convert_commands::save_converted,
+            convert_commands::discard_converted,
             store::open_workspace_document,
             store::open_document_link,
             store::read_document,
@@ -311,6 +406,10 @@ pub fn run() {
             store::read_recovery,
             store::restore_recovery,
             store::discard_recovery,
+            store::list_versions,
+            store::read_version,
+            store::keep_version,
+            store::delete_versions,
             store::save_document_as,
             store::close_document,
             store::inspect_document,
@@ -327,7 +426,7 @@ pub fn run() {
             store::consolidate_referenced_images
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Markdown Desktop")
+        .expect("error while building Deltos Slate")
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { api, .. } = event
                 && !app.state::<ShutdownApproval>().0.load(Ordering::SeqCst)

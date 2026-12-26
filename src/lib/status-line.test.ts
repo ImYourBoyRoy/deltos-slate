@@ -7,10 +7,10 @@ describe('StatusLine', () => {
 
   it('settles action feedback back to Ready', () => {
     const status = new StatusLine();
-    status.message = 'Saved atomically';
-    expect(status.message).toBe('Saved atomically');
+    status.message = 'Saved';
+    expect(status.message).toBe('Saved');
     vi.advanceTimersByTime(STATUS_RESET_MS - 1);
-    expect(status.message).toBe('Saved atomically');
+    expect(status.message).toBe('Saved');
     vi.advanceTimersByTime(1);
     expect(status.message).toBe('Ready');
     expect(status.ready).toBe(true);
@@ -21,7 +21,7 @@ describe('StatusLine', () => {
     status.message = 'Opening document…';
     vi.advanceTimersByTime(STATUS_RESET_MS * 3);
     expect(status.message).toBe('Opening document…');
-    status.message = 'Rendered from the current source';
+    status.message = 'Ready';
     vi.advanceTimersByTime(STATUS_RESET_MS);
     expect(status.message).toBe('Ready');
   });

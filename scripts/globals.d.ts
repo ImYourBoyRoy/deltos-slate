@@ -2,6 +2,9 @@
 // acceptance scripts read inside `page.evaluate` callbacks. Typed loosely on purpose.
 interface Window {
   reviewFixture?: any;
+  /** Import commands seen by scripts/convert_browser.mjs. */
+  convertCalls?: any;
+  placesCalls?: any;
   blockDragResult?: any;
   mountMediaFixture?: any;
 }

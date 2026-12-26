@@ -24,7 +24,7 @@ const artifactPlatform = targetPlatform === 'win32'
 const artifactArchitecture = targetPlatform === 'darwin'
   ? targetArchitecture === 'arm64' ? 'Apple-Silicon' : 'Intel'
   : targetArchitecture === 'arm64' ? 'ARM64' : targetArchitecture === 'x64' ? 'x64' : targetArchitecture;
-const artifactPrefix = `Markdown-Desktop-${packageJson.version}-${artifactPlatform}-${artifactArchitecture}`;
+const artifactPrefix = `Deltos-Slate-${packageJson.version}-${artifactPlatform}-${artifactArchitecture}`;
 
 // Tauri does not remove artifacts from an earlier version before writing a
 // new bundle. Clear only this generated bundle directory so local staging

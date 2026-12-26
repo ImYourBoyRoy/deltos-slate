@@ -41,6 +41,15 @@ export function libraryPathKey(path: string): string {
   return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith('//') ? normalized.toLowerCase() : normalized;
 }
 
+/** The phone's folder of deleted documents (src-tauri/src/mobile_library.rs). */
+export const RECENTLY_DELETED = 'Recently deleted';
+
+/** In the phone's own documents, deleted ones come after everything else. */
+export function withDeletedLast(root: FileNode, library: boolean): FileNode {
+  const deleted = library ? root.children.filter((node) => node.relativePath === RECENTLY_DELETED) : [];
+  return deleted.length ? { ...root, children: [...root.children.filter((node) => !deleted.includes(node)), ...deleted] } : root;
+}
+
 /** The absolute display path of a workspace file. */
 export function workspaceFilePath(displayPath: string, relativePath: string): string {
   const root = displayPath.replace(/[\\/]+$/, '');

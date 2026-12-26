@@ -18,6 +18,8 @@ import type { MediaPreview } from './media-preview';
 import { tinyPlaceholder } from './markdown-view-decoration';
 import { renderDiagram, type RichContentContext } from './markdown-view-rich-content';
 import { sanitizeImageAsset } from './safe-image';
+import { isDrawnFence } from './drawn-fences';
+import { isDarkTheme } from './themes';
 import { runStepsSliced, type Pace, type Steps } from './cooperative';
 import type { AssetResult, MarkdownProfile } from './types';
 
@@ -42,8 +44,6 @@ export interface AttachmentDependencies {
   documentId(): string;
   /** Live remote-media setting, re-checked when a load actually starts. */
   allowRemoteMedia(): boolean;
-  /** Live editable flag: visual-edit mode swallows plain link clicks. */
-  isEditable(): boolean;
   onOpenMedia(media: MediaPreview): void;
   onOpenLink(target: string): void;
   onRejected(message: string): void;
@@ -141,6 +141,41 @@ export function createAttachmentController(deps: AttachmentDependencies): Attach
     };
   }
 
+  /** Loaded `<picture>` images, so a theme change can swap dark and light. */
+  const pictureRefreshers = new Map<HTMLImageElement, () => void>();
+  const refreshPictures = () => {
+    for (const [image, refresh] of pictureRefreshers) {
+      if (image.isConnected) refresh();
+      else pictureRefreshers.delete(image);
+    }
+  };
+
+  /**
+   * `<picture>` offers a dark and a light image. The webview must not pick (and
+   * fetch) one by itself, so the sources are parked and the one that fits the
+   * active theme is loaded through the same native path as any other image.
+   */
+  function pictureTarget(image: HTMLImageElement): string | null {
+    const picture = image.closest('picture');
+    if (!picture) return null;
+    const dark = isDarkTheme();
+    const sources = [...picture.querySelectorAll('source')];
+    for (const source of sources) {
+      const srcset = source.getAttribute('srcset');
+      if (srcset === null) continue;
+      source.dataset.srcset = srcset;
+      source.removeAttribute('srcset');
+    }
+    for (const source of sources) {
+      const media = source.getAttribute('media') ?? '';
+      const wanted = /prefers-color-scheme:\s*(dark|light)/i.exec(media)?.[1]?.toLowerCase();
+      const fits = wanted ? (wanted === 'dark') === dark : !media || window.matchMedia(media).matches;
+      const first = source.dataset.srcset?.split(',')[0]?.trim().split(/\s+/)[0];
+      if (fits && first) return first;
+    }
+    return null;
+  }
+
   function enhanceImage(image: HTMLImageElement, render: AttachmentRender, observer: LazyObserver) {
     // A render can be enhanced more than once without replacing the DOM (for
     // example after a bounded visual commit in a long file). Keep the authored
@@ -148,14 +183,15 @@ export function createAttachmentController(deps: AttachmentDependencies): Attach
     // placeholder; otherwise a second pass would treat the placeholder as the
     // source and lose the probe/path used by the source map.
     if (image.dataset.imageEnhanced === 'true') return;
-    const target = image.dataset.source?.trim() || image.dataset.mediaSrc?.trim() || image.getAttribute('src')?.trim() || '';
-    if (!target || target === tinyPlaceholder()) return;
+    const authored = image.dataset.source?.trim() || image.dataset.mediaSrc?.trim() || image.getAttribute('src')?.trim() || '';
+    if (!authored || authored === tinyPlaceholder()) return;
     image.dataset.imageEnhanced = 'true';
-    image.dataset.source = target;
+    image.dataset.source = authored;
+    let target = pictureTarget(image) ?? authored;
     image.src = tinyPlaceholder();
     image.setAttribute('aria-busy', 'true');
-    const remote = REMOTE_URL.test(target);
     const load = async () => {
+      const remote = REMOTE_URL.test(target);
       try {
         if (remote && !render.remoteImagesAllowed) throw new Error('Remote images are disabled in Settings');
         const documentId = deps.documentId();
@@ -166,6 +202,15 @@ export function createAttachmentController(deps: AttachmentDependencies): Attach
           return sanitizeImageAsset(fetched);
         });
         if (!render.isCurrent()) return;
+        if (image.closest('picture')) {
+          if (!pictureRefreshers.size) document.addEventListener('deltos-slate:themechange', refreshPictures);
+          pictureRefreshers.set(image, () => {
+            const next = pictureTarget(image) ?? authored;
+            if (next === target) return;
+            target = next;
+            void load();
+          });
+        }
         image.src = asset.dataUri;
         image.removeAttribute('aria-busy');
         image.dataset.previewableMedia = 'image';
@@ -327,8 +372,14 @@ export function createAttachmentController(deps: AttachmentDependencies): Attach
       pre.append(button);
     }
     if (render.profile === 'commonmarkStrict' || pre.dataset.diagramReady) return;
-    const language = code.className.match(/language-(mermaid|dot|graphviz)/i)?.[1]?.toLowerCase();
-    if (!language) return;
+    const language = code.className.match(/language-(\S+)/i)?.[1]?.toLowerCase();
+    if (!language || language === 'math') return;
+    if (!isDrawnFence(language)) {
+      diagramObserver.observe(pre, () => {
+        void import('./code-highlight').then(({ highlightCode }) => highlightCode(code, language)).catch(() => {});
+      });
+      return;
+    }
     pre.dataset.diagramReady = 'pending';
     diagramObserver.observe(pre, () => {
       pre.dataset.diagramReady = 'ready';
@@ -340,10 +391,6 @@ export function createAttachmentController(deps: AttachmentDependencies): Attach
     const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
     if (!anchor) return;
     const modifierOpen = event.ctrlKey || event.metaKey;
-    if (deps.isEditable() && anchor.closest('[data-visual-editable="true"]') && !modifierOpen) {
-      event.preventDefault();
-      return;
-    }
     const target = anchor.getAttribute('href') ?? '';
     if (EXTERNAL_LINK.test(target)) {
       event.preventDefault();
@@ -411,6 +458,8 @@ export function createAttachmentController(deps: AttachmentDependencies): Attach
     },
 
     disconnect() {
+      pictureRefreshers.clear();
+      document.removeEventListener('deltos-slate:themechange', refreshPictures);
       observers.forEach((observer) => observer.disconnect());
       observers = [];
       loadingTimers.forEach((timer) => window.clearTimeout(timer));

@@ -299,6 +299,31 @@ function matchingDelimiter(source: string, opening: string, from: number): numbe
   return closing >= 0 ? closing : null;
 }
 
+const wordCharacter = /[\p{L}\p{N}]/u;
+
+/**
+ * Where emphasis opened at `start` ends, or null when these characters are plain text: spaces inside
+ * the marks (`5 * 3`) and underscores inside a word (`my_file_name`) do not start emphasis.
+ */
+function emphasisEnd(source: string, wrapper: string, start: number): number | null {
+  const mark = wrapper[0] ?? '';
+  const bodyStart = start + wrapper.length;
+  const inWord = (index: number) => mark === '_' && wordCharacter.test(source[index] ?? '');
+  if (!/\S/.test(source[bodyStart] ?? '') || inWord(start - 1)) return null;
+  let first: number | null = null;
+  for (let at = source.indexOf(wrapper, bodyStart + 1); at >= 0;) {
+    let runEnd = at + wrapper.length;
+    while (source[runEnd] === mark) runEnd += 1;
+    if (/\S/.test(source[at - 1] ?? '') && source[at - 1] !== '\\' && !inWord(runEnd)) {
+      // A longer run closes something nested first and this with its last marks.
+      if (runEnd - at === wrapper.length) return at;
+      first ??= runEnd - wrapper.length;
+    }
+    at = source.indexOf(wrapper, runEnd);
+  }
+  return first;
+}
+
 function decodeEntity(entity: string): string | null {
   const named: Record<string, string> = {
     amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0',
@@ -405,14 +430,20 @@ function inlineProjection(source: string, depth = 0): VisibleTextProjection | nu
 
     const wrapper = source.slice(index).match(/^(\*\*\*|___|\*\*|__|~~|\*|_)/)?.[1];
     if (wrapper) {
-      const end = matchingDelimiter(source, wrapper, index + wrapper.length);
-      if (end !== null && end > index + wrapper.length) {
+      const end = emphasisEnd(source, wrapper, index);
+      if (end !== null) {
         const nested = inlineProjection(source.slice(index + wrapper.length, end), depth + 1);
         if (!nested) return null;
         appendNestedProjection(projection, nested, index + wrapper.length);
         index = end + wrapper.length;
         continue;
       }
+      // Not emphasis: the whole run is text, so its later characters must not be tried again.
+      let runEnd = index + wrapper.length;
+      while (source[runEnd] === wrapper[0]) runEnd += 1;
+      appendExactProjection(projection, source, index, runEnd);
+      index = runEnd;
+      continue;
     }
 
     const htmlTag = /^<(ins|u|sub|sup|mark|strong|b|em|i|del|s|strike|code)\b[^>]*>/i.exec(source.slice(index));
@@ -691,12 +722,33 @@ export function sourceSelectionForSpan(
  * therefore turn a source-map lookup into repeated document-sized work. This
  * batch form keeps the same exact-or-null semantics while visiting the source
  * once and resolving all requested byte boundaries together.
+ *
+ * One keystroke in Split view asks for the same revision several times, so the
+ * table is kept with its (never mutated) source map object.
  */
 export function sourceSelectionsForSpans(
   source: string,
   sourceMap: SourceMap,
   expectedSourceHash: string,
-): Map<string, TextSelection> {
+): ReadonlyMap<string, TextSelection> {
+  const kept = spanSelections.get(sourceMap);
+  if (kept && kept.source === source && kept.sourceHash === expectedSourceHash) return kept.selections;
+  const selections = computeSpanSelections(source, sourceMap, expectedSourceHash);
+  spanSelections.set(sourceMap, { source, sourceHash: expectedSourceHash, selections });
+  return selections;
+}
+
+const spanSelections = new WeakMap<SourceMap, {
+  source: string;
+  sourceHash: string;
+  selections: ReadonlyMap<string, TextSelection>;
+}>();
+
+function computeSpanSelections(
+  source: string,
+  sourceMap: SourceMap,
+  expectedSourceHash: string,
+): ReadonlyMap<string, TextSelection> {
   const selections = new Map<string, TextSelection>();
   if (!sourceMapMatchesHash(sourceMap, expectedSourceHash)) return selections;
 

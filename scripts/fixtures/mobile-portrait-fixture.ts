@@ -1,7 +1,7 @@
 /**
  * Actual application UI with simulated IPC for the phone-layout gates. Never a
  * native filesystem test. Query parameters pick the scenario:
- *   ?welcome=1     no startup document (welcome screen)
+ *   ?welcome=1     no startup document (home screen)
  *   ?recent=N      N recent documents in the store
  *   ?docs=N        N startup documents (tabs); document 1 is the "rich" one
  *   ?workspace=1   also open a workspace with a small file tree
@@ -156,6 +156,8 @@ Object.assign(window, {
       if (command === 'acceptance_context') return { enabled: false };
       if (command === 'list_recovery') return [];
       if (command === 'get_recent_documents') return recentPaths;
+      if (command === 'get_recent_previews') return recentPaths.map((path, index) => ({ path, title: `Recent note ${index + 1}`, excerpt: 'The first words of the note, long enough to need more than one line on a narrow phone screen.', modified: Math.floor(Date.now() / 1000) - (index + 1) * 86_400, missing: false }));
+      if (command === 'list_versions') return [];
       if (command === 'set_recent_documents') return args.paths;
       if (command === 'validate_recent_document_paths') return args.paths ?? recentPaths;
       if (command === 'get_app_setting') return null;

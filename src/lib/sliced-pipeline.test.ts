@@ -88,8 +88,8 @@ describe('time-sliced stages produce the synchronous result', () => {
     const sync = make();
     const sliced = make();
     const driver = yieldingPace();
-    decorateRenderedRoot(sync, sourceMap, false, () => undefined);
-    await decorateRenderedRootAsync(sliced, sourceMap, false, () => undefined, driver.pace);
+    decorateRenderedRoot(sync, sourceMap, () => undefined);
+    await decorateRenderedRootAsync(sliced, sourceMap, () => undefined, driver.pace);
     expect(sliced.innerHTML).toBe(sync.innerHTML);
     expect(sliced.querySelectorAll('.fence-shell')).toHaveLength(20);
     expect(driver.yields()).toBeGreaterThan(5);
@@ -100,7 +100,8 @@ describe('time-sliced stages produce the synchronous result', () => {
     // Past the per-yield span count so the build really is sliced.
     const { source, sourceMap } = syntheticDocument(2_500);
     const expected = buildSourceSelectionIndex(source, sourceMap, sourceMap.sourceHash);
-    const sliced = await buildSourceSelectionIndexAsync(source, sourceMap, sourceMap.sourceHash, driver.pace);
+    // A separate map object: an index already built for the same one would be reused.
+    const sliced = await buildSourceSelectionIndexAsync(source, { ...sourceMap }, sourceMap.sourceHash, driver.pace);
     expect(sliced).toBeDefined();
     expect([...sliced!.byMapId]).toEqual([...expected.byMapId]);
     expect(sliced!.entries).toEqual(expected.entries);
@@ -114,7 +115,7 @@ describe('time-sliced stages produce the synchronous result', () => {
     flat.innerHTML = html;
     attachSourceMapIds(flat, source, sourceMap);
     const flatBindings = bindings(flat);
-    decorateRenderedRoot(flat, sourceMap, false, () => undefined);
+    decorateRenderedRoot(flat, sourceMap, () => undefined);
 
     const wrapped = document.createElement('article');
     const driver = yieldingPace();
@@ -134,7 +135,7 @@ describe('time-sliced stages produce the synchronous result', () => {
     // Same ids on the same blocks whether or not the mount grouped them.
     expect(bindings(wrapped)).toEqual(flatBindings);
     expect(topLevelBlocks(wrapped)).toHaveLength(blocks.length);
-    decorateRenderedRoot(wrapped, sourceMap, false, () => undefined);
+    decorateRenderedRoot(wrapped, sourceMap, () => undefined);
 
     const expected = buildMappedElementIndex(flat, source, sourceMap);
     const sliced = await buildMappedElementIndexAsync(wrapped, source, sourceMap, driver.pace);

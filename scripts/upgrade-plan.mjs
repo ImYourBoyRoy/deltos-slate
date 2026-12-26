@@ -99,6 +99,6 @@ export function upgradePlan(platform = process.platform) {
     ['node', ['scripts/report-upgrade-limits.mjs']],
     ['pnpm', ['verify:dependencies']],
     ['pnpm', ['tauri', 'build']],
-    ['node', ['scripts/packaged_acceptance.mjs', '--binary', `src-tauri/target/release/markdown-desktop${platform === 'win32' ? '.exe' : ''}`, '--require-binary']],
+    ['node', ['scripts/packaged_acceptance.mjs', '--binary', `src-tauri/target/release/deltos-slate${platform === 'win32' ? '.exe' : ''}`, '--require-binary']],
   ];
 }

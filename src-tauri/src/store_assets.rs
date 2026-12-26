@@ -245,14 +245,34 @@ pub async fn fetch_remote_media(url: String) -> Result<AssetResult, CommandError
     fetch_remote_data_uri(url, &REMOTE_VIDEO).await
 }
 
-/// Fetch one remote resource without blocking the main thread. DNS is
-/// resolved once (off the async executor) and the validated address is pinned
-/// into the client; redirects are refused so the first validation holds.
+/// Download one image for an offline bundle: `(mime, bytes)`.
+pub(crate) async fn fetch_remote_image(url: String) -> Result<(String, Vec<u8>), CommandError> {
+    fetch_remote_bytes(url, &REMOTE_IMAGE).await
+}
+
 async fn fetch_remote_data_uri(
     url: String,
     spec: &RemoteFetchSpec,
 ) -> Result<AssetResult, CommandError> {
     let asset_id = stable_id(&url);
+    let (mime, bytes) = fetch_remote_bytes(url, spec).await?;
+    run_blocking(move || {
+        Ok(AssetResult {
+            asset_id,
+            data_uri: format!("data:{mime};base64,{}", BASE64.encode(bytes)),
+            mime,
+        })
+    })
+    .await
+}
+
+/// Fetch one remote resource without blocking the main thread. DNS is
+/// resolved once (off the async executor) and the validated address is pinned
+/// into the client; redirects are refused so the first validation holds.
+async fn fetch_remote_bytes(
+    url: String,
+    spec: &RemoteFetchSpec,
+) -> Result<(String, Vec<u8>), CommandError> {
     let target = {
         let url = url.clone();
         run_blocking(move || {
@@ -314,14 +334,7 @@ async fn fetch_remote_data_uri(
         }
         bytes.extend_from_slice(&chunk);
     }
-    run_blocking(move || {
-        Ok(AssetResult {
-            asset_id,
-            data_uri: format!("data:{mime};base64,{}", BASE64.encode(bytes)),
-            mime,
-        })
-    })
-    .await
+    Ok((mime, bytes))
 }
 
 /// Decode a request header written by the frontend with `encodeURIComponent`.
@@ -808,7 +821,7 @@ pub(crate) fn consolidate_source_image_references(
 /// parentheses, angle brackets, quotes, `%`, `#`, `?`, backslashes, brackets,
 /// and control characters). Everything else, including non-ASCII letters,
 /// stays readable; local-reference resolution percent-decodes it again.
-fn markdown_destination_path(path: &str) -> String {
+pub(crate) fn markdown_destination_path(path: &str) -> String {
     let mut encoded = String::with_capacity(path.len());
     for character in path.chars() {
         if character.is_control()

@@ -1,11 +1,11 @@
 # Security
 
-Markdown Desktop processes documents locally and does not upload document contents to a service. Markdown is treated as untrusted input: rendered HTML is sanitized, filesystem paths are authorized in Rust, and remote assets are restricted and revalidated across redirects. Video files are bounded before entering the webview, and provider iframes are restricted to an HTTPS allowlist.
+Deltos Slate processes documents locally and does not upload document contents to a service. Markdown is treated as untrusted input: rendered HTML is sanitized, filesystem paths are authorized in Rust, and remote assets are restricted and revalidated across redirects. Video files are bounded before entering the webview, and provider iframes are restricted to an HTTPS allowlist.
 
 ## Local spell-check boundary
 
 The optional spell-check setting uses the platform WebView's local dictionary
-through standard editing attributes. Markdown Desktop does not send document
+through standard editing attributes. Deltos Slate does not send document
 text to a spelling provider or remote service, and `pre`/`code` surfaces are
 excluded from the hint. WebView and operating-system dictionary behavior is
 platform-dependent; users handling sensitive text should disable spell check
@@ -96,6 +96,21 @@ iframes. Queued loads recheck the current privacy setting and render lifetime;
 at most four media loads run per view. Local URL resolution percent-decodes
 once, supports workspace-root references only with an authorized workspace,
 and rejects traversal, malformed escapes, drive paths, and network shares.
+
+## Backup and sync boundary
+
+The app connects only to the places a person sets up. Passwords and keys are kept
+in Windows Credential Manager, the macOS Keychain, the Secret Service on Linux, or
+encrypted with an Android Keystore key. They are not in settings, the database,
+logs or errors, and no command returns them. SFTP host keys are shown on first use
+and a changed one stops the connection. TLS certificates are verified; a server
+with its own certificate is accepted only by the exact SHA-256 fingerprint the
+person confirmed. `http://`, plain FTP and Samba servers without
+encryption need an explicit confirmation. Google Drive is limited to files the app
+made (`drive.file`); signing in uses the browser or Google Play services, never a
+password field of the app. File names
+from a server are untrusted: traversal, absolute, reserved and control-character
+names are refused, and sizes and counts are bounded.
 
 ## Persistence and recovery
 

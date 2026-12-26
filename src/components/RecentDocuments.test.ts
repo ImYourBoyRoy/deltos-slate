@@ -6,7 +6,7 @@ import { library } from '../lib/library.svelte';
 import RecentDocuments from './RecentDocuments.svelte';
 
 const IMPORT_ID = '0123456789abcdef0123456789abcdef';
-const IMPORTED = `/data/data/com.markdownnative.desktop/imports/${IMPORT_ID}/Trip plan.md`;
+const IMPORTED = `/data/data/com.deltos.slate/imports/${IMPORT_ID}/Trip plan.md`;
 const NORMAL = 'C:\\Docs\\Project\\README.md';
 
 function renderRecent(paths: string[] = [IMPORTED, NORMAL]) {
@@ -44,7 +44,7 @@ describe('RecentDocuments on phones', () => {
       const props = renderRecent();
       expect(screen.getByRole('dialog', { name: 'Recent' }).classList.contains('bottom-sheet')).toBe(true);
       expect(screen.getByText('Trip plan')).toBeTruthy();
-      expect(screen.getByText('Imported copy')).toBeTruthy();
+      expect(screen.getByText('Opened file')).toBeTruthy();
       expect(screen.getByText('README')).toBeTruthy();
       expect(screen.getByText('Project')).toBeTruthy();
       expect(document.body.textContent).not.toContain('/data/data');

@@ -111,3 +111,21 @@ export function applyMappedSourcePatch(
     replacement,
   });
 }
+
+/** Replace a range only while it still holds the expected text. */
+export function replaceExpectedText(
+  source: string,
+  selection: TextSelection,
+  expectedMarkdown: string,
+  replacement: string,
+): AppliedSourcePatch | null {
+  if (!isValidSourceRange(source, selection.from, selection.to)) return null;
+  if (source.slice(selection.from, selection.to) !== expectedMarkdown) return null;
+  return {
+    source: `${source.slice(0, selection.from)}${replacement}${source.slice(selection.to)}`,
+    selection: {
+      from: selection.from,
+      to: selection.from + replacement.length,
+    },
+  };
+}

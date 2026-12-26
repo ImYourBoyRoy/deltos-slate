@@ -20,7 +20,6 @@ export interface UpdaterHost {
   /** Tab ids with unsaved edits right now. */
   dirtyTabIds(): string[];
   /** Commit a focused visual block; false when an IME composition blocks it. */
-  flushPendingVisualEdit(): boolean;
   /** Resolve once in-flight Save / Save As operations have settled. */
   settleSaves(): Promise<void>;
   /** Let the shell publish state produced by a just-committed edit. */
@@ -74,7 +73,7 @@ export class UpdaterController {
     if (!this.#desktop) {
       if (manual) {
         this.checkState = 'error';
-        this.#host.setStatus('Update checks are available in the desktop build');
+        this.#host.setStatus('Update checks work in the installed app only');
       }
       return;
     }
@@ -168,7 +167,6 @@ export class UpdaterController {
   async confirmInstall(): Promise<void> {
     const update = this.pending;
     if (!update || this.checkState === 'installing') return;
-    if (!this.#host.flushPendingVisualEdit()) return;
     this.checkState = 'installing';
     try {
       await this.#host.settleSaves();
@@ -209,7 +207,7 @@ export class UpdaterController {
       this.showBanner = false;
       this.#host.setStatus(outcome.relaunched
         ? 'Update installed. Restarting…'
-        : 'Update installed. Restart Markdown Desktop to finish.');
+        : 'Update installed. Restart Deltos Slate to finish.');
     } catch (error) {
       // Keep the signed update resource and confirmation available so a
       // transient network/installer failure is retryable from the same UI.

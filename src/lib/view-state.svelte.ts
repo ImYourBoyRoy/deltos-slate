@@ -1,58 +1,54 @@
 import { readBrowserSetting, writeBrowserSetting } from './browser-settings';
 import type { ViewMode } from './types';
+import type { DocumentView } from './view-labels';
 import {
   compactSurfaceForState,
-  effectiveViewModeForState,
   initialViewStateForPreference,
-  sourceViewVisibleForState,
   type StartupViewPreference,
 } from './view-mode';
 
 const MODE_KEY = 'markdown-native-mode';
-const SOURCE_DRAWER_KEY = 'markdown-native-source-drawer';
 
 export interface ViewSnapshot {
   mode: ViewMode;
-  sourceVisible: boolean;
   sourceEditorMounted: boolean;
 }
 
 /**
- * Render / Source / Split layout. The startup preference is independent from
- * `mode`, which changes freely during a session; `sourceVisible` is the
- * collapsible drawer used in Render. `sourceEditorMounted` keeps CodeMirror
- * lazy until first needed and then alive while the drawer is collapsed.
- * Mode and drawer visibility persist from `apply`, not from component effects.
+ * Which surface shows the document. `mode` is the page, its Markdown, or both; together with the
+ * shell's editing flag it gives the four choices of the view switcher (read, write, raw, split).
+ * `sourceEditorMounted` keeps the Markdown editor lazy until it is first needed.
  */
 export class ViewState {
   readonly #getEditing: () => boolean;
   readonly #getCompact: () => boolean;
   mode = $state<ViewMode>('rendered');
-  sourceVisible = $state(false);
   sourceEditorMounted = $state(false);
 
   constructor(startup: StartupViewPreference, getEditing: () => boolean, getCompact: () => boolean = () => false) {
     const initial = initialViewStateForPreference(
       startup,
       readBrowserSetting(MODE_KEY),
-      readBrowserSetting(SOURCE_DRAWER_KEY) === 'true',
     );
     this.mode = initial.mode;
-    this.sourceVisible = initial.sourceVisible;
     this.sourceEditorMounted = initial.sourceEditorMounted;
     this.#getEditing = getEditing;
     this.#getCompact = getCompact;
   }
 
+  /** Writing on the page itself: the editor shows the document the way it reads. */
+  writing: boolean = $derived.by(() => this.#getEditing() && (this.mode === 'rendered' || (this.mode === 'split' && this.#getCompact())));
   /** A compact shell shows one surface; the persisted mode (e.g. Split) is kept for rotation. */
-  #compactSurface = $derived.by(() => (this.#getCompact() ? compactSurfaceForState(this.mode, this.#getEditing(), this.sourceVisible) : undefined));
-  renderedViewVisible: boolean = $derived(this.#compactSurface !== undefined ? this.#compactSurface === 'rendered' : this.mode !== 'source');
-  sourceViewVisible: boolean = $derived.by(() => (this.#compactSurface !== undefined ? this.#compactSurface === 'source' : sourceViewVisibleForState(this.mode, this.#getEditing(), this.sourceVisible)));
-  effectiveMode: ViewMode = $derived.by(() => this.#compactSurface ?? effectiveViewModeForState(this.mode, this.#getEditing(), this.sourceVisible));
+  #compactSurface = $derived.by(() => (this.#getCompact() ? compactSurfaceForState(this.mode) : undefined));
+  renderedViewVisible: boolean = $derived(!this.writing && (this.#compactSurface !== undefined ? this.#compactSurface === 'rendered' : this.mode !== 'source'));
+  sourceViewVisible: boolean = $derived.by(() => (this.#compactSurface !== undefined ? this.#compactSurface === 'source' : this.mode !== 'rendered'));
+  effectiveMode: ViewMode = $derived.by(() => this.#compactSurface ?? this.mode);
+  /** The one choice the view switcher shows. */
+  choice: DocumentView = $derived.by(() => (this.writing ? 'write' : this.effectiveMode === 'rendered' ? 'read' : this.effectiveMode));
   splitViewVisible: boolean = $derived(this.renderedViewVisible && this.sourceViewVisible);
 
   snapshot(): ViewSnapshot {
-    return { mode: this.mode, sourceVisible: this.sourceVisible, sourceEditorMounted: this.sourceEditorMounted };
+    return { mode: this.mode, sourceEditorMounted: this.sourceEditorMounted };
   }
 
   /** Change any part of the layout and persist what changed. */
@@ -61,17 +57,13 @@ export class ViewState {
       this.mode = next.mode;
       writeBrowserSetting(MODE_KEY, next.mode);
     }
-    if (next.sourceVisible !== undefined && next.sourceVisible !== this.sourceVisible) {
-      this.sourceVisible = next.sourceVisible;
-      writeBrowserSetting(SOURCE_DRAWER_KEY, String(next.sourceVisible));
-    }
     if (next.sourceEditorMounted !== undefined) this.sourceEditorMounted = next.sourceEditorMounted;
   }
 
   /** Switch layout the way the Render/Source/Split switcher does. */
   setMode(next: ViewMode): void {
     this.apply(next === 'rendered'
-      ? { mode: next, sourceVisible: false }
-      : { mode: next, sourceVisible: true, sourceEditorMounted: true });
+      ? { mode: next }
+      : { mode: next, sourceEditorMounted: true });
   }
 }

@@ -170,8 +170,11 @@ pub(crate) enum PathGrantKind {
     Workspace,
     Import,
     Save,
+    Export,
     AssetDrop,
     AssetPick,
+    PlaceFolder,
+    PlaceKey,
 }
 
 impl PathGrantKind {
@@ -181,8 +184,11 @@ impl PathGrantKind {
             Self::Workspace => "workspace",
             Self::Import => "import",
             Self::Save => "save",
+            Self::Export => "export",
             Self::AssetDrop => "asset-drop",
             Self::AssetPick => "asset-pick",
+            Self::PlaceFolder => "place-folder",
+            Self::PlaceKey => "place-key",
         }
     }
 }

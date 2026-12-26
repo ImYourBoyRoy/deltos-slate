@@ -47,10 +47,6 @@
     touch-action: pan-x pan-y;
   }
 
-  /* The block drag handle needs raw pointer movement to drag. */
-  :root[data-layout='compact'] .block-drag-handle,
-  :root[data-layout='short'] .block-drag-handle { touch-action: none; }
-
   :root[data-layout='compact'] body,
   :root[data-layout='short'] body {
     -webkit-user-select: none;
@@ -125,8 +121,6 @@
     padding: 0;
     border: 0;
   }
-  /* Landscape with a keyboard leaves ~200px: the app bar gives way to the document. */
-  :root[data-layout='short'][data-keyboard='open'] .app-shell > .phone-toolbar { display: none; }
   /* Landscape + keyboard leaves ~3 lines of document: the advisory strip gives its row back too. */
   :root[data-layout='short'][data-keyboard='open'] .document-issues { display: none; }
 

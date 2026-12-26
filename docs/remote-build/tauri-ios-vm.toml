@@ -1,0 +1,48 @@
+# PROPOSAL, not installed on the builder. It has never run.
+# Tauri 2 iPhone app for the simulator, in a fresh overlay of the macOS CI base: shows whether the app
+# compiles and starts on iOS. Nothing is signed, so it cannot go on a real iPhone or to the App Store.
+name = "tauri-ios-vm"
+description = "Tauri 2 app: build the iPhone simulator app in a fresh macOS VM."
+tools = ["node", "rust"]
+timeout_minutes = 150
+artifacts = ["{target_dir}/ios-simulator/*.zip"]
+vm = { pool = "macos-ci" }
+
+[env]
+CI = "true"
+APP_DIR = "{app_dir}"
+
+[[params]]
+name = "app_dir"
+description = "folder with package.json and src-tauri, relative to the project root"
+default = "."
+
+[[steps]]
+name = "sdk"
+timeout_minutes = 5
+run = ["sh", "-c", "xcodebuild -version && xcrun --sdk iphonesimulator --show-sdk-version"]
+
+[[steps]]
+name = "node"
+timeout_minutes = 15
+run = ["sh", "-c", "set -e; b=https://nodejs.org/dist/latest-v26.x; cd \"$HOME\"; curl -fsSL $b/SHASUMS256.txt -o sums; f=$(grep -o \"node-v26[0-9.]*-darwin-x64.tar.gz\" sums | head -1); curl -fsSL $b/$f -o $f; grep \" $f$\" sums | shasum -a 256 -c -; rm -rf node; mkdir node; tar -xzf $f -C node --strip-components 1; PATH=$HOME/node/bin:$PATH npm install -g --silent pnpm"]
+
+[[steps]]
+name = "rust"
+timeout_minutes = 20
+run = ["sh", "-c", "set -e; command -v \"$HOME/.cargo/bin/rustup\" >/dev/null || curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; \"$HOME/.cargo/bin/rustup\" update --no-self-update stable >/dev/null; \"$HOME/.cargo/bin/rustup\" target add x86_64-apple-ios"]
+
+[[steps]]
+name = "install"
+timeout_minutes = 15
+run = ["sh", "-c", "export PATH=$HOME/node/bin:$HOME/.cargo/bin:$PATH; cd \"$APP_DIR\" && pnpm install --frozen-lockfile"]
+
+[[steps]]
+name = "project"
+timeout_minutes = 15
+run = ["sh", "-c", "export PATH=$HOME/node/bin:$HOME/.cargo/bin:$PATH; cd \"$APP_DIR\" && pnpm tauri ios init --ci"]
+
+[[steps]]
+name = "package"
+timeout_minutes = 90
+run = ["sh", "-c", "set -e; export PATH=$HOME/node/bin:$HOME/.cargo/bin:$PATH; cd \"$APP_DIR\"; pnpm tauri ios build --debug --target x86_64 --ci; out=\"${CARGO_TARGET_DIR:-src-tauri/target}/ios-simulator\"; mkdir -p \"$out\"; app=$(find src-tauri/gen/apple/build -name '*.app' -type d | head -1); test -n \"$app\"; ditto -c -k --keepParent \"$app\" \"$out/deltos-slate-simulator.zip\""]

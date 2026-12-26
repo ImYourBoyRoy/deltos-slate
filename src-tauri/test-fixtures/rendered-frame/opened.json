@@ -1,27 +1,22 @@
 {
   "blocks": [
     {
-      "html": "<h2 data-sourcepos=\"2:1-3:3\">title: Frame fixture<a href=\"#title-frame-fixture\" rel=\"noopener noreferrer\"></a></h2>\n",
-      "mapId": "map-thematic_break-0-3-0"
-    },
-    {
       "html": "<h1 data-sourcepos=\"5:1-5:19\">Frame fixture ✨<a href=\"#frame-fixture-\" rel=\"noopener noreferrer\"></a></h1>\n",
-      "mapId": "map-heading-4-28-0"
+      "mapId": "map-front_matter-0-28-0"
     },
     {
-      "html": "<p data-sourcepos=\"7:1-8:92\">A paragraph with <strong data-sourcepos=\"7:18-7:25\">bold</strong>, <code data-sourcepos=\"7:28-7:33\">code</code>, a <a data-sourcepos=\"7:38-7:66\" href=\"./other.md#part\" rel=\"noopener noreferrer\">local link</a>, an\n<a data-sourcepos=\"8:1-8:42\" href=\"https://example.com/a?b=1\" rel=\"noopener noreferrer\">external link</a> and an image <img data-sourcepos=\"8:57-8:91\" src=\"images/pic.png\" alt=\"alt text\" title=\"Title\">.</p>\n<h2 data-sourcepos=\"10:1-10:11\">Repeated<a href=\"#repeated\" rel=\"noopener noreferrer\"></a></h2>\n<h2 data-sourcepos=\"12:1-12:11\">Repeated<a href=\"#repeated-1\" rel=\"noopener noreferrer\"></a></h2>\n<blockquote data-sourcepos=\"14:1-16:16\">\n<p data-sourcepos=\"14:3-14:7\">quote</p>\n<blockquote data-sourcepos=\"16:3-16:16\">\n<p data-sourcepos=\"16:5-16:16\">nested quote</p>\n</blockquote>\n</blockquote>\n<ul data-sourcepos=\"18:1-21:15\">\n<li data-sourcepos=\"18:1-19:32\">item one\n<ul data-sourcepos=\"19:3-19:32\">\n<li data-sourcepos=\"19:3-19:32\">nested <a data-sourcepos=\"19:12-19:32\" href=\"docs/guide.md\" rel=\"noopener noreferrer\">link</a></li>\n</ul>\n</li>\n<li data-sourcepos=\"20:1-20:15\"> done task</li>\n<li data-sourcepos=\"21:1-21:15\"> open task</li>\n</ul>\n<table data-sourcepos=\"23:1-26:17\">\n<thead>\n<tr data-sourcepos=\"23:1-23:16\">\n<th data-sourcepos=\"23:2-23:7\">Name</th>\n<th data-sourcepos=\"23:9-23:15\">Value</th>\n</tr>\n</thead>\n<tbody>\n<tr data-sourcepos=\"25:1-25:13\">\n<td data-sourcepos=\"25:2-25:8\">café</td>\n<td data-sourcepos=\"25:10-25:12\">1</td>\n</tr>\n<tr data-sourcepos=\"26:1-26:17\">\n<td data-sourcepos=\"26:2-26:12\">日本語</td>\n<td data-sourcepos=\"26:14-26:16\">2</td>\n</tr>\n</tbody>\n</table>\n<pre data-sourcepos=\"28:1-30:3\"><code class=\"\">fn main() { println!(\"héllo\"); }\n</code></pre>\n<p data-sourcepos=\"32:1-32:88\"><a href=\"https://example.org/raw\" rel=\"noopener noreferrer\">raw anchor</a> and <img src=\"raw.png\" alt=\"raw image\"></p>\n<div>\n<a href=\"docs/raw.md\" rel=\"noopener noreferrer\"><img src=\"logo.png\" alt=\"logo\"></a>\n</div>\n<p data-sourcepos=\"38:1-38:23\">Footnote reference<sup data-sourcepos=\"38:19-38:22\"><a href=\"#fn-1\" rel=\"noopener noreferrer\">1</a></sup>.</p>\n<div class=\"markdown-alert markdown-alert-note\" data-sourcepos=\"42:1-43:17\">\n<p class=\"markdown-alert-title\">Note</p>\n<p data-sourcepos=\"43:3-43:17\">An alert block.</p>\n</div>\n<p data-sourcepos=\"45:1-47:2\"><span data-math-style=\"display\" data-sourcepos=\"45:1-47:2\">\nx^2 + y^2\n</span></p>\n\n<ol>\n<li data-sourcepos=\"40:1-40:24\">\n<p data-sourcepos=\"40:7-40:24\">The footnote text. <a href=\"#fnref-1\" rel=\"noopener noreferrer\">↩</a></p>\n</li>\n</ol>\n\n",
-      "mapId": "map-text-4-24-0"
+      "html": "<p data-sourcepos=\"7:1-8:92\">A paragraph with <strong data-sourcepos=\"7:18-7:25\">bold</strong>, <code data-sourcepos=\"7:28-7:33\">code</code>, a <a data-sourcepos=\"7:38-7:66\" href=\"./other.md#part\" rel=\"noopener noreferrer\">local link</a>, an\n",
+      "mapId": "map-heading-30-49-0"
+    },
+    {
+      "html": "<a data-sourcepos=\"8:1-8:42\" href=\"https://example.com/a?b=1\" rel=\"noopener noreferrer\">external link</a> and an image <img data-sourcepos=\"8:57-8:91\" src=\"images/pic.png\" alt=\"alt text\" title=\"Title\">.</p>\n<h2 data-sourcepos=\"10:1-10:11\">Repeated<a href=\"#repeated\" rel=\"noopener noreferrer\"></a></h2>\n<h2 data-sourcepos=\"12:1-12:11\">Repeated<a href=\"#repeated-1\" rel=\"noopener noreferrer\"></a></h2>\n<blockquote data-sourcepos=\"14:1-16:16\">\n<p data-sourcepos=\"14:3-14:7\">quote</p>\n<blockquote data-sourcepos=\"16:3-16:16\">\n<p data-sourcepos=\"16:5-16:16\">nested quote</p>\n</blockquote>\n</blockquote>\n<ul data-sourcepos=\"18:1-21:15\">\n<li data-sourcepos=\"18:1-19:32\">item one\n<ul data-sourcepos=\"19:3-19:32\">\n<li data-sourcepos=\"19:3-19:32\">nested <a data-sourcepos=\"19:12-19:32\" href=\"docs/guide.md\" rel=\"noopener noreferrer\">link</a></li>\n</ul>\n</li>\n<li data-sourcepos=\"20:1-20:15\"><input type=\"checkbox\" checked=\"\" disabled=\"\"> done task</li>\n<li data-sourcepos=\"21:1-21:15\"><input type=\"checkbox\" disabled=\"\"> open task</li>\n</ul>\n<table data-sourcepos=\"23:1-26:17\">\n<thead>\n<tr data-sourcepos=\"23:1-23:16\">\n<th data-sourcepos=\"23:2-23:7\">Name</th>\n<th data-sourcepos=\"23:9-23:15\">Value</th>\n</tr>\n</thead>\n<tbody>\n<tr data-sourcepos=\"25:1-25:13\">\n<td data-sourcepos=\"25:2-25:8\">café</td>\n<td data-sourcepos=\"25:10-25:12\">1</td>\n</tr>\n<tr data-sourcepos=\"26:1-26:17\">\n<td data-sourcepos=\"26:2-26:12\">日本語</td>\n<td data-sourcepos=\"26:14-26:16\">2</td>\n</tr>\n</tbody>\n</table>\n<pre data-sourcepos=\"28:1-30:3\"><code class=\"language-rust\">fn main() { println!(\"héllo\"); }\n</code></pre>\n<p data-sourcepos=\"32:1-32:88\"><a href=\"https://example.org/raw\" rel=\"noopener noreferrer\">raw anchor</a> and <img src=\"raw.png\" alt=\"raw image\"></p>\n<div>\n<a href=\"docs/raw.md\" rel=\"noopener noreferrer\"><img src=\"logo.png\" alt=\"logo\"></a>\n</div>\n<p data-sourcepos=\"38:1-38:23\">Footnote reference<sup data-sourcepos=\"38:19-38:22\"><a href=\"#fn-1\" rel=\"noopener noreferrer\">1</a></sup>.</p>\n<div class=\"markdown-alert markdown-alert-note\" data-sourcepos=\"42:1-43:17\">\n<p class=\"markdown-alert-title\">Note</p>\n<p data-sourcepos=\"43:3-43:17\">An alert block.</p>\n</div>\n<p data-sourcepos=\"45:1-47:2\"><span data-math-style=\"display\" data-sourcepos=\"45:1-47:2\">\nx^2 + y^2\n</span></p>\n\n<ol>\n<li data-sourcepos=\"40:1-40:24\">\n<p data-sourcepos=\"40:7-40:24\">The footnote text. <a href=\"#fnref-1\" rel=\"noopener noreferrer\">↩</a></p>\n</li>\n</ol>\n\n",
+      "mapId": "map-text-32-49-0"
     }
   ],
   "headings": [
     {
-      "level": 2,
-      "slug": "title-frame-fixture",
-      "text": "title: Frame fixture"
-    },
-    {
       "level": 1,
-      "slug": "frame-fixture",
+      "slug": "frame-fixture-",
       "text": "Frame fixture ✨"
     },
     {
@@ -31,11 +26,11 @@
     },
     {
       "level": 2,
-      "slug": "repeated-2",
+      "slug": "repeated-1",
       "text": "Repeated"
     }
   ],
-  "html": "<hr data-sourcepos=\"1:1-1:3\">\n<h2 data-sourcepos=\"2:1-3:3\">title: Frame fixture<a href=\"#title-frame-fixture\" rel=\"noopener noreferrer\"></a></h2>\n<h1 data-sourcepos=\"5:1-5:19\">Frame fixture ✨<a href=\"#frame-fixture-\" rel=\"noopener noreferrer\"></a></h1>\n<p data-sourcepos=\"7:1-8:92\">A paragraph with <strong data-sourcepos=\"7:18-7:25\">bold</strong>, <code data-sourcepos=\"7:28-7:33\">code</code>, a <a data-sourcepos=\"7:38-7:66\" href=\"./other.md#part\" rel=\"noopener noreferrer\">local link</a>, an\n<a data-sourcepos=\"8:1-8:42\" href=\"https://example.com/a?b=1\" rel=\"noopener noreferrer\">external link</a> and an image <img data-sourcepos=\"8:57-8:91\" src=\"images/pic.png\" alt=\"alt text\" title=\"Title\">.</p>\n<h2 data-sourcepos=\"10:1-10:11\">Repeated<a href=\"#repeated\" rel=\"noopener noreferrer\"></a></h2>\n<h2 data-sourcepos=\"12:1-12:11\">Repeated<a href=\"#repeated-1\" rel=\"noopener noreferrer\"></a></h2>\n<blockquote data-sourcepos=\"14:1-16:16\">\n<p data-sourcepos=\"14:3-14:7\">quote</p>\n<blockquote data-sourcepos=\"16:3-16:16\">\n<p data-sourcepos=\"16:5-16:16\">nested quote</p>\n</blockquote>\n</blockquote>\n<ul data-sourcepos=\"18:1-21:15\">\n<li data-sourcepos=\"18:1-19:32\">item one\n<ul data-sourcepos=\"19:3-19:32\">\n<li data-sourcepos=\"19:3-19:32\">nested <a data-sourcepos=\"19:12-19:32\" href=\"docs/guide.md\" rel=\"noopener noreferrer\">link</a></li>\n</ul>\n</li>\n<li data-sourcepos=\"20:1-20:15\"> done task</li>\n<li data-sourcepos=\"21:1-21:15\"> open task</li>\n</ul>\n<table data-sourcepos=\"23:1-26:17\">\n<thead>\n<tr data-sourcepos=\"23:1-23:16\">\n<th data-sourcepos=\"23:2-23:7\">Name</th>\n<th data-sourcepos=\"23:9-23:15\">Value</th>\n</tr>\n</thead>\n<tbody>\n<tr data-sourcepos=\"25:1-25:13\">\n<td data-sourcepos=\"25:2-25:8\">café</td>\n<td data-sourcepos=\"25:10-25:12\">1</td>\n</tr>\n<tr data-sourcepos=\"26:1-26:17\">\n<td data-sourcepos=\"26:2-26:12\">日本語</td>\n<td data-sourcepos=\"26:14-26:16\">2</td>\n</tr>\n</tbody>\n</table>\n<pre data-sourcepos=\"28:1-30:3\"><code class=\"\">fn main() { println!(\"héllo\"); }\n</code></pre>\n<p data-sourcepos=\"32:1-32:88\"><a href=\"https://example.org/raw\" rel=\"noopener noreferrer\">raw anchor</a> and <img src=\"raw.png\" alt=\"raw image\"></p>\n<div>\n<a href=\"docs/raw.md\" rel=\"noopener noreferrer\"><img src=\"logo.png\" alt=\"logo\"></a>\n</div>\n<p data-sourcepos=\"38:1-38:23\">Footnote reference<sup data-sourcepos=\"38:19-38:22\"><a href=\"#fn-1\" rel=\"noopener noreferrer\">1</a></sup>.</p>\n<div class=\"markdown-alert markdown-alert-note\" data-sourcepos=\"42:1-43:17\">\n<p class=\"markdown-alert-title\">Note</p>\n<p data-sourcepos=\"43:3-43:17\">An alert block.</p>\n</div>\n<p data-sourcepos=\"45:1-47:2\"><span data-math-style=\"display\" data-sourcepos=\"45:1-47:2\">\nx^2 + y^2\n</span></p>\n\n<ol>\n<li data-sourcepos=\"40:1-40:24\">\n<p data-sourcepos=\"40:7-40:24\">The footnote text. <a href=\"#fnref-1\" rel=\"noopener noreferrer\">↩</a></p>\n</li>\n</ol>\n\n",
+  "html": "<table class=\"front-matter\" data-sourcepos=\"1:1-3:3\" aria-label=\"Front matter\"><thead><tr><th scope=\"col\">title</th></tr></thead><tbody><tr><td>Frame fixture</td></tr></tbody></table>\n<h1 data-sourcepos=\"5:1-5:19\">Frame fixture ✨<a href=\"#frame-fixture-\" rel=\"noopener noreferrer\"></a></h1>\n<p data-sourcepos=\"7:1-8:92\">A paragraph with <strong data-sourcepos=\"7:18-7:25\">bold</strong>, <code data-sourcepos=\"7:28-7:33\">code</code>, a <a data-sourcepos=\"7:38-7:66\" href=\"./other.md#part\" rel=\"noopener noreferrer\">local link</a>, an\n<a data-sourcepos=\"8:1-8:42\" href=\"https://example.com/a?b=1\" rel=\"noopener noreferrer\">external link</a> and an image <img data-sourcepos=\"8:57-8:91\" src=\"images/pic.png\" alt=\"alt text\" title=\"Title\">.</p>\n<h2 data-sourcepos=\"10:1-10:11\">Repeated<a href=\"#repeated\" rel=\"noopener noreferrer\"></a></h2>\n<h2 data-sourcepos=\"12:1-12:11\">Repeated<a href=\"#repeated-1\" rel=\"noopener noreferrer\"></a></h2>\n<blockquote data-sourcepos=\"14:1-16:16\">\n<p data-sourcepos=\"14:3-14:7\">quote</p>\n<blockquote data-sourcepos=\"16:3-16:16\">\n<p data-sourcepos=\"16:5-16:16\">nested quote</p>\n</blockquote>\n</blockquote>\n<ul data-sourcepos=\"18:1-21:15\">\n<li data-sourcepos=\"18:1-19:32\">item one\n<ul data-sourcepos=\"19:3-19:32\">\n<li data-sourcepos=\"19:3-19:32\">nested <a data-sourcepos=\"19:12-19:32\" href=\"docs/guide.md\" rel=\"noopener noreferrer\">link</a></li>\n</ul>\n</li>\n<li data-sourcepos=\"20:1-20:15\"><input type=\"checkbox\" checked=\"\" disabled=\"\"> done task</li>\n<li data-sourcepos=\"21:1-21:15\"><input type=\"checkbox\" disabled=\"\"> open task</li>\n</ul>\n<table data-sourcepos=\"23:1-26:17\">\n<thead>\n<tr data-sourcepos=\"23:1-23:16\">\n<th data-sourcepos=\"23:2-23:7\">Name</th>\n<th data-sourcepos=\"23:9-23:15\">Value</th>\n</tr>\n</thead>\n<tbody>\n<tr data-sourcepos=\"25:1-25:13\">\n<td data-sourcepos=\"25:2-25:8\">café</td>\n<td data-sourcepos=\"25:10-25:12\">1</td>\n</tr>\n<tr data-sourcepos=\"26:1-26:17\">\n<td data-sourcepos=\"26:2-26:12\">日本語</td>\n<td data-sourcepos=\"26:14-26:16\">2</td>\n</tr>\n</tbody>\n</table>\n<pre data-sourcepos=\"28:1-30:3\"><code class=\"language-rust\">fn main() { println!(\"héllo\"); }\n</code></pre>\n<p data-sourcepos=\"32:1-32:88\"><a href=\"https://example.org/raw\" rel=\"noopener noreferrer\">raw anchor</a> and <img src=\"raw.png\" alt=\"raw image\"></p>\n<div>\n<a href=\"docs/raw.md\" rel=\"noopener noreferrer\"><img src=\"logo.png\" alt=\"logo\"></a>\n</div>\n<p data-sourcepos=\"38:1-38:23\">Footnote reference<sup data-sourcepos=\"38:19-38:22\"><a href=\"#fn-1\" rel=\"noopener noreferrer\">1</a></sup>.</p>\n<div class=\"markdown-alert markdown-alert-note\" data-sourcepos=\"42:1-43:17\">\n<p class=\"markdown-alert-title\">Note</p>\n<p data-sourcepos=\"43:3-43:17\">An alert block.</p>\n</div>\n<p data-sourcepos=\"45:1-47:2\"><span data-math-style=\"display\" data-sourcepos=\"45:1-47:2\">\nx^2 + y^2\n</span></p>\n\n<ol>\n<li data-sourcepos=\"40:1-40:24\">\n<p data-sourcepos=\"40:7-40:24\">The footnote text. <a href=\"#fnref-1\" rel=\"noopener noreferrer\">↩</a></p>\n</li>\n</ol>\n\n",
   "id": "doc-golden",
   "issues": [
     {
@@ -92,27 +87,10 @@
     "spans": [
       {
         "attrs": {},
-        "kind": "thematic_break",
-        "mapId": "map-thematic_break-0-3-0",
-        "sourceByteEnd": 3,
-        "sourceByteStart": 0
-      },
-      {
-        "attrs": {
-          "level": 2,
-          "setext": true
-        },
-        "kind": "heading",
-        "mapId": "map-heading-4-28-0",
+        "kind": "front_matter",
+        "mapId": "map-front_matter-0-28-0",
         "sourceByteEnd": 28,
-        "sourceByteStart": 4
-      },
-      {
-        "attrs": {},
-        "kind": "text",
-        "mapId": "map-text-4-24-0",
-        "sourceByteEnd": 24,
-        "sourceByteStart": 4
+        "sourceByteStart": 0
       },
       {
         "attrs": {

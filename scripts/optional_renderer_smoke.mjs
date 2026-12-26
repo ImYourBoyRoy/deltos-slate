@@ -98,7 +98,7 @@ mermaid.initialize({
     fontSize: '16px',
   },
 });
-const mermaidResult = await mermaid.render('markdown-desktop-smoke', 'flowchart TD\n A-->B');
+const mermaidResult = await mermaid.render('deltos-slate-smoke', 'flowchart TD\n A-->B');
 
 if (!graphvizSvg.includes('<svg') || !mermaidResult.svg.includes('<svg')) {
   throw new Error('Optional renderer smoke did not produce SVG output');

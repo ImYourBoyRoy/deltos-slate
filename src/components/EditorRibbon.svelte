@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { applyFormatting, type EditResult, type FormatAction, type TextSelection } from '../lib/formatting';
+  import { applyFormatting, applyFormattingAt, INLINE_MARKERS, inlineTargetAt, inlineWrapping, type EditResult, type FormatAction, type TextSelection } from '../lib/formatting';
   import {
     applyHeadingLevel,
     insertAlert,
@@ -24,8 +24,10 @@
   import type { TableEditAction } from '../lib/table-edit';
   import type { MarkdownProfile } from '../lib/types';
   import { sourceTextIsInsideFence } from '../lib/slash';
+  import { carryOffset, insertAfterBlock, insertAtCaret, type InsertPlace, type PickedImage } from '../lib/insert-place';
+  import { invokeErrorMessage } from '../lib/invoke-error';
   import { diagramInsertAvailable } from '../lib/markdown-profile';
-  import { insertTableOfContents } from '../lib/toc';
+  import { insertTableOfContents, tableOfContentsMarkdown } from '../lib/toc';
   import { insertMedia, isSafeMediaPoster, isSafeMediaReference, mediaEmbedFor, type MediaInsertKind } from '../lib/media';
   import { layout } from '../lib/layout-policy.svelte';
   import BottomSheet from './BottomSheet.svelte';
@@ -51,7 +53,7 @@
     profile = 'github',
     selection,
     blockSelection,
-    selectedText = '',
+    selectedText: selectedSource = '',
     selectedBlockKind = '',
     selectedBlockAttrs = {},
     tableSelection,
@@ -63,10 +65,9 @@
     onApply,
     onTableEdit = () => undefined,
     onSave,
-    onDoneEditing = () => undefined,
+    savesItself = false,
     onFind = () => undefined,
     onIssues = () => undefined,
-    onToggleSource = () => undefined,
     blockMoveUpTarget = null,
     blockMoveDownTarget = null,
     onMoveBlockUp = () => undefined,
@@ -74,6 +75,8 @@
     focusTab,
     onInsertRequestConsumed = () => undefined,
     onFocusTabConsumed = () => undefined,
+    insertPlace = () => null,
+    onPickImage,
     onUndo,
     onRedo,
     dirty,
@@ -93,13 +96,17 @@
     tableBodyRowCount?: number | undefined;
     tableColumnCount?: number | undefined;
     insertRequest?: { kind: InsertKind; token: number } | null;
-    onApply: (patch: (current: string) => EditResult) => void;
+    onApply: (patch: (current: string) => EditResult, options?: { keepCaret?: boolean }) => void | Promise<void>;
+    /** Where an insert goes when there is a caret but no selected text. */
+    insertPlace?: () => InsertPlace | null;
+    /** Let the user choose a picture and copy it next to the document. */
+    onPickImage?: (() => Promise<PickedImage | null>) | undefined;
     onTableEdit?: (action: TableEditAction) => void;
     onSave: () => void;
-    onDoneEditing?: () => void;
+    /** Automatic saving looks after this document: no Save button. */
+    savesItself?: boolean;
     onFind?: () => void;
     onIssues?: () => void;
-    onToggleSource?: () => void;
     blockMoveUpTarget?: string | null;
     blockMoveDownTarget?: string | null;
     onMoveBlockUp?: () => void;
@@ -128,6 +135,8 @@
   let linkLabel = $state('');
   let linkUrl = $state('');
   let linkTitle = $state('');
+  let place: InsertPlace | null = null;
+  let pickingImage = $state(false);
   let imageAlt = $state('');
   let imageUrl = $state('');
   let imageTitle = $state('');
@@ -194,7 +203,7 @@
   let blockImageWidth = $derived(isImageBlockKind(selectedBlockKind) && parsedImage ? parsedImage.width : '');
   let blockImageHeight = $derived(isImageBlockKind(selectedBlockKind) && parsedImage ? parsedImage.height : '');
   let blockImageAlign = $derived<'inline' | 'left' | 'center' | 'right'>(isImageBlockKind(selectedBlockKind) && parsedImage ? parsedImage.align : 'inline');
-  let blockLinkLabel = $derived(isLinkBlockKind(selectedBlockKind) ? (parsedLink?.label ?? selectedText) : '');
+  let blockLinkLabel = $derived(isLinkBlockKind(selectedBlockKind) ? (parsedLink?.label ?? selectedSource) : '');
   let blockLinkHref = $derived(isLinkBlockKind(selectedBlockKind) ? (parsedLink?.url ?? String(selectedBlockAttrs.target ?? '')) : '');
   let blockLinkTitle = $derived(isLinkBlockKind(selectedBlockKind) ? (parsedLink?.title ?? String(selectedBlockAttrs.title ?? '')) : '');
   let hasExplicitImageLayout = $derived(Boolean(
@@ -212,7 +221,8 @@
 
   $effect(() => {
     if (!insertRequest) return;
-    openDialog(insertRequest.kind);
+    // A /command replaces the command itself, which is the selection.
+    openDialog(insertRequest.kind, null);
     onInsertRequestConsumed(insertRequest.token);
   });
 
@@ -228,29 +238,47 @@
     queueMicrotask(() => node.focus());
   }
 
+  // With a picture button, opening the form should not also open a phone's keyboard.
+  function focusUnlessPicking(node: HTMLInputElement) {
+    if (!onPickImage) focusField(node);
+  }
+
   function format(action: FormatAction) {
     if (editingDisabled) return;
-    onApply((current) => applyFormatting(current, selection, action));
+    // With only a caret, `selection` is the whole block: format the word at the caret instead.
+    const at = action === 'clear' || INLINE_MARKERS[action] ? insertPlace() : null;
+    void onApply((current) => at?.exact
+      ? applyFormattingAt(current, carryOffset(at.source, current, at.caret), action)
+      : applyFormatting(current, selection, action), { keepCaret: at?.exact === true });
   }
 
   function heading(level: number) {
     if (level < 0 || level > 6 || editingDisabled) return;
-    onApply((current) => applyHeadingLevel(current, selection, level));
+    void onApply((current) => applyHeadingLevel(current, selection, level));
   }
 
-  function isWrapped(marker: string, before = marker, after = marker) {
-    const value = source.slice(selection.from, selection.to);
-    if (value.length > before.length + after.length && value.startsWith(before) && value.endsWith(after)) return true;
-    if (marker === '*' && (source.slice(Math.max(0, selection.from - 2), selection.from) === '**'
-      || source.slice(selection.to, selection.to + 2) === '**')) return false;
-    return source.slice(Math.max(0, selection.from - before.length), selection.from) === before
-      && source.slice(selection.to, selection.to + after.length) === after;
+  /** Whether a format is on: at the caret, or for the selected text. */
+  let activeFormats = $derived.by(() => {
+    const at = editing ? caretFor(selection) : null;
+    return new Set(Object.entries(INLINE_MARKERS).filter(([action, [before, after]]) => inlineWrapping(
+      source,
+      at?.exact && at.source === source ? inlineTargetAt(source, at.caret, action as FormatAction) : selection,
+      before,
+      after,
+    )).map(([action]) => action));
+  });
+
+  // The page reports a caret move as a new selection object, often with the same offsets.
+  function caretFor(_moved: TextSelection) {
+    return insertPlace();
   }
 
-  function openDialog(kind: InsertKind) {
+  function openDialog(kind: InsertKind, at: InsertPlace | null = insertPlace()) {
     if (editingDisabled) return;
     dialogError = '';
     dialog = kind;
+    place = at;
+    const selectedText = at ? '' : selectedSource;
     if (kind === 'link') {
       linkLabel = selectedText;
       linkUrl = '';
@@ -268,6 +296,31 @@
       mediaSource = '';
       mediaTitle = selectedText.trim() || 'Video';
       mediaPoster = '';
+    }
+  }
+
+  /** Insert at the selection, or without one beside the block or at the caret. */
+  function applyInsert(kind: 'inline' | 'block', insert: (source: string, selection: TextSelection) => EditResult, at = place) {
+    return onApply((current) => {
+      if (!at) return insert(current, selection);
+      return kind === 'block' ? insertAfterBlock(current, at, insert) : insertAtCaret(current, at, insert);
+    });
+  }
+
+  async function chooseImage() {
+    if (!onPickImage || pickingImage) return;
+    pickingImage = true;
+    dialogError = '';
+    try {
+      const picked = await onPickImage();
+      if (!picked) return;
+      await applyInsert('block', (current, at) => insertImage(current, at, imageAlt.trim() || picked.name, picked.path, imageTitle));
+      closeDialog();
+      await picked.settle();
+    } catch (error) {
+      dialogError = invokeErrorMessage(error);
+    } finally {
+      pickingImage = false;
     }
   }
 
@@ -294,21 +347,21 @@
         dialogError = 'Enter an http(s), mailto, or document-relative URL.';
         return;
       }
-      onApply((current) => insertLink(current, selection, linkLabel, linkUrl, linkTitle));
+      void applyInsert('inline', (current, at) => insertLink(current, at, linkLabel, linkUrl, linkTitle));
     } else if (dialog === 'image') {
       if (!isSafeMarkdownUrl(imageUrl)) {
         dialogError = 'Enter a relative path or an http(s) image URL.';
         return;
       }
-       onApply((current) => insertImage(current, selection, imageAlt, imageUrl, imageTitle));
+      void applyInsert('block', (current, at) => insertImage(current, at, imageAlt, imageUrl, imageTitle));
     } else if (dialog === 'table') {
-      onApply((current) => insertTable(current, selection, tableRows, tableCols));
+      void applyInsert('block', (current, at) => insertTable(current, at, tableRows, tableCols));
     } else if (dialog === 'fence') {
-      onApply((current) => insertFence(current, selection, fenceLanguage));
+      void applyInsert('block', (current, at) => insertFence(current, at, fenceLanguage));
     } else if (dialog === 'footnote') {
-      onApply((current) => insertFootnote(current, selection, footnoteLabel, footnoteNote));
+      void applyInsert('inline', (current, at) => insertFootnote(current, at, footnoteLabel, footnoteNote));
     } else if (dialog === 'math') {
-      onApply((current) => insertMath(current, selection, mathExpression, mathBlock));
+      void applyInsert(mathBlock ? 'block' : 'inline', (current, at) => insertMath(current, at, mathExpression, mathBlock));
     } else if (dialog === 'media') {
       if (!isSafeMediaReference(mediaSource) || !isSafeMediaPoster(mediaPoster)) {
         dialogError = 'Enter a document-relative video path or an HTTPS media URL.';
@@ -327,22 +380,29 @@
         dialogError = 'Enter a valid YouTube, Vimeo, or Google Drive video URL.';
         return;
       }
-      onApply((current) => insertMedia(current, selection, mediaKind, mediaSource, mediaTitle, mediaPoster));
+      void applyInsert('block', (current, at) => insertMedia(current, at, mediaKind, mediaSource, mediaTitle, mediaPoster));
     }
     closeDialog();
+  }
+
+  function insertContents() {
+    if (editingDisabled) return;
+    const at = insertPlace();
+    void onApply((current) => at
+      ? insertAfterBlock(current, at, () => ({ source: tableOfContentsMarkdown(current), selection: { from: 0, to: 0 } }))
+      : insertTableOfContents(current, selection));
   }
 
   function insertQuick(kind: 'rule' | 'mermaid' | 'dot') {
     if (editingDisabled) return;
     if (kind === 'dot' && !graphvizAvailable) return;
-    if (kind === 'rule') onApply((current) => insertRule(current, selection));
-    else onApply((current) => insertDiagram(current, selection, kind));
+    void applyInsert('block', (current, at) => kind === 'rule' ? insertRule(current, at) : insertDiagram(current, at, kind), insertPlace());
   }
 
   function changeBlockLanguage() {
     if (!hasBlockSelection || selectedBlockAttrs.fenced !== true
       || (selectedBlockKind !== 'code_block' && selectedBlockKind !== 'diagram')) return;
-    onApply((current) => updateFenceLanguage(current, targetSelection, blockLanguage));
+    void onApply((current) => updateFenceLanguage(current, targetSelection, blockLanguage));
   }
 
   function changeImage() {
@@ -355,14 +415,14 @@
       height: imageLayoutAvailable ? blockImageHeight : '',
       align: imageLayoutAvailable ? blockImageAlign : 'inline',
     } as const;
-    onApply((current) => imageLayoutRequiresConversion && hasExplicitImageLayout
+    void onApply((current) => imageLayoutRequiresConversion && hasExplicitImageLayout
       ? convertReferenceImageToHtml(current, targetSelection, values, { kind: selectedBlockKind })
       : updateImageObject(current, targetSelection, values, { kind: selectedBlockKind }));
   }
 
   function changeLink() {
     if (!hasBlockSelection || !linkObjectEditable || !isSafeMarkdownUrl(blockLinkHref)) return;
-    onApply((current) => updateLinkObject(current, targetSelection, {
+    void onApply((current) => updateLinkObject(current, targetSelection, {
       label: blockLinkLabel,
       url: blockLinkHref,
       title: blockLinkTitle,
@@ -371,12 +431,12 @@
 
   function changeTask(checked: boolean) {
     if (!hasBlockSelection) return;
-    onApply((current) => setTaskChecked(current, targetSelection, checked));
+    void onApply((current) => setTaskChecked(current, targetSelection, checked));
   }
 
   function changeAlert() {
     if (!hasBlockSelection) return;
-    onApply((current) => updateAlertType(current, targetSelection, blockAlertType));
+    void onApply((current) => updateAlertType(current, targetSelection, blockAlertType));
   }
 
   const insertTitles: Partial<Record<InsertKind, string>> = {
@@ -614,8 +674,12 @@
           <label>Title <span>(optional)</span><input bind:value={linkTitle} placeholder="Hover title" /></label>
         {:else if dialog === 'image'}
           {#if !phoneForm}<p class="dlg-note">Use a workspace-relative path such as <code>assets/photo.webp</code>, or an https URL. The saved destination stays Markdown-safe.</p>{/if}
-          <label>Alt text<input use:focusField bind:value={imageAlt} placeholder="Describe the image" /></label>
-          <label>Path or URL<input bind:value={imageUrl} placeholder="assets/diagram.png" required /></label>
+          {#if onPickImage}
+            <button class="secondary-button insert-pick" type="button" data-autofocus disabled={pickingImage} onclick={() => void chooseImage()}>{pickingImage ? 'Adding picture…' : 'Choose a picture…'}</button>
+            <p class="dlg-note">It is copied next to the document, or into the file itself for Slate.</p>
+          {/if}
+          <label>{onPickImage ? 'Description' : 'Alt text'}<input use:focusUnlessPicking bind:value={imageAlt} placeholder="Describe the image" /></label>
+          <label>{onPickImage ? 'Or a path or web address' : 'Path or URL'}<input bind:value={imageUrl} placeholder="assets/diagram.png" required /></label>
           <label>Title <span>(optional)</span><input bind:value={imageTitle} placeholder="Hover title" /></label>
         {:else if dialog === 'table'}
           {#if !phoneForm}<p class="dlg-note">Creates a GitHub-flavored Markdown table at the caret.</p>{/if}
@@ -726,8 +790,8 @@
         {@render barButton('undo', 'Undo', () => runHistory('undo'), { disabled })}
         {@render barButton('redo', 'Redo', () => runHistory('redo'), { disabled })}
         <span class="phone-divider" aria-hidden="true"></span>
-        {@render barButton('bold', 'Bold', () => format('bold'), { pressed: isWrapped('**'), disabled: editingDisabled, title: protectedSourceSelection ? 'Inline formatting is source-only inside this block' : 'Bold' })}
-        {@render barButton('italic', 'Italic', () => format('italic'), { pressed: isWrapped('*'), disabled: editingDisabled, title: protectedSourceSelection ? 'Inline formatting is source-only inside this block' : 'Italic' })}
+        {@render barButton('bold', 'Bold', () => format('bold'), { pressed: activeFormats.has('bold'), disabled: editingDisabled, title: protectedSourceSelection ? 'Inline formatting is source-only inside this block' : 'Bold' })}
+        {@render barButton('italic', 'Italic', () => format('italic'), { pressed: activeFormats.has('italic'), disabled: editingDisabled, title: protectedSourceSelection ? 'Inline formatting is source-only inside this block' : 'Italic' })}
         {@render barButton('heading', 'Heading level', () => (headingOpen = true), { pressed: selectedHeadingLevel > 0, popup: 'dialog', disabled: editingDisabled, title: 'Paragraph style' })}
         {@render barButton('link', 'Link', () => openDialog('link'), { disabled: editingDisabled })}
         {@render barButton('listBullet', 'Bullets', () => format('bullet'), { disabled: editingDisabled, title: 'Bulleted list' })}
@@ -738,14 +802,16 @@
           {@render barButton('table', 'Table', () => openDialog('table'), { disabled: editingDisabled, title: 'GFM table' })}
         {/if}
         <!-- Last on purpose: the row ends on a half-visible button, and half of this icon reads as a stray chevron. -->
-        {@render barButton('code', 'Inline code', () => format('code'), { pressed: isWrapped('`'), disabled: editingDisabled })}
+        {@render barButton('code', 'Inline code', () => format('code'), { pressed: activeFormats.has('code'), disabled: editingDisabled })}
       </div>
       <div class="phone-pinned" role="group" aria-label="Document actions">
         {@render barButton('more', 'More', () => openMore(), { popup: 'dialog', title: 'More formatting and insert options' })}
+        {#if !savesItself}
         <button class="phone-btn phone-save" class:dirty={dirty === true} type="button" aria-label="Save" title="Save" disabled={disabled} onclick={onSave}>
           <Icon name="save" size={22} />
           {#if dirty === true}<span class="phone-dirty-dot" aria-hidden="true"></span>{/if}
         </button>
+        {/if}
       </div>
     </div>
   </div>
@@ -759,12 +825,12 @@
       </div>
       <span class="rb-sep" aria-hidden="true"></span>
       <div class="rb-group" role="group" aria-label="Text style">
-        {@render deskButton('bold', 'Bold', () => format('bold'), { pressed: isWrapped('**'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Bold' })}
-        {@render deskButton('italic', 'Italic', () => format('italic'), { pressed: isWrapped('*'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Italic' })}
+        {@render deskButton('bold', 'Bold', () => format('bold'), { pressed: activeFormats.has('bold'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Bold' })}
+        {@render deskButton('italic', 'Italic', () => format('italic'), { pressed: activeFormats.has('italic'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Italic' })}
         {#if supportsGithubExtensions}
-          {@render deskButton('strike', 'Strikethrough', () => format('strike'), { pressed: isWrapped('~~'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Strikethrough' })}
+          {@render deskButton('strike', 'Strikethrough', () => format('strike'), { pressed: activeFormats.has('strike'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Strikethrough' })}
         {/if}
-        {@render deskButton('code', 'Inline code', () => format('code'), { pressed: isWrapped('`'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Inline code' })}
+        {@render deskButton('code', 'Inline code', () => format('code'), { pressed: activeFormats.has('code'), disabled: editingDisabled, title: protectedSourceSelection ? inlineProtectedTitle : 'Inline code' })}
       </div>
       <span class="rb-sep" aria-hidden="true"></span>
       <div class="rb-group" role="group" aria-label="Paragraph">
@@ -773,7 +839,7 @@
           heading(value === 'paragraph' ? 0 : Number(value));
         }}>
           <option value="paragraph">Paragraph</option>
-          {#each [1, 2, 3, 4, 5, 6] as level}<option value={level}>Heading {level}</option>{/each}
+          {#each [1, 2, 3, 4, 5, 6] as level}<option value={String(level)}>Heading {level}</option>{/each}
         </select>
         {@render deskButton('listBullet', 'Bullets', () => format('bullet'), { disabled: editingDisabled, title: 'Bulleted list' })}
         {@render deskButton('listNumber', 'Numbers', () => format('numbered'), { disabled: editingDisabled, title: 'Numbered list' })}
@@ -808,9 +874,9 @@
               <h3 id="rp-text" class="rp-heading">Text</h3>
               <div class="rp-grid">
                 {#if supportsGithubExtensions}
-                  {@render menuItem('underline', 'Underline', () => fromMenu(() => format('underline')), { pressed: isWrapped('<ins>', '<ins>', '</ins>'), disabled: editingDisabled })}
-                  {@render menuItem('subscript', 'Subscript', () => fromMenu(() => format('subscript')), { pressed: isWrapped('<sub>', '<sub>', '</sub>'), disabled: editingDisabled })}
-                  {@render menuItem('superscript', 'Superscript', () => fromMenu(() => format('superscript')), { pressed: isWrapped('<sup>', '<sup>', '</sup>'), disabled: editingDisabled })}
+                  {@render menuItem('underline', 'Underline', () => fromMenu(() => format('underline')), { pressed: activeFormats.has('underline'), disabled: editingDisabled })}
+                  {@render menuItem('subscript', 'Subscript', () => fromMenu(() => format('subscript')), { pressed: activeFormats.has('subscript'), disabled: editingDisabled })}
+                  {@render menuItem('superscript', 'Superscript', () => fromMenu(() => format('superscript')), { pressed: activeFormats.has('superscript'), disabled: editingDisabled })}
                 {/if}
                 {@render menuItem('clearFormat', 'Clear inline formatting', () => fromMenu(() => format('clear')), { disabled: editingDisabled })}
               </div>
@@ -821,7 +887,7 @@
                 {@render menuItem('codeBlock', 'Code block', () => fromMenu(() => openDialog('fence')), { disabled: editingDisabled })}
                 {@render menuItem('rule', 'Rule', () => fromMenu(() => insertQuick('rule')), { disabled: editingDisabled, title: 'Horizontal rule' })}
                 {#if supportsGithubExtensions}
-                  {@render menuItem('toc', 'Table of contents', () => fromMenu(() => onApply((current) => insertTableOfContents(current, selection))), { disabled: editingDisabled, title: 'Heading-linked table of contents' })}
+                  {@render menuItem('toc', 'Table of contents', () => fromMenu(() => insertContents()), { disabled: editingDisabled, title: 'Heading-linked table of contents' })}
                   {@render menuItem('footnote', 'Footnote', () => fromMenu(() => openDialog('footnote')), { disabled: editingDisabled })}
                 {/if}
                 {#if diagramInsertAvailable('mermaid', profile)}
@@ -842,7 +908,6 @@
             <section data-group="Layout" aria-labelledby="rp-layout">
               <h3 id="rp-layout" class="rp-heading">View</h3>
               <div class="rp-grid">
-                {@render menuItem('source', 'Show / hide source', () => fromMenu(onToggleSource), { disabled, title: 'Toggle the source drawer (Ctrl+Alt+S)' })}
                 {#if hasBlockSelection && (blockMoveUpTarget || blockMoveDownTarget)}
                   {@render menuItem('arrowUp', 'Move block up', () => fromMenu(onMoveBlockUp), { disabled: disabled || !blockMoveUpTarget })}
                   {@render menuItem('arrowDown', 'Move block down', () => fromMenu(onMoveBlockDown), { disabled: disabled || !blockMoveDownTarget })}
@@ -869,12 +934,11 @@
     </div>
   </div>
 
-  <div class="ribbon-panel-actions" role="group" aria-label="Document actions">
-    {#if editing}
-      <button class="rb-text ribbon-done" type="button" disabled={disabled} title="Finish visual editing" aria-label="Done editing" onclick={onDoneEditing}>Done</button>
-    {/if}
-    <button class="rb-text ribbon-save" class:dirty={dirty === true} type="button" disabled={disabled} title="Save (Ctrl+S)" onclick={onSave}>Save</button>
-  </div>
+  {#if !savesItself}
+    <div class="ribbon-panel-actions" role="group" aria-label="Document actions">
+      <button class="rb-text ribbon-save" class:dirty={dirty === true} type="button" disabled={disabled} title="Save (Ctrl+S)" onclick={onSave}>Save</button>
+    </div>
+  {/if}
 </div>
 {/if}
 
@@ -924,10 +988,10 @@
       <section data-group="Home" aria-labelledby="edit-group-text">
         <h3 id="edit-group-text" class="edit-sheet-heading">Text</h3>
         {#if supportsGithubExtensions}
-          {@render sheetRow('underline', 'Underline', () => fromSheet(() => format('underline')), { pressed: isWrapped('<ins>', '<ins>', '</ins>'), disabled: editingDisabled })}
-          {@render sheetRow('strike', 'Strikethrough', () => fromSheet(() => format('strike')), { pressed: isWrapped('~~'), disabled: editingDisabled })}
-          {@render sheetRow('subscript', 'Subscript', () => fromSheet(() => format('subscript')), { pressed: isWrapped('<sub>', '<sub>', '</sub>'), disabled: editingDisabled })}
-          {@render sheetRow('superscript', 'Superscript', () => fromSheet(() => format('superscript')), { pressed: isWrapped('<sup>', '<sup>', '</sup>'), disabled: editingDisabled })}
+          {@render sheetRow('underline', 'Underline', () => fromSheet(() => format('underline')), { pressed: activeFormats.has('underline'), disabled: editingDisabled })}
+          {@render sheetRow('strike', 'Strikethrough', () => fromSheet(() => format('strike')), { pressed: activeFormats.has('strike'), disabled: editingDisabled })}
+          {@render sheetRow('subscript', 'Subscript', () => fromSheet(() => format('subscript')), { pressed: activeFormats.has('subscript'), disabled: editingDisabled })}
+          {@render sheetRow('superscript', 'Superscript', () => fromSheet(() => format('superscript')), { pressed: activeFormats.has('superscript'), disabled: editingDisabled })}
         {/if}
         {@render sheetRow('clearFormat', 'Clear inline formatting', () => fromSheet(() => format('clear')), { disabled: editingDisabled })}
         {#if supportsGithubExtensions}
@@ -940,7 +1004,7 @@
         {@render sheetRow('image', 'Image', () => fromSheet(() => openDialog('image')), { disabled: editingDisabled })}
         {#if supportsGithubExtensions}
           {@render sheetRow('table', 'Table', () => fromSheet(() => openDialog('table')), { disabled: editingDisabled, title: 'GFM table' })}
-          {@render sheetRow('toc', 'Table of contents', () => fromSheet(() => onApply((current) => insertTableOfContents(current, selection))), { disabled: editingDisabled, title: 'Heading-linked table of contents' })}
+          {@render sheetRow('toc', 'Table of contents', () => fromSheet(() => insertContents()), { disabled: editingDisabled, title: 'Heading-linked table of contents' })}
         {/if}
         {@render sheetRow('codeBlock', 'Code block', () => fromSheet(() => openDialog('fence')), { disabled: editingDisabled })}
         {@render sheetRow('rule', 'Horizontal rule', () => fromSheet(() => insertQuick('rule')), { disabled: editingDisabled })}
@@ -962,7 +1026,6 @@
       </section>
       <section data-group="Layout" aria-labelledby="edit-group-layout">
         <h3 id="edit-group-layout" class="edit-sheet-heading">Layout</h3>
-        {@render sheetRow('source', 'Show / hide source', () => fromSheet(onToggleSource), { disabled })}
         {#if hasBlockSelection && (blockMoveUpTarget || blockMoveDownTarget)}
           {@render sheetRow('arrowUp', 'Move block up', () => fromSheet(onMoveBlockUp), { disabled: disabled || !blockMoveUpTarget })}
           {@render sheetRow('arrowDown', 'Move block down', () => fromSheet(onMoveBlockDown), { disabled: disabled || !blockMoveDownTarget })}

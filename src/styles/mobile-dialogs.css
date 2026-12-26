@@ -112,6 +112,16 @@
 :root[data-layout='compact'] dialog.app-dialog.quick-open .palette-footer,
 :root[data-layout='short'] dialog.app-dialog.quick-open .palette-footer { display: none; }
 
+/* On its side with the keyboard open a phone has room for the field and about two results: one line each, no group names. */
+:root[data-layout='short'][data-keyboard='open'] dialog.app-dialog.quick-open .quick-open-input { min-height: calc(44px + var(--safe-top, 0px)); }
+:root[data-layout='short'][data-keyboard='open'] dialog.app-dialog.quick-open .quick-open-input input { min-height: 44px; }
+:root[data-layout='short'][data-keyboard='open'] dialog.app-dialog.quick-open .quick-open-close { height: 44px; }
+:root[data-layout='short'][data-keyboard='open'] dialog.app-dialog.quick-open .quick-open-list { padding-block: 0; }
+:root[data-layout='short'][data-keyboard='open'] dialog.app-dialog.quick-open .quick-open-group { display: none; }
+:root[data-layout='short'][data-keyboard='open'] dialog.app-dialog.quick-open .quick-open-option { min-height: 40px; padding-block: 0; }
+:root[data-layout='short'][data-keyboard='open'] dialog.app-dialog.quick-open .quick-open-copy { display: flex; align-items: baseline; gap: 12px; }
+:root[data-layout='short'][data-keyboard='open'] dialog.app-dialog.quick-open .quick-open-name { flex: none; max-width: 60%; }
+
 /* ---------------------------------------------------------------------------
  * Confirmation dialogs (.dlg: unencrypted link, unsaved edits, reload, asset drop, ...):
  * on a portrait phone they are bottom sheets with body-size text and 48px actions, not
@@ -156,3 +166,20 @@
 :root[data-layout='short'] .palette .palette-footer { display: none; }
 :root[data-layout='compact'] .palette [role='option'],
 :root[data-layout='short'] .palette [role='option'] { min-height: 48px; }
+
+/* ---------------------------------------------------------------------------
+ * Any dialog while the keyboard is up: it stays in the space above the keyboard. In landscape that
+ * is a strip of a few lines, so title, fields and buttons scroll together there.
+ * ------------------------------------------------------------------------- */
+:root[data-keyboard='open'][data-layout='compact'] dialog.app-dialog.dlg {
+  bottom: var(--keyboard-inset, 0px);
+  max-height: calc(100dvh - var(--safe-top, 0px) - var(--keyboard-inset, 0px) - 16px);
+  padding-block-end: 0;
+}
+:root[data-keyboard='open'][data-layout='short'] dialog.app-dialog.dlg {
+  margin-block: 8px auto;
+  max-height: calc(100dvh - var(--keyboard-inset, 0px) - 16px);
+}
+:root[data-keyboard='open'][data-layout='short'] dialog.app-dialog.dlg { overflow: auto; }
+:root[data-keyboard='open'][data-layout='short'] dialog.app-dialog.dlg :is(.dlg-form, .dlg-body) { flex: none; min-height: auto; overflow: visible; }
+:root[data-keyboard='open'][data-layout='short'] dialog.app-dialog.dlg .dlg-actions { padding-block: 12px; }

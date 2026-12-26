@@ -47,8 +47,8 @@ try {
     if (existsSync(join(root, '.gitmodules'))) throw new Error('Git submodules detected: update/review their revisions separately before using this workflow. Git-sourced pnpm dependencies are supported.');
     for (const command of ['pnpm', 'rustup', 'git']) runCommand(command, ['--version'], root, true);
     if (process.platform === 'win32') {
-      const processes = runCommand('tasklist.exe', ['/FI', 'IMAGENAME eq markdown-desktop.exe', '/FO', 'CSV', '/NH'], root, true);
-      if (/markdown-desktop\.exe/i.test(processes)) throw new Error('Save and close Markdown Desktop before upgrading.');
+      const processes = runCommand('tasklist.exe', ['/FI', 'IMAGENAME eq deltos-slate.exe', '/FO', 'CSV', '/NH'], root, true);
+      if (/deltos-slate\.exe/i.test(processes)) throw new Error('Save and close Deltos Slate before upgrading.');
     }
     mkdirSync(backupRoot, { recursive: true });
     if (!realpathSync(backupRoot).startsWith(`${realpathSync(root)}${sep}`)) throw new Error('Backup directory must remain inside the project');

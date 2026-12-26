@@ -32,6 +32,11 @@ const MAX_RESULT_BYTES: usize = 4 * 1024 * 1024;
 /// gate (`pnpm smoke:packaged`) drives the real binary through it. It is inert
 /// unless the launching process sets `MARKDOWN_DESKTOP_ACCEPTANCE=1`, and it
 /// can write exactly one file: the path in `MARKDOWN_DESKTOP_ACCEPTANCE_OUT`.
+/// Whether this process was launched by the packaged acceptance script.
+pub(crate) fn is_enabled() -> bool {
+    acceptance_enabled(std::env::var("MARKDOWN_DESKTOP_ACCEPTANCE").ok().as_deref())
+}
+
 fn acceptance_enabled(flag: Option<&str>) -> bool {
     flag == Some("1")
 }
@@ -100,7 +105,7 @@ fn write_result(path: &Path, payload: &str) -> Result<(), CommandError> {
 
 #[tauri::command]
 pub fn write_acceptance_result(output_path: String, payload: String) -> Result<(), CommandError> {
-    if !acceptance_enabled(std::env::var("MARKDOWN_DESKTOP_ACCEPTANCE").ok().as_deref()) {
+    if !is_enabled() {
         return Err(CommandError::PathDenied(
             "The acceptance bridge is not enabled for this process.".into(),
         ));

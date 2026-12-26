@@ -8,36 +8,52 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
     <DirectoryRef Id="TARGETDIR">
-      <Component Id="MarkdownDesktopFileIcon.md" Guid="*">
+      <Component Id="DeltosSlateFileIcon.slate" Guid="*">
         <RegistryValue
           Root="HKCU"
-          Key="Software\Classes\Markdown Desktop.md\DefaultIcon"
+          Key="Software\Classes\Deltos Slate.slate\DefaultIcon"
           Type="string"
-          Value="[INSTALLDIR]markdown-desktop.exe,0"
+          Value="[INSTALLDIR]deltos-slate.exe,0"
           KeyPath="yes" />
       </Component>
-      <Component Id="MarkdownDesktopFileIcon.markdown" Guid="*">
+      <Component Id="DeltosSlateFileIcon.textpack" Guid="*">
         <RegistryValue
           Root="HKCU"
-          Key="Software\Classes\Markdown Desktop.markdown\DefaultIcon"
+          Key="Software\Classes\Deltos Slate.textpack\DefaultIcon"
           Type="string"
-          Value="[INSTALLDIR]markdown-desktop.exe,0"
+          Value="[INSTALLDIR]deltos-slate.exe,0"
           KeyPath="yes" />
       </Component>
-      <Component Id="MarkdownDesktopFileIcon.mdown" Guid="*">
+      <Component Id="DeltosSlateFileIcon.md" Guid="*">
         <RegistryValue
           Root="HKCU"
-          Key="Software\Classes\Markdown Desktop.mdown\DefaultIcon"
+          Key="Software\Classes\Deltos Slate.md\DefaultIcon"
           Type="string"
-          Value="[INSTALLDIR]markdown-desktop.exe,0"
+          Value="[INSTALLDIR]deltos-slate.exe,0"
           KeyPath="yes" />
       </Component>
-      <Component Id="MarkdownDesktopFileIcon.mkdown" Guid="*">
+      <Component Id="DeltosSlateFileIcon.markdown" Guid="*">
         <RegistryValue
           Root="HKCU"
-          Key="Software\Classes\Markdown Desktop.mkdown\DefaultIcon"
+          Key="Software\Classes\Deltos Slate.markdown\DefaultIcon"
           Type="string"
-          Value="[INSTALLDIR]markdown-desktop.exe,0"
+          Value="[INSTALLDIR]deltos-slate.exe,0"
+          KeyPath="yes" />
+      </Component>
+      <Component Id="DeltosSlateFileIcon.mdown" Guid="*">
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\Classes\Deltos Slate.mdown\DefaultIcon"
+          Type="string"
+          Value="[INSTALLDIR]deltos-slate.exe,0"
+          KeyPath="yes" />
+      </Component>
+      <Component Id="DeltosSlateFileIcon.mkdown" Guid="*">
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\Classes\Deltos Slate.mkdown\DefaultIcon"
+          Type="string"
+          Value="[INSTALLDIR]deltos-slate.exe,0"
           KeyPath="yes" />
       </Component>
     </DirectoryRef>

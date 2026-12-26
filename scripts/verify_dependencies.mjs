@@ -25,7 +25,7 @@ const commands = [
   ['pnpm', ['smoke:renderers']],
   ['pnpm', ['smoke:media-privacy']],
   ['pnpm', ['smoke:lifecycle']],
-  ['pnpm', ['smoke:block-drag']],
+  ['pnpm', ['smoke:writing']],
   ['pnpm', ['smoke:split']],
   ['pnpm', ['accessibility:audit']],
   ['pnpm', ['wcagate:verify']],

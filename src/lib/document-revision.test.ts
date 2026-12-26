@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   mappingSourceFor,
-  nextDraftState,
   sourceMapIsCurrentFor,
   transformRangeThroughReplacement,
 } from './document-revision';
@@ -70,26 +69,5 @@ describe('draft range transform', () => {
 
   it('rejects a range that only overlaps the replacement', () => {
     expect(transformRangeThroughReplacement({ from: 12, to: 18 }, { from: 10, to: 14 }, 6)).toBeNull();
-  });
-
-  it('records the live draft range after a replacement', () => {
-    expect(nextDraftState('p', { from: 0, to: 4 }, 'Body typed')).toEqual({
-      mapId: 'p',
-      currentRange: { from: 0, to: 10 },
-      expectedMarkdown: 'Body typed',
-      historyBefore: undefined,
-      historyBeforeSelection: undefined,
-    });
-  });
-
-  it('preserves the undo anchor across draft keystrokes', () => {
-    const first = nextDraftState('p', { from: 0, to: 4 }, 'Body', null, {
-      source: 'Body',
-      selection: { from: 0, to: 4 },
-    });
-    expect(first.historyBefore).toBe('Body');
-    const second = nextDraftState('p', { from: 0, to: 4 }, 'Body typed', first);
-    expect(second.historyBefore).toBe('Body');
-    expect(second.historyBeforeSelection).toEqual({ from: 0, to: 4 });
   });
 });

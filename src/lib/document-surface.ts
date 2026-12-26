@@ -6,15 +6,16 @@
  * keeps its own fine-grained dependency) and a stable `actions` object. The
  * props MarkdownView and MarkdownEditor receive are unchanged.
  */
+import type { FormatAction } from './formatting';
+import type { DocumentPreview } from './ipc';
 import type { FindState } from './find-state.svelte';
 import type { TextSelection } from './formatting';
 import type { DocumentLoadingState } from './document-loading';
 import type { MediaPreview } from './media-preview';
 import type { SourceDocumentChange } from './source-sync';
 import type { SlashCommand } from './slash';
-import type { TableEditAction } from './table-edit';
 import type { CompatibilityTarget, MarkdownProfile, ViewMode } from './types';
-import type { VisualStructurePatch } from './visual-structure';
+import type { LiveFragmentContext } from '../components/LiveFragment.svelte';
 
 export interface CompatibilitySummary {
   label: string;
@@ -24,19 +25,17 @@ export interface CompatibilitySummary {
   info: number;
 }
 
-export interface DocumentSurfaceShortcuts {
-  open: string;
-  quickOpen: string;
-  commands: string;
-}
-
 /** Reactive state the surface renders. Implement with getters, never snapshots. */
 export interface DocumentSurfaceModel {
   readonly showWelcome: boolean;
   readonly recentDocuments: readonly string[];
-  readonly shortcuts: DocumentSurfaceShortcuts;
+  readonly recentPreviews: readonly DocumentPreview[];
   readonly find: FindState;
   readonly editing: boolean;
+  /** The page itself is the editor (one continuous live document). */
+  readonly writing: boolean;
+  /** Draws a piece of Markdown for the writing page. */
+  readonly fragments: LiveFragmentContext;
   readonly sourceViewVisible: boolean;
   readonly splitViewVisible: boolean;
   readonly effectiveViewMode: ViewMode;
@@ -58,11 +57,10 @@ export interface DocumentSurfaceModel {
   readonly headingSlugs: string[];
   readonly hoveredMapIds: string[];
   readonly selectedMapIds: string[];
-  readonly renderResetToken: number;
-  readonly incrementalCommitMapId: string | undefined;
-  readonly incrementalCommitSourceRange: TextSelection | undefined;
   readonly hoveredSourceSelection: TextSelection | null;
   readonly externalSourceSelection: TextSelection | null;
+  /** Where the editor puts the caret after an edit made by a command. */
+  readonly caretRequest: TextSelection | null;
   /** The selection the rendered pane shows as the other pane's copy (Find, or a selection made in Raw). */
   readonly renderedMirrorSelection: TextSelection | null;
   readonly mirrorSourceSelection: TextSelection | null;
@@ -75,12 +73,20 @@ export interface DocumentSurfaceActions {
   // Welcome / chrome
   openFile(): void;
   openFolder(): void;
+  newDocument(): void;
+  openTour(): void;
+  openCloud(): void;
+  /** Phones only, once the app's own documents are listed. */
+  openLibrary?: (() => void) | undefined;
+  quickNote?: (() => void) | undefined;
+  libraryName(): string;
   openRecent(path: string): void;
   retryPreview(): void;
   copySource(): void;
-  exportHtml(): void;
+  exportDocument(): void;
   revealCompatibilityIssues(): void;
-  toggleSource(): void;
+  /** Not offered for a document that is not on disk yet. */
+  showVersions?: (() => void) | undefined;
   toggleReaderFullscreen(): void;
   // Find bar
   findKeydown(event: KeyboardEvent): void;
@@ -92,21 +98,9 @@ export interface DocumentSurfaceActions {
   findReplace(): void;
   findReplaceAll(): void;
   // Rendered pane (MarkdownView)
-  incrementalCommitConsumed(mapId: string): void;
   mapReady(): void;
   mapHover(mapId: string | null): void;
   mapSelect(mapId: string | null, sourceSelection?: TextSelection): void;
-  blockEdit(mapId: string, text: string, replacementMarkdown?: string): boolean;
-  visualDraftEdit(mapId: string, selection: TextSelection, expectedMarkdown: string, replacementMarkdown: string): TextSelection | null;
-  visualDraftCommit(): void;
-  visualStructureEdit(patch: VisualStructurePatch): boolean;
-  visualPaste(mapId: string, selection: TextSelection | null, html: string, plainText: string): void;
-  visualEditRejected(message: string): void;
-  detailsSummaryEdit(mapId: string, text: string): boolean;
-  tableEdit(action: TableEditAction, mapId?: string): void;
-  blockMove(movingMapId: string, targetMapId: string, position: 'before' | 'after'): void;
-  blockDelete(mapId: string): void;
-  slashCommand(mapId: string, command: SlashCommand, sourceSelection?: TextSelection): void;
   revealSource(mapId: string): void;
   openLink(target: string): void;
   openMedia(media: MediaPreview): void;
@@ -116,5 +110,8 @@ export interface DocumentSurfaceActions {
   sourceChange(changes: SourceDocumentChange[]): void;
   sourceSelection(from: number, to: number): void;
   sourcePaste(event: ClipboardEvent): void;
+  editorReady(): void;
+  /** Ctrl+B and the like, for the text selected in the editor. */
+  sourceFormat(action: FormatAction): void;
   sourceSlashCommand(command: SlashCommand, selection: TextSelection): void;
 }

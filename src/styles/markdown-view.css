@@ -63,8 +63,11 @@
   .markdown-view li > p { margin-block: 0 8px; }
   .markdown-view li::marker { color: var(--muted); }
   /* Task lists: the checkbox replaces the bullet and sits on the text baseline. */
-  .markdown-view ul:has(> li > input[type='checkbox']) { padding-inline-start: .25em; list-style: none; }
+  .markdown-view :is(ul, ol):has(> li > input[type='checkbox']) { padding-inline-start: .25em; list-style: none; }
+  .markdown-view li > :is(ul, ol):has(> li > input[type='checkbox']) { padding-inline-start: 1.6em; }
   .markdown-view li:has(> input[type='checkbox']) { list-style: none; }
+  /* A spaced-out list wraps each task's text in a paragraph: keep it beside its box. */
+  .markdown-view li > input[type='checkbox'] + p { display: inline; }
   /* Drawn checkbox: a disabled native control is washed out by the UA, so the box is painted from
      tokens at full strength (border, accent fill and a check) and stays crisp in every theme. */
   .markdown-view li > input[type='checkbox'] { appearance: none; box-sizing: border-box; position: relative; width: 1.0625em; height: 1.0625em; margin: 0 .55em 0 0; border: 1.5px solid var(--border-strong); border-radius: 4px; background: transparent; vertical-align: -.16em; opacity: 1; }
@@ -83,25 +86,56 @@
   .markdown-view blockquote { margin: 20px 0; padding: 2px 0 2px 18px; border-inline-start: 3px solid var(--quote-rule); border-radius: 0; background: none; color: var(--muted); }
   .markdown-view blockquote > :first-child { margin-block-start: 0; }
   .markdown-view blockquote > :last-child { margin-block-end: 0; }
+  /* GitHub callouts: `> [!NOTE]` and its four siblings. */
+  .markdown-view .markdown-alert { --alert: var(--editor-link); --alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6.25'/%3E%3Cpath d='M8 7.5v3.5M8 5v.01'/%3E%3C/svg%3E"); margin: 20px 0; padding: 4px 0 4px 16px; border-inline-start: 4px solid var(--alert); color: var(--text); }
+  .markdown-view .markdown-alert-tip { --alert: var(--positive); --alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.75 12.25h4.5M6.5 14.5h3M5.75 12.25v-1C4.5 10.4 3.5 9 3.5 6.9a4.5 4.5 0 0 1 9 0c0 2.1-1 3.5-2.25 4.35v1'/%3E%3C/svg%3E"); }
+  .markdown-view .markdown-alert-important { --alert: var(--editor-string); --alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 2.5h12v8.75H8.5L5.5 14v-2.75H2zM8 4.75v2.5M8 9.1v.01'/%3E%3C/svg%3E"); }
+  .markdown-view .markdown-alert-warning { --alert: var(--warning); --alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2 14.5 13.5h-13zM8 6.5v3M8 11.5v.01'/%3E%3C/svg%3E"); }
+  .markdown-view .markdown-alert-caution { --alert: var(--danger); --alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.4 1.75h5.2l3.65 3.65v5.2l-3.65 3.65H5.4L1.75 10.6V5.4zM8 5v3.5M8 11v.01'/%3E%3C/svg%3E"); }
+  .markdown-view .markdown-alert > :first-child { margin-block-start: 0; }
+  .markdown-view .markdown-alert > :last-child { margin-block-end: 0; }
+  .markdown-view .markdown-alert-title { margin-block: 0 6px; color: var(--alert); font-weight: 600; }
+  .markdown-view .markdown-alert-title::before { content: ''; display: inline-block; width: 1em; height: 1em; margin-inline-end: .5em; vertical-align: -.125em; background: currentColor; -webkit-mask: var(--alert-icon) center / contain no-repeat; mask: var(--alert-icon) center / contain no-repeat; }
   .markdown-view pre { position: relative; overflow: auto; padding: 14px 16px; margin: 20px 0; border: 1px solid var(--border); border-radius: 8px; color: var(--code-text); background: var(--code-bg); }
+  @supports selector(::highlight(code-keyword)) {
+    ::highlight(code-keyword) { color: var(--editor-keyword); }
+    ::highlight(code-literal), ::highlight(code-inserted) { color: var(--editor-literal); }
+    ::highlight(code-string) { color: var(--editor-string); }
+    ::highlight(code-escape) { color: var(--editor-escape); }
+    ::highlight(code-type) { color: var(--editor-type); }
+    ::highlight(code-property) { color: var(--editor-property); }
+    ::highlight(code-meta) { color: var(--editor-meta); }
+    ::highlight(code-heading) { color: var(--editor-heading); }
+    ::highlight(code-link) { color: var(--editor-link); }
+    ::highlight(code-deleted) { color: var(--danger); }
+  }
+  .markdown-view .front-matter { font-size: .875em; }
+  .data-figure .data-frame { fill: var(--panel-2); stroke: var(--border); }
+  .data-figure .data-area { fill: var(--accent); fill-opacity: .2; stroke: var(--accent); stroke-width: 1.5; }
+  .data-figure .data-line { fill: none; stroke: var(--accent); stroke-width: 2; }
+  .data-figure .data-point { fill: var(--accent); stroke: var(--panel); stroke-width: 1.5; }
+  .data-figure .data-facet-back { fill: var(--text); }
+  .data-figure .data-facet { fill: var(--accent); stroke: var(--accent); stroke-width: .4; }
+  .data-figure text { font: 12px var(--font-sans); fill: var(--text); }
+  .data-figure .data-caption { fill: var(--muted); }
   .markdown-view .fence-shell { margin: 20px 0; }
+  /* Once drawn, a diagram or formula needs no code block around it. */
+  .markdown-view .fence-shell:not(:has(> pre)) > .fence-chrome { display: none; }
+  .markdown-view .fence-shell:not(:has(> pre)) { border: 0; background: none; }
   .markdown-view .fence-shell pre { margin: 0; border-start-start-radius: 0; border-start-end-radius: 0; }
   .markdown-view .fence-chrome { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; padding: 2px 6px 2px 14px; border: 1px solid var(--border); border-block-end: 0; border-radius: 8px 8px 0 0; background: color-mix(in srgb, var(--code-bg) 82%, var(--panel)); }
   .markdown-view .fence-language { color: var(--muted); font: 500 .75rem/1 var(--font-mono); letter-spacing: 0; text-transform: lowercase; }
   .markdown-view .fence-source-button { border: 0; border-radius: 6px; padding: 4px 8px; color: var(--muted); background: transparent; font-size: .75rem; cursor: pointer; transition: color 120ms ease, background-color 120ms ease; }
   .markdown-view .fence-source-button:hover, .markdown-view .fence-source-button:focus-visible { color: var(--text); background: var(--hover); }
   .markdown-view .fence-source-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .markdown-view .block-insertion-zone { min-height: 10px; margin: 2px 0; border: 1px solid transparent; border-radius: 5px; color: var(--muted); outline: none; transition: min-height .12s ease, border-color .12s ease, background-color .12s ease; }
-  .markdown-view .block-insertion-zone::before { content: attr(data-placeholder); display: block; max-height: 0; overflow: hidden; padding: 0 8px; opacity: 0; font-size: .75rem; pointer-events: none; transition: max-height .12s ease, padding .12s ease, opacity .12s ease; }
-  .markdown-view .block-insertion-zone:hover, .markdown-view .block-insertion-zone:focus, .markdown-view .block-insertion-zone:focus-within { min-height: 26px; border-color: color-mix(in srgb, var(--accent) 48%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, transparent); }
-  .markdown-view .block-insertion-zone:hover::before, .markdown-view .block-insertion-zone:focus::before, .markdown-view .block-insertion-zone:focus-within::before { max-height: 24px; padding: 5px 8px; opacity: .75; }
   .markdown-view code { font: 0.875em/1.6 var(--font-mono); }
   .markdown-view :not(pre) > code { padding: .1em .38em; border-radius: 4px; background: var(--code-bg); color: var(--heading); }
-  .markdown-view code[data-visual-editable="true"] { display: block; min-height: 1.6em; cursor: text; outline: 1px solid transparent; outline-offset: 4px; }
-  .markdown-view code[data-visual-editable="true"]:focus { outline-color: color-mix(in srgb, var(--accent) 54%, transparent); }
   /* Tables: horizontal hairlines only, no cell boxes or tinted header. */
   .markdown-view table { border-collapse: collapse; width: 100%; margin: 20px 0; font-size: .9375em; font-variant-numeric: tabular-nums; }
   .markdown-view th, .markdown-view td { padding: 9px 14px 9px 0; border: 0; border-block-end: 1px solid var(--table-line); text-align: start; vertical-align: top; }
+  .markdown-view :is(th, td)[align='center'] { text-align: center; }
+  .markdown-view :is(th, td)[align='right'] { text-align: right; }
+  .markdown-view :is(th, td)[align='left'] { text-align: left; }
   .markdown-view th { border-block-end-color: var(--table-head-line); background: none; color: var(--heading); font-weight: 600; }
   .markdown-view th:last-child, .markdown-view td:last-child { padding-inline-end: 0; }
   .markdown-view tbody tr:last-child td { border-block-end-color: color-mix(in srgb, var(--muted) 35%, var(--app-bg)); }
@@ -187,7 +221,7 @@
   .copy-code:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   @media (hover: none) { .copy-code { opacity: 1; } }
   .diagram-output { position: relative; margin: 20px 0; padding: 48px 18px 18px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); }
-  .diagram-output svg { display: block; width: 100%; min-width: min(100%, 680px); max-width: none; height: auto; color: var(--text); }
+  .diagram-output svg { display: block; width: 100%; min-width: min(100%, 680px, var(--diagram-max, 680px)); max-width: var(--diagram-max, none); margin-inline: auto; height: auto; color: var(--text); }
   .diagram-output svg text { font-family: var(--font-sans); }
   .diagram-preview-trigger { position: absolute; z-index: 1; inset-block-start: 10px; inset-inline-end: 10px; border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; color: var(--muted); background: var(--panel); font-size: .75rem; cursor: zoom-in; }
   .diagram-preview-trigger:hover, .diagram-preview-trigger:focus-visible { border-color: var(--accent); color: var(--text); background: var(--hover); outline: none; }
@@ -224,41 +258,6 @@
   .source-reveal { position: absolute; z-index: 2; border: 1px solid var(--action-border); border-radius: 6px; padding: 4px 7px; color: var(--action-text); background: var(--action-bg); box-shadow: 0 4px 14px rgba(0, 0, 0, .16); font-size: .75rem; font-weight: 700; cursor: pointer; }
   .source-reveal:hover, .source-reveal:focus-visible { filter: brightness(1.08); }
   .markdown-map-tooltip { position: absolute; z-index: 8; max-width: min(360px, calc(100% - 16px)); padding: 6px 9px; border: 1px solid var(--action-border); border-radius: 7px; color: var(--action-text); background: var(--action-bg); box-shadow: 0 6px 18px rgba(0, 0, 0, .2); font-size: .6875rem; line-height: 1.35; pointer-events: none; }
-  .table-toolbar { position: absolute; z-index: 7; display: flex; flex-wrap: wrap; gap: 3px; max-width: min(440px, calc(100% - 16px)); padding: 4px; border: 1px solid var(--action-border); border-radius: 8px; background: var(--action-bg); box-shadow: 0 6px 18px rgba(0, 0, 0, .18); }
-  .table-toolbar button { min-width: 30px; min-height: 24px; padding: 3px 6px; border: 1px solid color-mix(in srgb, var(--action-border) 70%, transparent); border-radius: 5px; color: var(--action-text); background: transparent; font-size: .75rem; font-weight: 700; cursor: pointer; }
-  .table-toolbar button:hover, .table-toolbar button:focus-visible { border-color: var(--accent); background: var(--hover); outline: none; }
-  .block-handle-layer { position: absolute; z-index: 3; top: 0; left: 0; width: 0; height: 0; overflow: visible; pointer-events: none; }
-  .markdown-view .block-insertion-zone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  /* Handles stay out of the way until the block is hovered, selected or focused. */
-  .block-handle { position: absolute; display: flex; align-items: flex-start; gap: 2px; width: max-content; padding: 2px; border: 1px solid transparent; border-radius: 8px; pointer-events: none; opacity: 0; transform: translateX(3px); transition: opacity 140ms ease, transform 140ms ease, border-color 140ms ease, background-color 140ms ease; }
-  .block-handle.is-active, .block-handle.is-selected, .block-handle:focus-within { opacity: 1; transform: translateX(0); }
-  .block-handle.is-selected, .block-handle:focus-within { border-color: var(--border); background: var(--panel); box-shadow: 0 2px 8px rgba(0, 0, 0, .08); }
-  .block-drag-handle, .block-delete-button { display: grid; place-items: center; box-sizing: border-box; width: 24px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 7px; pointer-events: auto; }
-  .block-drag-handle { position: relative; color: var(--muted); background: transparent; cursor: grab; opacity: .78; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
-  .block-drag-handle::before { content: ''; width: 12px; height: 18px; background: radial-gradient(circle, currentColor 1.35px, transparent 1.6px) 0 0 / 6px 6px; cursor: inherit; pointer-events: none; }
-  .block-drag-handle:hover, .block-drag-handle:focus-visible { opacity: 1; color: var(--text); background: var(--hover); outline: none; }
-  .block-drag-handle:focus-visible, .block-delete-button:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
-  .block-drag-handle:active { cursor: grabbing; }
-  .block-handle.is-selected .block-drag-handle { color: var(--accent-strong); }
-  .block-delete-button { color: var(--muted); background: transparent; cursor: pointer; opacity: 0; transform: scale(.92); transition: opacity 120ms ease, transform 120ms ease, color 120ms ease, border-color 120ms ease, background-color 120ms ease; }
-  .block-handle:hover .block-delete-button, .block-handle:focus-within .block-delete-button, .block-handle.is-selected .block-delete-button { opacity: 1; transform: scale(1); }
-  .block-delete-button:hover, .block-delete-button:focus-visible { border-color: var(--danger, #b74b4b); color: var(--danger, #b74b4b); background: color-mix(in srgb, var(--danger, #b74b4b) 9%, var(--panel)); outline: none; }
-  .block-dragging { opacity: .24; outline: 1px dashed color-mix(in srgb, var(--accent) 72%, transparent); outline-offset: 5px; background-color: color-mix(in srgb, var(--accent) 4%, transparent); }
-  .markdown-view.block-drag-preview { position: fixed; z-index: 1000; top: 0; left: 0; display: block; box-sizing: border-box; max-width: none; margin: 0; padding: 0; overflow: hidden; border: 1px solid color-mix(in srgb, var(--accent) 62%, var(--border)); border-radius: 8px; color: var(--text); background: var(--panel); box-shadow: 0 16px 38px rgba(0, 0, 0, .28), 0 4px 10px rgba(0, 0, 0, .14); opacity: .98; pointer-events: none; -webkit-user-select: none; user-select: none; cursor: grabbing; transform-origin: top left; will-change: transform; }
-  .markdown-view.block-drag-preview > .block-drag-preview-content { box-sizing: border-box; width: 100%; }
-  .block-drop-before { outline: 2px solid color-mix(in srgb, var(--accent) 76%, transparent); outline-offset: 7px; box-shadow: inset 0 3px 0 var(--accent); }
-  .block-drop-after { outline: 2px solid color-mix(in srgb, var(--accent) 76%, transparent); outline-offset: 7px; box-shadow: inset 0 -3px 0 var(--accent); }
-  .slash-menu { position: absolute; z-index: 4; width: min(310px, calc(100% - 16px)); max-height: 300px; overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); box-shadow: 0 10px 30px rgba(0, 0, 0, .2); }
-  .slash-menu-query { padding: 6px 8px; color: var(--faint); font: .6875rem var(--font-mono); border-block-end: 1px solid var(--border); }
-  .slash-menu button { display: grid; width: 100%; gap: 2px; border: 0; border-radius: 7px; padding: 8px; color: var(--text); background: transparent; text-align: start; cursor: pointer; }
-  .slash-menu button:hover, .slash-menu button.active { background: var(--hover); }
-  .slash-menu button strong { font-size: .75rem; }
-  .slash-menu button span, .slash-menu-empty { color: var(--muted); font-size: .6875rem; }
-  .slash-menu-empty { margin: 8px; }
-  @media (hover: none) {
-    .block-handle { opacity: .78; transform: none; }
-    .block-handle .block-delete-button { opacity: 1; transform: none; }
-  }
   @media (prefers-reduced-motion: reduce) {
     .rendered-mount-spinner, .markdown-view video[data-media-loading-visible="true"], .markdown-view iframe[data-media-loading-visible="true"],
     .markdown-view pre[data-rich-content-state="loading"], .markdown-view [data-math-style][data-rich-content-state="loading"] { animation: none; }

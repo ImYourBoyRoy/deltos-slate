@@ -23,17 +23,23 @@ function referenceMetrics(source: string) {
 
 describe('documentMetrics', () => {
   it('keeps the empty document at one line', () => {
-    expect(documentMetrics('')).toEqual({ lines: 1, characters: 0 });
+    expect(documentMetrics('')).toMatchObject({ lines: 1, characters: 0 });
   });
 
   it('counts Unicode code points and all newline styles', () => {
-    expect(documentMetrics('A😀\r\nB\rC\n')).toEqual({ lines: 4, characters: 8 });
+    expect(documentMetrics('A😀\r\nB\rC\n')).toMatchObject({ lines: 4, characters: 8 });
   });
 
   it('counts lone surrogates as one character each', () => {
-    expect(documentMetrics('\ud83d')).toEqual({ lines: 1, characters: 1 });
-    expect(documentMetrics('\ude00x')).toEqual({ lines: 1, characters: 2 });
-    expect(documentMetrics('\ud83d😀')).toEqual({ lines: 1, characters: 2 });
+    expect(documentMetrics('\ud83d')).toMatchObject({ lines: 1, characters: 1 });
+    expect(documentMetrics('\ude00x')).toMatchObject({ lines: 1, characters: 2 });
+    expect(documentMetrics('\ud83d😀')).toMatchObject({ lines: 1, characters: 2 });
+  });
+
+  it('counts words, not Markdown marks', () => {
+    expect(documentMetrics('# Two words\n\n- [ ] one\n---\n').words).toBe(3);
+    expect(documentMetrics('Çok güzel, isn\'t it? 日本語').words).toBe(5);
+    expect(documentMetrics('').words).toBe(0);
   });
 
   it('matches the code-point reference on mixed content', () => {
@@ -47,6 +53,6 @@ describe('documentMetrics', () => {
       '\r',
       '\r\n',
     ];
-    for (const sample of samples) expect(documentMetrics(sample)).toEqual(referenceMetrics(sample));
+    for (const sample of samples) expect(documentMetrics(sample)).toMatchObject(referenceMetrics(sample));
   });
 });

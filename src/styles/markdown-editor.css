@@ -36,3 +36,25 @@
   .cm-mirror-selection, .cm-mirror-selection * { forced-color-adjust: none; background: Highlight; color: HighlightText !important; }
   .cm-activeLine { outline: 1px solid GrayText; outline-offset: -1px; }
 }
+
+/* Suggestions: slash commands, emoji, words and paths. CodeMirror's own look knows no theme. */
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete { overflow: hidden; border: 1px solid var(--border); border-radius: 10px; color: var(--text); background: var(--panel); box-shadow: var(--shadow-popover, 0 10px 30px rgb(0 0 0 / .28)); }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul { min-width: 240px; max-width: min(420px, 92vw); max-height: 300px; padding: 4px; font: 400 .875rem/1.35 var(--font-sans); }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 4px 10px; border-radius: 6px; color: var(--text); }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { color: var(--heading); background: var(--accent-wash); box-shadow: inset 2px 0 0 var(--accent); }
+.cm-editor .cm-tooltip-autocomplete .cm-completionLabel { flex: 0 0 auto; }
+.cm-editor .cm-tooltip-autocomplete .cm-completionMatchedText { font-weight: 650; text-decoration: none; }
+.cm-editor .cm-tooltip-autocomplete .cm-completionDetail { overflow: hidden; min-width: 0; margin: 0 0 0 auto; color: var(--muted); font-size: .8125rem; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse) {
+  .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul { max-height: 240px; font-size: 1rem; }
+  .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { min-height: 44px; }
+}
+/* A phone on its side with the keyboard open leaves about two lines of page. The list then stands beside the
+   text, from the top of the screen down to the keyboard. !important: CodeMirror places it with inline styles. */
+:root[data-layout='short'][data-keyboard='open'] .cm-editor .cm-tooltip.cm-tooltip-autocomplete {
+  position: fixed !important;
+  inset: calc(var(--safe-top, 0px) + 4px) calc(var(--safe-right, 0px) + 8px) calc(var(--keyboard-inset, 0px) + 4px) auto !important;
+  width: min(360px, 50vw);
+  height: auto !important;
+}
+:root[data-layout='short'][data-keyboard='open'] .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul { box-sizing: border-box; width: 100%; max-width: none; height: 100%; max-height: none; }

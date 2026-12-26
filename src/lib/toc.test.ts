@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { collectTocHeadings, insertTableOfContents, slugifyHeading, tableOfContentsMarkdown } from './toc';
+import { collectTocHeadings, insertTableOfContents, tableOfContentsMarkdown } from './toc';
 
 describe('Markdown table of contents', () => {
   it('matches the renderer slug rules and disambiguates duplicates', () => {
-    expect(slugifyHeading('A heading — with 2 parts')).toBe('a-heading-with-2-parts');
+    expect(collectTocHeadings('# A heading — with 2 parts')[0]?.slug).toBe('a-heading--with-2-parts');
+    expect(collectTocHeadings('# snake_case & `code`')[0]?.slug).toBe('snake_case--code');
     expect(collectTocHeadings('# Same\n\n## Same\n\n```md\n# Hidden\n```\n')).toEqual([
       { level: 1, text: 'Same', slug: 'same' },
-      { level: 2, text: 'Same', slug: 'same-2' },
+      { level: 2, text: 'Same', slug: 'same-1' },
     ]);
   });
 

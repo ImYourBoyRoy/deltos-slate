@@ -1,7 +1,7 @@
 import type { CompatibilityTarget, DocumentMeta, DroppedImageInfo, MarkdownProfile, OpenedDocument, RenderedSource } from './types';
 import type { TextSelection } from './formatting';
 import { openTabRevision } from './document-tab-revision';
-import { mappingSourceFor, sourceMapIsCurrentFor, type VisualDraftState } from './document-revision';
+import { mappingSourceFor, sourceMapIsCurrentFor } from './document-revision';
 import { sourceSelectionForSpan } from './source-map';
 import type { SourceContextTarget } from './source-context';
 
@@ -16,7 +16,6 @@ export type Tab = OpenedDocument & {
   renderedSource: string;
   contentRevision: number;
   renderedRevision: number;
-  draft: VisualDraftState | null;
 };
 
 export type RenderedSnapshot = RenderedSource & {
@@ -64,7 +63,6 @@ export function asOpenTab(document: OpenedDocument, extras?: Partial<Tab>): Tab 
     renderedSource: extras?.renderedSource ?? document.source,
     contentRevision: extras?.contentRevision ?? revision.contentRevision,
     renderedRevision: extras?.renderedRevision ?? revision.renderedRevision,
-    draft: extras?.draft ?? null,
   };
 }
 

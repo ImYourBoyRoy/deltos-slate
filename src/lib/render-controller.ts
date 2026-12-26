@@ -3,7 +3,6 @@ import { isCurrentRender } from './render-guard';
 import { createLatestTaskQueue } from './latest-task-queue';
 import { performanceCount, performanceSpan } from './performance';
 import type { CompatibilityTarget, MarkdownProfile, RenderedSource } from './types';
-import type { TextSelection } from './formatting';
 import type { SourceRenderRequest, Tab } from './app-shell';
 
 export interface RenderControllerOptions {
@@ -12,7 +11,6 @@ export interface RenderControllerOptions {
   getActiveId: () => string | undefined;
   getProfile: () => MarkdownProfile;
   getCompatibilityTarget: () => CompatibilityTarget;
-  getIncrementalCommit: () => { mapId?: string | undefined; sourceRange?: TextSelection | undefined };
   renderSource: (
     source: string,
     profile: MarkdownProfile,
@@ -21,7 +19,6 @@ export interface RenderControllerOptions {
     options?: { skipFilesystemLint?: boolean },
   ) => Promise<RenderedSource>;
   cacheSnapshot: (tabId: string, source: string, rendered: RenderedSource) => void;
-  setIncrementalCommit: (mapId: string | undefined, sourceRange: TextSelection | undefined) => void;
   scheduleFilesystemLintRefresh: (tabId: string) => void;
   scheduleRecoverySnapshot: (tabId: string, source: string) => void;
   setStatusMessage: (message: string) => void;
@@ -99,9 +96,6 @@ export function createRenderController(options: RenderControllerOptions): Render
         options.setTabs(options.getTabs().map((tab) => tab.id === tabId
           ? { ...tab, ...applyTabRenderCompletion(tab, rendered, request.source) }
           : tab));
-        if (options.getActiveId() === tabId) {
-          options.setIncrementalCommit(request.mapId, request.sourceRange);
-        }
         if (request.skipFilesystemLint) options.scheduleFilesystemLintRefresh(tabId);
       }
     } catch {
@@ -109,7 +103,6 @@ export function createRenderController(options: RenderControllerOptions): Render
         // A failed latest render cannot ever produce a DOM revision that owns
         // this visual-edit token. Clear it now so the next unrelated render
         // does not retry an incremental patch against stale markup.
-        if (options.getActiveId() === tabId) options.setIncrementalCommit(undefined, undefined);
         options.setStatusMessage('Preview refresh failed; retry the edit or reopen the document.');
       }
     } finally {
@@ -135,15 +128,12 @@ export function createRenderController(options: RenderControllerOptions): Render
     renderGeneration: number,
     renderOptions?: { skipFilesystemLint?: boolean },
   ): void {
-    const incremental = options.getActiveId() === tabId ? options.getIncrementalCommit() : {};
     const coalesced = queue.enqueue(tabId, {
       source,
       renderGeneration,
       skipFilesystemLint: renderOptions?.skipFilesystemLint === true,
       profile: options.getProfile(),
       target: options.getCompatibilityTarget(),
-      mapId: incremental.mapId,
-      sourceRange: incremental.sourceRange,
     });
     performanceCount('render.requested');
     if (coalesced) performanceCount('render.coalesced');
@@ -151,7 +141,6 @@ export function createRenderController(options: RenderControllerOptions): Render
 
   async function rerender(tabId: string, source: string, profile: MarkdownProfile): Promise<void> {
     const renderGeneration = nextGeneration(tabId);
-    if (options.getActiveId() === tabId) options.setIncrementalCommit(undefined, undefined);
     try {
       const rendered = await options.renderSource(source, profile, tabId, options.getCompatibilityTarget());
       const current = options.getTabs().find((tab) => tab.id === tabId);

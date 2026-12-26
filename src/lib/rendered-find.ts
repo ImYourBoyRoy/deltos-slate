@@ -28,7 +28,7 @@ export function customHighlightsSupported(): boolean {
   return registry() !== null;
 }
 
-const SKIPPED = '.heading-fold, .copy-code, script, style, .block-handle-layer';
+const SKIPPED = '.heading-fold, .copy-code, script, style';
 
 function textNodes(root: Element): Text[] {
   const nodes: Text[] = [];

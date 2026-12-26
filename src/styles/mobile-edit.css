@@ -51,7 +51,9 @@
      an icon. The bar is a size container so the visible width can be rounded to whole
      44px buttons plus 28px of the next one; without round() the row simply clips. */
   :root[data-layout='compact'] .phone-bar,
-  :root[data-layout='short'] .phone-bar { container-type: inline-size; }
+  :root[data-layout='short'] .phone-bar { container-type: inline-size; --pinned: 53px; }
+  :root[data-layout='compact'] .phone-bar:has(.phone-save),
+  :root[data-layout='short'] .phone-bar:has(.phone-save) { --pinned: 96px; }
   :root[data-layout='compact'] .phone-scroll,
   :root[data-layout='short'] .phone-scroll {
     display: flex;
@@ -65,11 +67,11 @@
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
     padding-inline: 4px;
-    /* 100cqw minus the pinned group (More + Save + padding) and the 4px lead-in. */
-    max-width: calc(100cqw - 96px);
+    /* 100cqw minus the pinned group (More, and Save when it is shown) and its padding. */
+    max-width: calc(100cqw - var(--pinned));
     /* Lead-in 4px + divider 9px + whole 44px buttons + a 30px peek of the next one: the row ends
        on a button that is clearly cut, so it reads as scrollable rather than as a stray glyph. */
-    max-width: calc(4px + 9px + 30px + round(down, calc(100cqw - 96px - 43px), 44px));
+    max-width: calc(4px + 9px + 30px + round(down, calc(100cqw - var(--pinned) - 43px), 44px));
   }
   /* Whatever width is left over sits between the scrolling row and the pinned group. */
   :root[data-layout='compact'] .phone-pinned,
@@ -367,6 +369,8 @@
   :root[data-layout='short'] .edit-form input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--accent); }
   :root[data-layout='compact'] .edit-form-error,
   :root[data-layout='short'] .edit-form-error { margin: 0; color: var(--danger); font-size: .875rem; }
+  :root:is([data-layout='compact'], [data-layout='short']) .edit-form .insert-pick { min-height: 48px; justify-content: center; font-size: 1rem; }
+
   :root[data-layout='compact'] .edit-form-confirm,
   :root[data-layout='short'] .edit-form-confirm {
     min-height: 48px;

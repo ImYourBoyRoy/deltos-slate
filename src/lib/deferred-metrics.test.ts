@@ -9,7 +9,7 @@ describe('DeferredDocumentMetrics', () => {
   it('measures small documents immediately', () => {
     const metrics = new DeferredDocumentMetrics();
     metrics.request('a\nb');
-    expect(metrics.value).toEqual({ lines: 2, characters: 3 });
+    expect(metrics.value).toMatchObject({ lines: 2, characters: 3 });
     metrics.request(undefined);
     expect(metrics.value).toBeUndefined();
   });
@@ -19,11 +19,11 @@ describe('DeferredDocumentMetrics', () => {
     metrics.request('seed');
     const large = (suffix: string) => `${'x\n'.repeat(IMMEDIATE_METRICS_MAX_CHARS)}${suffix}`;
     metrics.request(large('1'));
-    expect(metrics.value).toEqual({ lines: 1, characters: 4 });
+    expect(metrics.value).toMatchObject({ lines: 1, characters: 4 });
     vi.advanceTimersByTime(DEFERRED_METRICS_DELAY_MS - 10);
     metrics.request(large('12'));
     vi.advanceTimersByTime(DEFERRED_METRICS_DELAY_MS - 10);
-    expect(metrics.value).toEqual({ lines: 1, characters: 4 });
+    expect(metrics.value).toMatchObject({ lines: 1, characters: 4 });
     vi.advanceTimersByTime(1000);
     expect(metrics.value?.characters).toBe(IMMEDIATE_METRICS_MAX_CHARS * 2 + 2);
     expect(metrics.value?.lines).toBe(IMMEDIATE_METRICS_MAX_CHARS + 1);

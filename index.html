@@ -5,32 +5,108 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#111214" />
     <meta name="description" content="A local-first cross-platform Markdown desktop reader and editor for documentation, notes, and AI-assisted workflows." />
-    <link rel="icon" type="image/png" href="/markdown-desktop.png" />
-    <title>Markdown Desktop</title>
+    <link rel="icon" type="image/png" href="/deltos-slate.png" />
+    <title>Deltos Slate</title>
     <!-- Sets <html data-theme> and the --reader-* variables from the localStorage mirror before first paint. -->
     <script src="/theme-boot.js"></script>
     <style>
-      /* Startup splash: the themed background (resolved by the bundled CSS, with a dark fallback for
-         the dev server) plus the app mark after a beat. It fades out ~200ms once the app has mounted
-         into #app. The :has() rules sit behind @supports so an engine without it never shows a splash
-         it cannot dismiss. */
+      /* Launch: a blank slate, then the mark writes itself on it (src/lib/launch.ts plays it and
+         hands over to the app). Only transform and opacity move, so it stays smooth while the app
+         is still starting. Android's own splash shows the same blank slate at the same size. */
       html { background: var(--app-bg, #111214); }
-      #boot-splash { display: none; }
-      @supports selector(body:has(#app > *)) {
-        #boot-splash { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: var(--app-bg, #111214); pointer-events: none; opacity: 1; transition: opacity 200ms ease, visibility 0s linear 200ms; }
-        #boot-splash img { width: 72px; height: 72px; opacity: 0; animation: boot-splash-mark 240ms ease 320ms forwards; }
-        body:has(#app > *) #boot-splash { opacity: 0; visibility: hidden; }
-        @keyframes boot-splash-mark { to { opacity: .9; } }
-        @media (prefers-reduced-motion: reduce) {
-          #boot-splash, #boot-splash img { transition: none; animation: none; }
-          #boot-splash img { opacity: .9; }
-        }
-      }
+      #launch { --mark: 148px; position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; overflow: hidden; color: var(--heading, #f2f3f5); }
+      #launch * { box-sizing: border-box; }
+      .launch-ground { position: absolute; inset: 0; background: var(--app-bg, #111214); }
+      .launch-stage { position: relative; width: var(--mark); height: var(--mark); perspective: 900px; }
+      .launch-mark, .launch-layer { position: absolute; inset: 0; }
+      .launch-layer svg { display: block; width: 100%; height: 100%; overflow: visible; }
+      .launch-clip { overflow: hidden; }
+      .launch-glow { position: absolute; inset: -95%; opacity: 0; background: radial-gradient(closest-side, rgba(0, 150, 255, .34), rgba(0, 110, 255, .13) 45%, transparent); }
+      .launch-line { position: absolute; height: 3.95%; left: 22.8%; opacity: 0; border-radius: 99px; background: linear-gradient(#52628f, #3d4c78); transform: scaleX(0); transform-origin: left; }
+      .launch-comet::before { content: ''; position: absolute; top: -13px; left: -13px; width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(closest-side, #fff 14%, rgba(110, 240, 255, .85) 32%, rgba(0, 170, 255, .28) 62%, transparent); }
+      .launch-comet, .launch-rim, .launch-node { opacity: 0; }
+      .launch-node { transform: scale(0); }
+      .launch-ring { opacity: 0; }
+      .launch-sheen { overflow: hidden; inset: 2.8% 8.5% 3% 9.6%; border-radius: 14%; clip-path: polygon(0 0, 72.5% 0, 100% 31%, 100% 100%, 0 100%); }
+      .launch-sheen::before { content: ''; position: absolute; inset: -30% 0; opacity: 0; background: linear-gradient(105deg, transparent 38%, rgba(190, 225, 255, .28) 50%, transparent 62%); transform: translateX(-90%); }
+      .launch-name { position: absolute; top: calc(50% + var(--mark) / 2 + 22px); left: 50%; margin: 0; font-family: Inter, ui-sans-serif, system-ui, 'Segoe UI', sans-serif; font-size: 1.75rem; font-weight: 650; line-height: 1.2; letter-spacing: -.02em; white-space: pre; transform: translateX(-50%); }
+      .launch-name span { display: inline-block; opacity: 0; transform: translateY(.55em); white-space: pre; }
+      #launch .launch-delta, #launch .launch-delta-in, #launch .launch-branch, #launch .launch-branch-in { transform: none; }
+      #launch .launch-delta, #launch .launch-branch { visibility: hidden; }
+
+      #launch[data-state='play'] :is(.launch-delta, .launch-branch), #launch[data-state='still'] :is(.launch-delta, .launch-branch) { visibility: visible; }
+      #launch[data-state='play'] .launch-mark { animation: launch-lift 1500ms cubic-bezier(.3, .1, .2, 1) both; }
+      #launch[data-state='play'] .launch-glow { animation: launch-glow 1500ms ease-out 120ms both; }
+      #launch[data-state='play'] .launch-line { animation: launch-write 440ms cubic-bezier(.2, .75, .25, 1) calc(60ms + var(--i) * 75ms) both; }
+      #launch[data-state='play'] .launch-rim { animation: launch-fade 700ms ease-out 200ms both; }
+      #launch[data-state='play'] .launch-delta { animation: launch-climb 720ms 260ms both; }
+      #launch[data-state='play'] .launch-delta-in { animation: launch-climb-in 720ms 260ms both; }
+      #launch[data-state='play'] .launch-comet { animation: launch-comet 720ms 260ms both; }
+      #launch[data-state='play'] .launch-branch { animation: launch-reach 380ms cubic-bezier(.3, .2, .3, 1) 620ms both; }
+      #launch[data-state='play'] .launch-branch-in { animation: launch-reach-in 380ms cubic-bezier(.3, .2, .3, 1) 620ms both; }
+      #launch[data-state='play'] .launch-node { animation: launch-pop 460ms cubic-bezier(.3, 1.5, .5, 1) calc(860ms + var(--i) * 90ms) both; }
+      #launch[data-state='play'] .launch-ring { animation: launch-ring 700ms cubic-bezier(.15, .6, .3, 1) calc(920ms + var(--i) * 90ms) forwards; }
+      #launch[data-state='play'] .launch-sheen::before { animation: launch-sheen 720ms cubic-bezier(.4, .1, .3, 1) 860ms both; }
+      #launch[data-state='play'] .launch-name span { animation: launch-letter 520ms cubic-bezier(.2, .8, .2, 1) calc(420ms + var(--i) * 28ms) both; }
+      #launch[data-state='still'] .launch-line { opacity: 1; transform: none; }
+      #launch[data-state='still'] .launch-node { opacity: 1; transform: none; }
+      #launch[data-state='still'] .launch-rim { opacity: 1; }
+      @keyframes launch-lift { 45% { transform: scale(1.035) rotateX(5deg) rotateY(-7deg); } to { transform: none; } }
+      @keyframes launch-glow { 0% { opacity: 0; transform: scale(.7); } 70% { opacity: 1; } 100% { opacity: .75; transform: none; } }
+      @keyframes launch-write { 0% { opacity: 0; transform: scaleX(0); } 25% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+      @keyframes launch-fade { to { opacity: 1; } }
+      /* The line and the light at its tip share these stops, so the tip never leaves the line. */
+      @keyframes launch-climb { 0% { transform: translateY(96%); animation-timing-function: cubic-bezier(.5, 0, .8, .6); } 45% { transform: translateY(66%); animation-timing-function: cubic-bezier(.2, .45, .3, 1); } 100% { transform: translateY(26%); } }
+      @keyframes launch-climb-in { 0% { transform: translateY(-96%); animation-timing-function: cubic-bezier(.5, 0, .8, .6); } 45% { transform: translateY(-66%); animation-timing-function: cubic-bezier(.2, .45, .3, 1); } 100% { transform: translateY(-26%); } }
+      @keyframes launch-comet { 0% { opacity: 0; transform: translate(44.9%, 96%); animation-timing-function: cubic-bezier(.5, 0, .8, .6); } 45% { opacity: 1; transform: translate(44.9%, 66%); animation-timing-function: cubic-bezier(.2, .45, .3, 1); } 88% { opacity: 1; } 100% { opacity: 0; transform: translate(91%, 26.8%); } }
+      @keyframes launch-reach { from { transform: translateX(-55%); } to { transform: translateX(-22%); } }
+      @keyframes launch-reach-in { from { transform: translateX(55%); } to { transform: translateX(22%); } }
+      @keyframes launch-pop { 0% { opacity: 0; transform: scale(0); } 30% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+      @keyframes launch-ring { 0% { opacity: .8; transform: scale(.6); } 100% { opacity: 0; transform: scale(3); } }
+      @keyframes launch-sheen { 0% { opacity: 0; transform: translateX(-90%); } 20%, 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(90%); } }
+      @keyframes launch-letter { to { opacity: 1; transform: none; } }
     </style>
   </head>
   <body>
     <div id="app"></div>
-    <div id="boot-splash" aria-hidden="true"><img src="/markdown-desktop.png" alt="" width="72" height="72" decoding="async" /></div>
+    <div id="launch" aria-hidden="true">
+      <div class="launch-ground"></div>
+      <div class="launch-stage">
+        <div class="launch-mark">
+          <div class="launch-glow"></div>
+          <div class="launch-layer"><svg viewBox="0 0 1254 1254">
+            <defs>
+              <linearGradient id="launch-page" x1="0" y1="0" x2=".35" y2="1"><stop stop-color="#111a2e"/><stop offset=".55" stop-color="#0a0f1e"/><stop offset="1" stop-color="#050f33"/></linearGradient>
+              <linearGradient id="launch-edge" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#5f7bb4"/><stop offset=".5" stop-color="#2b4478"/><stop offset="1" stop-color="#1c2b4d"/></linearGradient>
+              <linearGradient id="launch-fold" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#a9bbdf"/><stop offset="1" stop-color="#5f7197"/></linearGradient>
+              <linearGradient id="launch-lit" gradientUnits="userSpaceOnUse" x1="563" y1="1214" x2="900" y2="340"><stop stop-color="#0a6bff"/><stop offset=".42" stop-color="#00e0ff"/><stop offset=".75" stop-color="#0a80ff"/><stop offset="1" stop-color="#2a56c8"/></linearGradient>
+              <linearGradient id="launch-reach" gradientUnits="userSpaceOnUse" x1="563" y1="0" x2="900" y2="0"><stop stop-color="#00d2ff"/><stop offset="1" stop-color="#0a94ff"/></linearGradient>
+              <linearGradient id="launch-side" gradientUnits="userSpaceOnUse" x1="120" y1="640" x2="560" y2="1214"><stop stop-color="#0a6bff" stop-opacity="0"/><stop offset=".55" stop-color="#00e5ff"/><stop offset="1" stop-color="#0a6bff"/></linearGradient>
+            </defs>
+            <path d="M250 38H845Q866 38 881 53L1131 303Q1147 319 1147 342V1076A138 138 0 0 1 1009 1214H250A130 130 0 0 1 120 1084V168A130 130 0 0 1 250 38Z" fill="url(#launch-page)" stroke="url(#launch-edge)" stroke-width="12"/>
+            <path d="M865 48V240Q865 316 941 316H1138Z" fill="url(#launch-fold)"/>
+          </svg></div>
+          <div class="launch-line" style="--i:0;top:18.8%;width:25%"></div>
+          <div class="launch-line" style="--i:1;top:30.1%;width:37%"></div>
+          <div class="launch-line" style="--i:2;top:41.5%;width:25%"></div>
+          <div class="launch-line" style="--i:3;top:53%;width:16.3%"></div>
+          <div class="launch-layer launch-rim"><svg viewBox="0 0 1254 1254"><path d="M120 640V1084A130 130 0 0 0 250 1207H563" fill="none" stroke="url(#launch-side)" stroke-width="16"/></svg></div>
+          <div class="launch-layer launch-clip launch-delta">
+            <div class="launch-layer launch-delta-in"><svg viewBox="0 0 1254 1254"><path d="M563 1208V850Q563 812 592 787L1140 340" fill="none" stroke="url(#launch-lit)" stroke-width="22"/></svg></div>
+          </div>
+          <div class="launch-layer launch-clip launch-branch">
+            <div class="launch-layer launch-branch-in"><svg viewBox="0 0 1254 1254"><path d="M574 958H828Q876 958 876 906V770M828 958Q876 958 876 1010V1060" fill="none" stroke="url(#launch-reach)" stroke-width="25"/></svg></div>
+          </div>
+          <div class="launch-layer launch-ring" style="transform-origin:71.4% 60.0%;--i:0"><svg viewBox="0 0 1254 1254"><circle cx="895" cy="753" r="56" fill="none" stroke="#5fe4ff" stroke-width="9"/></svg></div>
+          <div class="launch-layer launch-node" style="transform-origin:71.4% 60.0%;--i:0"><svg viewBox="0 0 1254 1254"><circle cx="895" cy="753" r="56" fill="#06bdff"/></svg></div>
+          <div class="launch-layer launch-ring" style="transform-origin:71.1% 87.0%;--i:1"><svg viewBox="0 0 1254 1254"><circle cx="892" cy="1091" r="56" fill="none" stroke="#5fe4ff" stroke-width="9"/></svg></div>
+          <div class="launch-layer launch-node" style="transform-origin:71.1% 87.0%;--i:1"><svg viewBox="0 0 1254 1254"><circle cx="892" cy="1091" r="56" fill="#0a80ff"/></svg></div>
+          <div class="launch-layer launch-sheen"></div>
+          <div class="launch-layer launch-comet"></div>
+        </div>
+      </div>
+      <p class="launch-name"><span style="--i:0">D</span><span style="--i:1">e</span><span style="--i:2">l</span><span style="--i:3">t</span><span style="--i:4">o</span><span style="--i:5">s</span><span style="--i:6"> </span><span style="--i:7">S</span><span style="--i:8">l</span><span style="--i:9">a</span><span style="--i:10">t</span><span style="--i:11">e</span></p>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

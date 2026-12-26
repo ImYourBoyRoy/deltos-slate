@@ -1,0 +1,65 @@
+/*
+ * A phone on its side: the app bar stands along the left edge.
+ *
+ * Height is what landscape lacks and width is what it has, so the bar takes a
+ * slim column instead of a row, and the page gets the whole height. The rail,
+ * the strip beside the camera and the page are one surface in one colour: no
+ * band runs down the side of the screen. The status bar is hidden natively
+ * (SystemChromePlugin.kt) in this orientation only.
+ */
+@layer utilities {
+  :root[data-layout='short'] { --rail: 56px; }
+
+  :root[data-layout='short'] .app-shell,
+  :root[data-layout='short'] .app-shell:has(> .ribbon),
+  :root[data-layout='short'][data-keyboard='open'] .app-shell { background: var(--app-bg); }
+  :root[data-layout='short'] .app-shell:not(.reader-fullscreen) { padding-inline-start: calc(var(--safe-left) + var(--rail)); }
+
+  :root[data-layout='short'] .app-toolbar.phone-toolbar {
+    position: absolute;
+    inset: var(--safe-top) auto 0 var(--safe-left);
+    z-index: 5;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 4px;
+    width: var(--rail);
+    min-height: 0;
+    padding: 8px 0 max(8px, var(--safe-bottom));
+    border: 0;
+    background: transparent;
+  }
+  :root[data-layout='short'] .phone-toolbar .app-bar-button { width: 48px; height: 48px; flex: 0 0 48px; }
+  /* Writing is the main thing to do with an open document: it gets the one filled shape. */
+  :root[data-layout='short'] .phone-toolbar .toolbar-edit { order: 1; border-radius: 16px; color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  :root[data-layout='short'] .phone-toolbar .command-trigger { order: 2; }
+  :root[data-layout='short'] .phone-toolbar .toolbar-save { order: 3; }
+  :root[data-layout='short'] .phone-toolbar .app-bar-title { order: 4; }
+  :root[data-layout='short'] .phone-toolbar .toolbar-rotation { order: 5; margin-block-start: auto; color: var(--muted); }
+  :root[data-layout='short'] .phone-toolbar .toolbar-rotation[aria-pressed='true'] { color: var(--accent-strong); }
+
+  /* The document's name is its first heading, on the page. The rail keeps it for screen readers,
+     and shows the number of open documents where there is more than one to switch between. */
+  :root[data-layout='short'] div.app-bar-title,
+  :root[data-layout='short'] .app-bar-title :is(.app-bar-name, .app-bar-subtitle),
+  :root[data-layout='short'] .app-bar-count .icon {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  :root[data-layout='short'] button.app-bar-title { position: relative; display: grid; flex: 0 0 48px; place-items: center; width: 48px; height: 48px; min-height: 0; padding: 0; }
+  :root[data-layout='short'] .app-bar-badge { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 4px; border: 1.75px solid var(--text); border-radius: 8px; background: transparent; font-size: .8125rem; line-height: 1; }
+  :root[data-layout='short'] button.app-bar-title .dirty-dot { position: absolute; inset: 6px 6px auto auto; }
+
+  /* With the keyboard up there is room for three: menu, done, search. */
+  :root[data-layout='short'][data-keyboard='open'] .app-toolbar.phone-toolbar { gap: 0; padding-block: 0; }
+  :root[data-layout='short'][data-keyboard='open'] .phone-toolbar :is(.toolbar-rotation, button.app-bar-title) { display: none; }
+
+  /* The page: centred in what the rail leaves, and the formatting bar on the page's own colour. */
+  :root[data-layout='short'] .app-shell > .ribbon { background: var(--app-bg); }
+}

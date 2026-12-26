@@ -1,13 +1,22 @@
+<script lang="ts" module>
+  /** Caret requests already carried out, so a later editor or edit does not repeat one. */
+  const placed = new WeakSet<object>();
+</script>
+
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { mount, onDestroy, onMount, unmount, untrack } from 'svelte';
+  import LiveFragment, { type LiveFragmentContext } from './LiveFragment.svelte';
   import { registerSourceViewport } from '../lib/source-viewport';
   import { pageCspNonce } from '../lib/csp-nonce';
+  import { isAndroidWebview } from '../lib/android-chrome';
+  import { pressActionFor } from '../lib/long-press';
   import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete';
     import type { ViewUpdate } from '@codemirror/view';
   import type { Decoration as CodeMirrorDecoration } from '@codemirror/view';
   import { sourceCompletionContext } from '../lib/source-completions';
   import { spellcheckContentAttributes } from '../lib/spellcheck';
   import type { SlashCommand } from '../lib/slash';
+  import type { FormatAction } from '../lib/formatting';
   import { contextMenuSelectionForPosition, sourceContextTargetAtPosition } from '../lib/source-context';
   import {
     editorInsertToSource,
@@ -37,6 +46,11 @@
     autofocus?: boolean;
     /** Phone Raw view: show and select the source without a caret, keyboard or edits. */
     readOnly?: boolean;
+    /** The writing page: the same Markdown, shown as the finished page while it is typed. */
+    live?: boolean;
+    fragments?: LiveFragmentContext | undefined;
+    /** Put the caret (or selection) here after an edit made outside the editor, such as the formatting bar. */
+    caretRequest?: TextRange | null;
     findMatches?: TextRange[];
     activeFindMatch?: TextRange | null;
     hoveredSourceSelection?: TextRange | null;
@@ -50,6 +64,9 @@
     onContextMenu?: (from: number, to: number, clientX: number, clientY: number) => void;
     onOpenLink?: (target: string) => void;
     onSourceSlashCommand?: (command: SlashCommand, selection: TextRange) => void;
+    onFormat?: (action: FormatAction) => void;
+    /** The editor is on screen: a caller can restore the reading place now. */
+    onReady?: () => void;
   }
 
   let {
@@ -66,6 +83,9 @@
     onPaste = () => undefined,
     autofocus = true,
     readOnly = false,
+    live = false,
+    fragments = undefined,
+    caretRequest = null,
     findMatches = [],
     activeFindMatch = null,
     hoveredSourceSelection = null,
@@ -75,6 +95,8 @@
     onContextMenu = () => undefined,
     onOpenLink = () => undefined,
     onSourceSlashCommand = () => undefined,
+    onReady = () => undefined,
+    onFormat = () => undefined,
   }: Props = $props();
 
   let host = $state<HTMLDivElement>();
@@ -137,7 +159,7 @@
   }
 
   onMount(async () => {
-    const [{ EditorState, Compartment, StateEffect, StateField, RangeSetBuilder }, { EditorView, Decoration, keymap, lineNumbers, highlightActiveLine, drawSelection }, { defaultKeymap, history, indentWithTab }, { markdown }, { syntaxHighlighting, HighlightStyle }, { autocompletion }, { tags }] = await Promise.all([
+    const [{ EditorState, Compartment, Prec, StateEffect, StateField, RangeSetBuilder }, { EditorView, Decoration, keymap, lineNumbers, highlightActiveLine, drawSelection, placeholder }, { defaultKeymap, history, indentWithTab }, { markdown, markdownLanguage }, { syntaxHighlighting, HighlightStyle }, { acceptCompletion, autocompletion, completionStatus }, { tags }, { languages }, { emojiCompletion }] = await Promise.all([
       import('@codemirror/state'),
       import('@codemirror/view'),
       import('@codemirror/commands'),
@@ -147,7 +169,13 @@
       // Only the highlight style needs the tag table; keep it out of the
       // eagerly loaded application chunk with the rest of CodeMirror.
       import('@lezer/highlight'),
+      // Only the list of grammars; each grammar loads when a fence needs it.
+      import('@codemirror/language-data'),
+      import('../lib/emoji-completion'),
     ]);
+    // `live` is fixed for the life of one editor: the surface mounts a new one to switch.
+    const isLive = untrack(() => live);
+    const liveModules = isLive ? await Promise.all([import('../lib/live-preview'), import('../lib/live-keys'), import('../lib/live-suggest')]) : null;
     if (destroyed) return;
 
     const markdownHighlightStyle = HighlightStyle.define([
@@ -199,6 +227,7 @@
         from: sourceOffsetToEditorOffset(editorSource, completion.from, lineEnding),
         options: completion.options.map((option) => ({
           label: option.label,
+          ...(option.slashCommand ? { displayLabel: option.label.replace(/^\//u, '') } : {}),
           detail: option.detail,
           type: option.type,
           apply: option.slashCommand
@@ -217,26 +246,56 @@
               }
             : option.applyText ?? option.label,
         })),
-        validFor: completion.validFor,
+        // Slash commands are also found by other words ("/todo"), so their order is kept as it comes.
+        ...(completion.kind === 'slash' ? { filter: false } : { validFor: completion.validFor }),
       };
     };
 
-    const separator = lineEnding === 'CRLF' ? '\r\n' : lineEnding === 'CR' ? '\r' : '\n';
+    // Enter right after typing "/table": the menu may still be catching up, because a phone keyboard
+    // corrects the word at that very moment. The best match is taken anyway.
+    const takeSlashCommand = (view: import('@codemirror/view').EditorView): boolean => {
+      if (completionStatus(view.state) === null) return false;
+      if (acceptCompletion(view)) return true;
+      const at = view.state.selection.main.head;
+      const typed = /\/([\p{L}\p{N}-]{2,})$/u.exec(view.state.doc.lineAt(at).text.slice(0, at - view.state.doc.lineAt(at).from))?.[1]?.toLowerCase();
+      const to = editorOffsetToSourceOffset(editorSource, at, lineEnding);
+      const completion = typed ? sourceCompletionContext(editorSource, to, profile, headingSlugs, false, completionPaths) : null;
+      const match = completion?.options.find((option) => option.slashCommand);
+      if (!completion || !match?.slashCommand) return false;
+      onSourceSlashCommand(match.slashCommand, { from: Math.max(0, completion.from - 1), to: completion.to });
+      return true;
+    };
+
+    // Only a plain LF file needs a fixed separator (a stray CR stays a character there). With "\r\n" fixed,
+    // CodeMirror would not see the "\n" of an inserted text as a line break, so Enter would misbehave.
+    const separator = lineEnding === 'CRLF' || (lineEnding === 'CR' && !source.includes('\n')) ? [] : EditorState.lineSeparator.of(lineEnding === 'CR' ? '\r' : '\n');
     const state = EditorState.create({
       doc: source,
       extensions: [
-        EditorState.lineSeparator.of(separator),
-        lineNumbers(),
-        highlightActiveLine(),
-        drawSelection(),
+        separator,
+        ...(liveModules ? [
+          liveModules[0].livePreview({
+            mathEnabled: () => profile !== 'commonmarkStrict',
+            format: (action) => onFormat(action),
+            mountFragment: (target, text, onRendered) => {
+              const component = mount(LiveFragment, { target, props: { initial: text, context: untrack(() => fragments)!, onRendered } });
+              return { setMarkdown: (next) => component.setMarkdown(next), destroy: () => void unmount(component) };
+            },
+          }),
+          Prec.highest(keymap.of([{ key: 'Enter', run: takeSlashCommand }])),
+          Prec.highest(keymap.of(liveModules[1].liveKeymap as import('@codemirror/view').KeyBinding[])),
+          liveModules[2].liveSuggest(!matchMedia('(pointer: coarse)').matches),
+          placeholder('Start writing…'),
+          EditorView.editorAttributes.of({ class: 'cm-live' }),
+        ] : [lineNumbers(), highlightActiveLine(), drawSelection()]),
         history(),
-        markdown(),
+        markdown({ codeLanguages: languages, ...(isLive ? { base: markdownLanguage } : {}) }),
         syntaxHighlighting(markdownHighlightStyle, { fallback: true }),
         EditorView.lineWrapping,
         // Packaged builds carry a style nonce, so CodeMirror's injected <style> needs it (see csp-nonce.ts).
         EditorView.cspNonce.of(pageCspNonce()),
         editableCompartment.of(editableExtensions(untrack(() => readOnly))),
-        EditorView.contentAttributes.of({ 'aria-label': 'Markdown source' }),
+        EditorView.contentAttributes.of({ 'aria-label': isLive ? 'Document text' : 'Markdown source' }),
         // The source pane is often mounted beside the rendered editor. Keep
         // the browser dictionary off until CodeMirror actually owns focus so
         // large source updates do not trigger a second full-text scan while a
@@ -244,12 +303,13 @@
         spellcheckCompartment.of(EditorView.contentAttributes.of(spellcheckContentAttributes(false, spellcheckLocale))),
         // Undo/redo is owned by the application so source edits and visual
         // range patches share one history and render lifecycle.
+        Prec.high(keymap.of((['bold', 'italic', 'underline'] as const).map((action) => ({ key: `Mod-${action[0]}`, run: () => { onFormat(action); return true; } })))),
         keymap.of([...defaultKeymap, indentWithTab]),
-        autocompletion({ override: [sourceCompletion], activateOnTyping: true }),
+        autocompletion({ override: [sourceCompletion, emojiCompletion], activateOnTyping: true, icons: false, maxRenderedOptions: 40 }),
         findHighlightField,
         EditorView.updateListener.of((update: ViewUpdate) => {
           if (update.docChanged) {
-            // CodeMirror keeps LF internally when lineSeparator is CRLF. Map
+            // CodeMirror keeps LF internally, also for a CRLF document. Map
             // every change back into authored source coordinates before the
             // rest of the app touches active.source / source maps.
             const changes: SourceDocumentChange[] = [];
@@ -389,6 +449,7 @@
       });
     };
     if (untrack(() => autofocus) && !untrack(() => readOnly)) view.focus();
+    onReady();
   });
 
   $effect(() => {
@@ -493,6 +554,31 @@
     });
   });
 
+  $effect(() => {
+    const currentView = view;
+    const request = caretRequest;
+    const separatorMode = lineEnding;
+    if (!currentView || !request || placed.has(request)) return;
+    placed.add(request);
+    untrack(() => {
+      const range = sourceSelectionToEditorSelection(editorSource, request, separatorMode);
+      if (range.to > currentView.state.doc.length) return;
+      if (live) {
+        void import('../lib/live-preview').then(({ enterLiveTable, focusedLiveTable }) => {
+          if (focusedLiveTable()?.restoreSelection(range.from, range.to)) return;
+          place();
+          // A new table is ready to type in.
+          if (currentView && currentView === view) enterLiveTable(currentView, range.from, range.to);
+        });
+      } else place();
+      function place() {
+        if (!currentView || currentView !== view || range.to > currentView.state.doc.length) return;
+        currentView.focus();
+        currentView.dispatch({ selection: { anchor: range.from, head: range.to }, scrollIntoView: true });
+      }
+    });
+  });
+
   onDestroy(() => {
     destroyed = true;
     flushScheduledHover();
@@ -522,7 +608,8 @@
   }
 </script>
 
-<div class="editor-host" bind:this={host} role="region" aria-label="Markdown source editor" oncontextmenu={(event) => {
+<div class="editor-host" class:live-host={live} bind:this={host} role="region" aria-label={live ? 'Document editor' : 'Markdown source editor'} oncontextmenu={(event) => {
+  if (pressActionFor(event, isAndroidWebview()) === 'system') { event.stopPropagation(); return; }
   event.preventDefault();
   event.stopPropagation();
   const position = view?.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -535,4 +622,7 @@
 }} onpointermove={(event) => {
   if (!view) return;
   scheduleHover({ x: event.clientX, y: event.clientY });
-}} onpointerleave={() => scheduleHover(null)} onpaste={onPaste}></div>
+}} onpointerleave={() => scheduleHover(null)} onpastecapture={(event) => {
+  // Before CodeMirror sees it, which would take the plain text and leave formatting and pictures behind.
+  if (!(event.target as Element | null)?.closest?.('.cm-live-table')) onPaste(event);
+}}></div>

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ./scripts/packaged_acceptance.mjs
 /**
- * Launch the packaged Markdown Desktop binary in acceptance mode.
+ * Launch the packaged Deltos Slate binary in acceptance mode.
  *
  * Writes a temporary fixture, sets MARKDOWN_DESKTOP_ACCEPTANCE=1, opens the
  * fixture through argv startup grants, waits for the webview bridge to write
@@ -30,7 +30,7 @@ import { spawnTool } from './lib/process.mjs';
 
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const platformDirectory = `${process.platform}-${process.arch}`;
-const defaultBinary = join(projectRoot, 'Apps', platformDirectory, 'portable', process.platform === 'win32' ? 'markdown-desktop.exe' : 'markdown-desktop');
+const defaultBinary = join(projectRoot, 'Apps', platformDirectory, 'portable', process.platform === 'win32' ? 'deltos-slate.exe' : 'deltos-slate');
 
 const { values: options } = parseArgs({
   // `pnpm smoke:packaged -- --require-binary` forwards the separator itself; drop it
@@ -65,20 +65,20 @@ function assertNoExistingInstances() {
   if (process.platform === 'win32') {
     // `encoding: 'utf8'` makes stdout a string at runtime.
     const result = /** @type {import('node:child_process').SpawnSyncReturns<string>} */ (
-      spawnTool('tasklist', ['/FI', 'IMAGENAME eq markdown-desktop.exe', '/FO', 'CSV', '/NH'], { encoding: 'utf8' })
+      spawnTool('tasklist', ['/FI', 'IMAGENAME eq deltos-slate.exe', '/FO', 'CSV', '/NH'], { encoding: 'utf8' })
     );
-    if (result.status !== 0 || /markdown-desktop\.exe/i.test(result.stdout)) {
-      throw new Error('Close Markdown Desktop after saving your work, then retry acceptance. Existing instances are never terminated.');
+    if (result.status !== 0 || /deltos-slate\.exe/i.test(result.stdout)) {
+      throw new Error('Close Deltos Slate after saving your work, then retry acceptance. Existing instances are never terminated.');
     }
   } else {
-    const result = spawnTool('pgrep', ['-x', 'markdown-desktop'], { encoding: 'utf8' });
-    if (result.status !== 1) throw new Error('Cannot establish an isolated acceptance instance. Save and close Markdown Desktop first.');
+    const result = spawnTool('pgrep', ['-x', 'deltos-slate'], { encoding: 'utf8' });
+    if (result.status !== 1) throw new Error('Cannot establish an isolated acceptance instance. Save and close Deltos Slate first.');
   }
 }
 
 assertNoExistingInstances();
 
-const workDir = mkdtempSync(join(tmpdir(), 'markdown-desktop-acceptance-'));
+const workDir = mkdtempSync(join(tmpdir(), 'deltos-slate-acceptance-'));
 const fixturePath = join(workDir, 'acceptance-fixture.md');
 const resultPath = join(workDir, 'acceptance-result.json');
 const scrollFixture = Array.from({ length: 32 }, (_, index) => `Scroll synchronization fixture line ${index + 1}.`).join('\n\n');
@@ -90,7 +90,7 @@ const fixture = `# Acceptance Fixture
 
 ${'PACKAGED_VISUAL_PROBE'} paragraph for packaged acceptance.
 
-PACKAGED_DRAG_TARGET_PROBE is the adjacent paragraph used by the packaged move probe.
+PACKAGED_DRAG_TARGET_PROBE follows the paragraph that is typed in.
 
 <p align="center"><a href="https://example.com"><img src="${'PACKAGED_BADGE_PROBE'}.png" alt="Badge" /></a></p>
 
@@ -99,9 +99,9 @@ flowchart TD
   A[Async rich block] --> B[Control refresh]
 \`\`\`
 
-${'PACKAGED_DELETE_TARGET_PROBE'} should be deleted by its rendered block control.
+${'PACKAGED_DELETE_TARGET_PROBE'} is ordinary text.
 
-${'PACKAGED_DELETE_SENTINEL_PROBE'} must remain after that deletion.
+${'PACKAGED_DELETE_SENTINEL_PROBE'} must still be here.
 
 ${'RUNTIME_FIND_TOKEN'} is searchable in this document.
 
@@ -139,7 +139,7 @@ child.on('exit', (code) => {
   if (!existsSync(resultPath)) {
     clearInterval(poll);
     console.error(`Packaged binary exited with code ${code ?? 'unknown'} before writing acceptance results.`);
-    console.error('If another Markdown Desktop instance was already running, terminate it and retry.');
+    console.error('If another Deltos Slate instance was already running, terminate it and retry.');
     cleanup(1);
   }
 });
