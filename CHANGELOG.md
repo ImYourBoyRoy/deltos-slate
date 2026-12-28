@@ -3,6 +3,17 @@
 All notable changes to Deltos Slate. Earlier releases (1.0.0 – 1.1.2) are
 listed on the [GitHub releases page](https://github.com/ImYourBoyRoy/deltos-slate/releases).
 
+## Unreleased
+
+### Security
+
+- Linux: `zbus` 5.19.1 fixes RUSTSEC-2026-0724. Another program on the same
+  computer could cut the app off from desktop services such as the keyring.
+
+### Changed
+
+- The repository is now `ImYourBoyRoy/deltos-slate`. Old links keep working.
+
 ## 1.2.0 — 2026-12-25
 
 **Markdown Desktop is now Deltos Slate.** The first start copies your settings,
