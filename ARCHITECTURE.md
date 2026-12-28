@@ -825,7 +825,7 @@ The check enforces the file set and each file summary; line and byte counts
 are a snapshot from the last refresh and are not enforced, so editing a file
 does not by itself make the check fail.
 
-Inventory totals: 621 files / 130,719 lines / 5,552,462 B. Runtime (excluding this generator): 420 files / 99,165 lines / 4,260,924 B. Tests/benchmarks: 177 files / 15,588 lines / 712,751 B.
+Inventory totals: 621 files / 130,721 lines / 5,552,522 B. Runtime (excluding this generator): 420 files / 99,167 lines / 4,261,104 B. Tests/benchmarks: 177 files / 15,588 lines / 712,747 B.
 
 ### Read first
 
@@ -1062,7 +1062,7 @@ These modules are the preferred home for pure transitions, source-coordinate rul
 | `src/lib/places.svelte.ts` | 102 | 3,357 B | Backup and sync state: the list of places, live progress and actions. |
 | `src/lib/places.ts` | 330 | 14,206 B | Backup and sync: typed calls, set-up checks and the wording of results. |
 | `src/lib/print-page.ts` | 42 | 1,653 B | Puts the standalone page beside the app for the printer. |
-| `src/lib/project-links.ts` | 9 | 352 B | Explicit HTTPS project, author, and Venmo links used by About/support actions. |
+| `src/lib/project-links.ts` | 9 | 348 B | Explicit HTTPS project, author, and Venmo links used by About/support actions. |
 | `src/lib/radio-group.ts` | 17 | 855 B | Keyboard model (arrows, Home, End, wrap, RTL) shared by the Settings radio groups. |
 | `src/lib/raw-view-position.ts` | 100 | 4,104 B | Carries the reading place across a phone Rendered/Raw switch as an authored source offset. |
 | `src/lib/reader-keys.ts` | 132 | 5,896 B | Single-key reader shortcut table, text-entry guards, chord handling, and scroll targets. |
@@ -1273,7 +1273,7 @@ Use these scripts through the package commands documented in `README.md`; they a
 | `scripts/mobile_edit_browser.mjs` | 684 | 42,428 B | Playwright gate for the phone editing experience: docked formatting bar, command coverage, sheets, reader focus and media preview. |
 | `scripts/mobile_landscape_browser.mjs` | 531 | 38,358 B | Playwright gate for the phone-landscape shell: chrome sizes, Split, drawers, insets, rotation round trip and desktop invariance. |
 | `scripts/mobile_portrait_browser.mjs` | 456 | 27,482 B | Playwright gate for the phone-portrait shell: overflow, touch targets, single surface, drawers and desktop invariance. |
-| `scripts/native_smoke.mjs` | 86 | 5,341 B | Runs native command and packaged-runtime smoke checks. |
+| `scripts/native_smoke.mjs` | 86 | 5,337 B | Runs native command and packaged-runtime smoke checks. |
 | `scripts/normalize-workflow-comments.mjs` | 16 | 671 B | Normalizes workflow comments used by upgrade maintenance. |
 | `scripts/optional_renderer_smoke.mjs` | 110 | 4,181 B | Verifies optional renderer assets produce bounded SVG output. |
 | `scripts/packaged_acceptance.mjs` | 214 | 8,136 B | Launches the release binary and exercises real WebView acceptance flows. |
@@ -1289,7 +1289,7 @@ Use these scripts through the package commands documented in `README.md`; they a
 | `scripts/selection_acceptance.mjs` | 54 | 1,609 B | Runs source/render selection contract acceptance suites. |
 | `scripts/split_browser.mjs` | 499 | 27,470 B | Split view gate (pnpm smoke:split): real mouse drags, two-way mirror, linked scroll accuracy, themes, CRLF. |
 | `scripts/sync-rust-minimum.mjs` | 11 | 812 B | Synchronizes the Rust manifest minimum with the selected stable toolchain. |
-| `scripts/uninstall_smoke.mjs` | 223 | 9,931 B | Verifies installer uninstall cleanup on supported package paths. |
+| `scripts/uninstall_smoke.mjs` | 225 | 10,119 B | Verifies installer uninstall cleanup on supported package paths. |
 | `scripts/update-pnpm.mjs` | 55 | 2,141 B | Updates the active pnpm installation and verifies the resolved stable command. |
 | `scripts/update-wcagate.mjs` | 40 | 1,431 B | Keeps WCAGate on github:imyourboyroy/WCAGate with no commit or tag pin so installs follow latest upstream. |
 | `scripts/updater_config_audit.mjs` | 141 | 8,664 B | Audits updater metadata, signatures, URLs, and release configuration. |
@@ -1437,7 +1437,7 @@ Test filenames map directly to the production contract they exercise. Benchmark 
 | `src/lib/phase0-performance.test.ts` | 108 | 3,792 B | Focused regression tests for phase0 performance. |
 | `src/lib/phase0-selection-contract.test.ts` | 105 | 4,962 B | Focused regression tests for phase0 selection contract. |
 | `src/lib/places.test.ts` | 124 | 6,909 B | Focused regression tests for places. |
-| `src/lib/project-links.test.ts` | 11 | 571 B | Focused regression tests for project links. |
+| `src/lib/project-links.test.ts` | 11 | 567 B | Focused regression tests for project links. |
 | `src/lib/radio-group.test.ts` | 25 | 1,011 B | Focused regression tests for radio group. |
 | `src/lib/raw-view-position.test.ts` | 39 | 1,439 B | Focused regression tests for raw view position. |
 | `src/lib/reader-keys.test.ts` | 91 | 5,300 B | Focused regression tests for reader keys. |
@@ -1498,21 +1498,21 @@ These files define toolchains, dependency graphs, packaging, permissions, CI, an
 | `.github/workflows/release.yml` | 459 | 22,020 B | Signed six-family release build, publication, and post-publication verification. |
 | `.gitignore` | 85 | 1,061 B | Generated output, local credentials, runtime state, and continuity-file boundaries. |
 | `DOCS.md` | 206 | 9,230 B | Guide for people who use the app: documents, writing, library, backup, phone, shortcuts. |
-| `IMPLEMENTATION_STATUS.md` | 1,204 | 87,559 B | Current implementation checkpoint and evidence summary. |
+| `IMPLEMENTATION_STATUS.md` | 1,204 | 87,503 B | Current implementation checkpoint and evidence summary. |
 | `LICENSE` | 21 | 1,082 B | MIT license text. |
-| `README.md` | 225 | 15,992 B | Published user/developer guide for installation, usage, commands, releases, and limitations. |
+| `README.md` | 225 | 15,948 B | Published user/developer guide for installation, usage, commands, releases, and limitations. |
 | `SECURITY.md` | 125 | 7,808 B | Security model, audit findings, upstream advisories, and unresolved platform boundaries. |
 | `docs/PHASE-0-PERFORMANCE.md` | 137 | 6,049 B | Phase 0 performance matrix, baseline, budgets, and evidence limits. |
 | `docs/PHASE-1-PERFORMANCE.md` | 139 | 7,889 B | Phase 1 optimization results, deltas, and remaining packaged gates. |
 | `mobile_todo.md` | 143 | 8,760 B | Android/mobile product contract, workstreams, non-goals, and acceptance gates. |
-| `package.json` | 149 | 6,438 B | Frontend package metadata, dependency versions, and maintenance/build scripts. |
+| `package.json` | 149 | 6,430 B | Frontend package metadata, dependency versions, and maintenance/build scripts. |
 | `pnpm-lock.yaml` | 4,329 | 143,266 B | Resolved JavaScript dependency graph. |
 | `pnpm-workspace.yaml` | 9 | 466 B | pnpm workspace and build-approval configuration. |
 | `rust-toolchain.toml` | 6 | 235 B | Stable Rust channel and rustfmt/Clippy component selection. |
 | `src-tauri/Cargo.lock` | 7,390 | 174,934 B | Resolved Rust dependency graph. |
 | `src-tauri/Cargo.toml` | 159 | 6,520 B | Rust package metadata, compiler floor, Tauri dependencies, and native features. |
 | `src-tauri/capabilities/default.json` | 23 | 565 B | Explicit webview permissions and command capabilities. |
-| `src-tauri/tauri.conf.json` | 136 | 4,612 B | Default Tauri window, bundle, CSP, file association, and updater configuration. |
+| `src-tauri/tauri.conf.json` | 136 | 4,604 B | Default Tauri window, bundle, CSP, file association, and updater configuration. |
 | `src-tauri/tauri.release.conf.json` | 6 | 107 B | Release-only signing and updater overlay configuration. |
 | `tsconfig.json` | 24 | 697 B | TypeScript compiler configuration for Svelte and native-aligned types. |
 | `vite.config.ts` | 76 | 2,621 B | Vite/Rolldown entry, lazy chunk, alias, and production build configuration. |

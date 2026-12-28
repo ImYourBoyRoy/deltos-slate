@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to Deltos Slate. Earlier releases (1.0.0 – 1.1.2) are
-listed on the [GitHub releases page](https://github.com/ImYourBoyRoy/markdown-desktop/releases).
+listed on the [GitHub releases page](https://github.com/ImYourBoyRoy/deltos-slate/releases).
 
 ## 1.2.0 — 2026-12-25
 

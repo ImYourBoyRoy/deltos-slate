@@ -15,8 +15,10 @@ bundles", "Phone documents", "Cloud storage", "Mobile file handling") and `mobil
   (`docs/GOOGLE-DRIVE.md`), the iCloud container in `src-tauri/Info.ios.plist` and
   the JNI names in `background.rs`. `legacy_data.rs` must then also bring over the
   data of `com.deltos.slate`, which desktop version 1.2.0 uses.
-- **Repository.** It is still `ImYourBoyRoy/markdown-desktop`. The updater and
-  the website link point there; GitHub redirects them if it is renamed.
+- **Repository.** Renamed from `markdown-desktop` to `ImYourBoyRoy/deltos-slate`
+  on 2026-12-28. Versions up to 1.2.0 ask the old address for updates, and GitHub
+  redirects them. Never create a new `ImYourBoyRoy/markdown-desktop`: that ends
+  the redirect, and those versions would stop getting updates.
 - **Accounts and keys.** Play Console, Apple Developer Program, the Android
   upload key and the Apple certificates belong to the owner. Never commit them.
 - **Google Drive sign-in** needs a registration in the owner's name:

@@ -28,7 +28,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc4OTk1NEYxNkE5NEU1NTUKUldSVjVaUnE4VlNaZUphTFo1WWNQd3p0TDkvSVZhTWI0TGljWDFQbWF5Z0d3MVBDUmpldVpGNzYK",
       "endpoints": [
-        "https://github.com/ImYourBoyRoy/markdown-desktop/releases/latest/download/latest.json"
+        "https://github.com/ImYourBoyRoy/deltos-slate/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"
@@ -40,7 +40,7 @@
     "category": "Productivity",
     "copyright": "Copyright © 2026 Roy Dawson IV",
     "createUpdaterArtifacts": false,
-    "homepage": "https://github.com/ImYourBoyRoy/markdown-desktop",
+    "homepage": "https://github.com/ImYourBoyRoy/deltos-slate",
     "license": "MIT",
     "longDescription": "A local-first cross-platform Markdown desktop reader and editor for documentation, notes, and AI-assisted workflows, with synchronized rendered/source views, source-preserving visual edits, and Mermaid diagrams.",
     "publisher": "Roy Dawson IV",

@@ -1,4 +1,4 @@
-export const PROJECT_GITHUB_URL = 'https://github.com/ImYourBoyRoy/markdown-desktop';
+export const PROJECT_GITHUB_URL = 'https://github.com/ImYourBoyRoy/deltos-slate';
 export const AUTHOR_SITE_URL = 'https://imyourboyroy.com';
 export const DONATE_VENMO_URL = 'https://account.venmo.com/itsyourboyroy';
 

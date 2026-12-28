@@ -136,9 +136,9 @@ Updated: 2026-12-25
 - The exact-commit GitHub release workflow passed on attempt 2 at source
   `9f354b1ded7602dcf2dcab2befdc612bea400d12`. Its quality/security gate, six
   native smoke lanes, six platform release builds, and publish verifier all
-  passed. The public release is [Markdown Desktop v1.1.2](https://github.com/ImYourBoyRoy/markdown-desktop/releases/tag/v1.1.2)
+  passed. The public release is [Markdown Desktop v1.1.2](https://github.com/ImYourBoyRoy/deltos-slate/releases/tag/v1.1.2)
   with 29 assets; the published `latest.json` reports 18 updater platforms,
-  each with a signature. The workflow run is [38978056437](https://github.com/ImYourBoyRoy/markdown-desktop/actions/runs/38978056437).
+  each with a signature. The workflow run is [38978056437](https://github.com/ImYourBoyRoy/deltos-slate/actions/runs/38978056437).
 - This release evidence covers the target operating-system build lanes and
   updater metadata. Physical-input/accessibility, live updater-install, and
   Apple Developer signing/notarization remain separate environment gates;
@@ -384,12 +384,12 @@ Updated: 2026-12-25
   check, and Windows x64 MSI/NSIS bundling.
 - Commit `46afb4e44118a9bffd7636319c0a9db1fdc79fd6` is on `main`, and the
   annotated `v1.1.1` tag resolves to that exact commit locally and remotely.
-- [Main CI run 35686193053](https://github.com/ImYourBoyRoy/markdown-desktop/actions/runs/35686193053)
+- [Main CI run 35686193053](https://github.com/ImYourBoyRoy/deltos-slate/actions/runs/35686193053)
   passed all seven jobs: quality/security plus Windows x64/ARM64, macOS
   Intel/Apple Silicon, and Linux x64/ARM64 native smoke coverage.
-- [Release run 35686693103](https://github.com/ImYourBoyRoy/markdown-desktop/actions/runs/35686693103)
+- [Release run 35686693103](https://github.com/ImYourBoyRoy/deltos-slate/actions/runs/35686693103)
   passed all six platform builds and the publish-and-verify job.
-- [Public release v1.1.1](https://github.com/ImYourBoyRoy/markdown-desktop/releases/tag/v1.1.1)
+- [Public release v1.1.1](https://github.com/ImYourBoyRoy/deltos-slate/releases/tag/v1.1.1)
   is non-draft and non-prerelease with 29 assets. Its signed `latest.json`
   reports version `1.1.1`, contains 18 signed platform entries, and every
   updater URL resolves to an asset in the published release.
@@ -405,13 +405,13 @@ Updated: 2026-12-25
 - Local release verification passed after the bump: 331 frontend tests / 2
   skipped, zero Svelte diagnostics, renderer smoke, updater audit, Windows
   `1.1.0` MSI/NSIS bundling, and packaged acceptance 17/17.
-- Main CI run [`35589789004`](https://github.com/ImYourBoyRoy/markdown-desktop/actions/runs/35589789004)
+- Main CI run [`35589789004`](https://github.com/ImYourBoyRoy/deltos-slate/actions/runs/35589789004)
   passed quality/security gates and native smoke on Windows x64/ARM64, macOS
   Intel/Apple Silicon, and Linux x64/ARM64.
-- Release run [`35591268944`](https://github.com/ImYourBoyRoy/markdown-desktop/actions/runs/35591268944)
+- Release run [`35591268944`](https://github.com/ImYourBoyRoy/deltos-slate/actions/runs/35591268944)
   passed all six release builds, publication, and post-publication updater
   verification. The public release is
-  [`v1.1.0`](https://github.com/ImYourBoyRoy/markdown-desktop/releases/tag/v1.1.0),
+  [`v1.1.0`](https://github.com/ImYourBoyRoy/deltos-slate/releases/tag/v1.1.0),
   an explicit non-draft, non-prerelease with 29 assets; `latest.json` reports
   version `1.1.0` and signed metadata for every platform/package entry.
 - The annotated `v1.1.0` tag resolves to release commit
@@ -452,14 +452,14 @@ Updated: 2026-12-25
 ## Release v1.0.3 publication and verification (2026-09-15)
 
 - `v1.0.3` is published at
-  [GitHub Releases](https://github.com/ImYourBoyRoy/markdown-desktop/releases/tag/v1.0.3)
+  [GitHub Releases](https://github.com/ImYourBoyRoy/deltos-slate/releases/tag/v1.0.3)
   from exact commit `5b5ce924022d03e762deba2e27cbacfe97ee4fe4`.
 - Continuous Integration run
-  [`35003870279`](https://github.com/ImYourBoyRoy/markdown-desktop/actions/runs/35003870279)
+  [`35003870279`](https://github.com/ImYourBoyRoy/deltos-slate/actions/runs/35003870279)
   passed quality/security gates and native smoke/artifact verification on
   Windows x64/ARM64, macOS Intel/Apple Silicon, and Linux x64/ARM64.
 - Release run
-  [`35004603599`](https://github.com/ImYourBoyRoy/markdown-desktop/actions/runs/35004603599)
+  [`35004603599`](https://github.com/ImYourBoyRoy/deltos-slate/actions/runs/35004603599)
   passed all six release builds, prepublication asset/signature verification,
   publication, and postpublication verification.
 - The live release contains 29 assets with unique names. All 29 public asset
@@ -475,7 +475,7 @@ Updated: 2026-12-25
 ## Release v1.0.2 publication and CI follow-up (2026-09-14)
 
 - The `v1.0.2` release is published at
-  [GitHub Releases](https://github.com/ImYourBoyRoy/markdown-desktop/releases/tag/v1.0.2),
+  [GitHub Releases](https://github.com/ImYourBoyRoy/deltos-slate/releases/tag/v1.0.2),
   with the six platform families and signed updater metadata verified by
   publication run `34870524308`.
 - CI and release workflows use the non-exact pnpm `12` channel while the
@@ -489,12 +489,12 @@ Updated: 2026-12-25
   resolved by locking `rustls 0.23.45`; the current cargo audit has zero
   vulnerabilities and seven documented upstream maintenance/unsoundness
   warnings. Post-fix CI run
-  [`34897036643`](https://github.com/ImYourBoyRoy/markdown-desktop/actions/runs/34897036643)
+  [`34897036643`](https://github.com/ImYourBoyRoy/deltos-slate/actions/runs/34897036643)
   passed quality/security plus native smoke and artifact verification on
   Windows x64/ARM64, macOS Intel/Apple Silicon, and Linux x64/ARM64.
 - The four partial Actions artifacts from cancelled pre-fix run `34896063607`
   were explicitly deleted. Release verification run
-  [`34908604168`](https://github.com/ImYourBoyRoy/markdown-desktop/actions/runs/34908604168)
+  [`34908604168`](https://github.com/ImYourBoyRoy/deltos-slate/actions/runs/34908604168)
   passed against the published release without rebuilding or republishing.
   The final live audit found 29/29 uploaded assets, no duplicate names, all 18
   updater platforms resolved to uploaded assets with signed companions, and

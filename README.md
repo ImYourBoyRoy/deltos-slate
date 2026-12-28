@@ -5,23 +5,23 @@
 A calm place to read, write and keep your documents. They stay ordinary files on your own devices.
 
 <p align="center">
-  <a href="https://github.com/ImYourBoyRoy/markdown-desktop/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ImYourBoyRoy/markdown-desktop/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
-  <a href="https://github.com/ImYourBoyRoy/markdown-desktop/releases/latest"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/ImYourBoyRoy/markdown-desktop?color=b7833f&style=flat-square" /></a>
+  <a href="https://github.com/ImYourBoyRoy/deltos-slate/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ImYourBoyRoy/deltos-slate/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
+  <a href="https://github.com/ImYourBoyRoy/deltos-slate/releases/latest"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/ImYourBoyRoy/deltos-slate?color=b7833f&style=flat-square" /></a>
   <a href="./LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-6b6158?style=flat-square" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ImYourBoyRoy/markdown-desktop/releases"><img alt="Windows x64 and ARM64" src="https://img.shields.io/badge/Windows-x64%20%2B%20ARM64-5f6f64?style=flat-square" /></a>
-  <a href="https://github.com/ImYourBoyRoy/markdown-desktop/releases"><img alt="macOS Intel and Apple Silicon" src="https://img.shields.io/badge/macOS-Intel%20%2B%20Apple%20Silicon-5f6f64?style=flat-square" /></a>
-  <a href="https://github.com/ImYourBoyRoy/markdown-desktop/releases"><img alt="Linux x64 and ARM64" src="https://img.shields.io/badge/Linux-x64%20%2B%20ARM64-5f6f64?style=flat-square" /></a>
+  <a href="https://github.com/ImYourBoyRoy/deltos-slate/releases"><img alt="Windows x64 and ARM64" src="https://img.shields.io/badge/Windows-x64%20%2B%20ARM64-5f6f64?style=flat-square" /></a>
+  <a href="https://github.com/ImYourBoyRoy/deltos-slate/releases"><img alt="macOS Intel and Apple Silicon" src="https://img.shields.io/badge/macOS-Intel%20%2B%20Apple%20Silicon-5f6f64?style=flat-square" /></a>
+  <a href="https://github.com/ImYourBoyRoy/deltos-slate/releases"><img alt="Linux x64 and ARM64" src="https://img.shields.io/badge/Linux-x64%20%2B%20ARM64-5f6f64?style=flat-square" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ImYourBoyRoy/markdown-desktop/releases/latest">Download</a>
+  <a href="https://github.com/ImYourBoyRoy/deltos-slate/releases/latest">Download</a>
   ·
   <a href="./DOCS.md">Guide</a>
   ·
-  <a href="https://github.com/ImYourBoyRoy/markdown-desktop/issues">Issues</a>
+  <a href="https://github.com/ImYourBoyRoy/deltos-slate/issues">Issues</a>
   ·
   <a href="./LICENSE">MIT license</a>
 </p>
@@ -97,7 +97,7 @@ Rendered Markdown, local assets, and remote assets are sanitized and constrained
 
 ## Download
 
-Installers and portable builds are available on the [Releases](https://github.com/ImYourBoyRoy/markdown-desktop/releases) page. The release workflow targets six platform families:
+Installers and portable builds are available on the [Releases](https://github.com/ImYourBoyRoy/deltos-slate/releases) page. The release workflow targets six platform families:
 
 | Platform | Installer | Other packages |
 | --- | --- | --- |
@@ -207,7 +207,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the contributor workflow; it points
 
 ## About and support
 
-The in-app About dialog links to the [GitHub repository](https://github.com/ImYourBoyRoy/markdown-desktop) and [Roy Dawson IV](https://imyourboyroy.com). If Deltos Slate is useful to you, the dialog also includes an optional [Venmo support link](https://account.venmo.com/itsyourboyroy); it is a secondary, non-blocking action.
+The in-app About dialog links to the [GitHub repository](https://github.com/ImYourBoyRoy/deltos-slate) and [Roy Dawson IV](https://imyourboyroy.com). If Deltos Slate is useful to you, the dialog also includes an optional [Venmo support link](https://account.venmo.com/itsyourboyroy); it is a secondary, non-blocking action.
 
 ## Documentation
 
