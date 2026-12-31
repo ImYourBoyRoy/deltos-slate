@@ -1053,7 +1053,29 @@ function* attachSourceMapIdsSteps(host: ParentNode, source: string, sourceMap: S
     'heading', 'paragraph', 'list_item', 'task_item', 'blockquote', 'code_block',
     'table', 'table_row', 'table_cell', 'details', 'html_block', 'html_inline',
   ]);
-  const ownerElements = yield* collectDescendants(host, '[data-map-id][data-map-kind]');
+  // Inline source positions are not emitted by Comrak's HTML formatter, so
+  // associate the remaining generated semantic elements by trusted AST/DOM
+  // order. The map span kind is authoritative; HTML tag names are only the
+  // safe, generated shape used to find the corresponding element.
+  const generatedSelectors: [string, string][] = [
+    ['link', 'a[href]'],
+    ['image', 'img[src], img[data-media-src]'],
+    ['strong', 'strong, b'],
+    ['emphasis', 'em, i'],
+    ['strikethrough', 'del, s'],
+    ['underline', 'ins, u'],
+    ['subscript', 'sub'],
+    ['superscript', 'sup'],
+    ['highlight', 'mark'],
+    ['inline_code', ':not(pre) > code'],
+  ];
+  // Each query below walks the whole page on every edit, so kinds with no
+  // unbound span, which could never bind anything, are dropped up front.
+  const pending = generatedSelectors.filter(([kind]) =>
+    table.indicesOfKind(kind).some((index) => !used.has(table.idAt(index))));
+  const ownerElements = pending.length
+    ? yield* collectDescendants(host, '[data-map-id][data-map-kind]')
+    : [];
   const unsortedOwners: { mapId: string; sourceByteStart: number; sourceByteEnd: number }[] = [];
   for (const [position, element] of ownerElements.entries()) {
     const mapId = element.dataset.mapId;
@@ -1155,14 +1177,18 @@ function* attachSourceMapIdsSteps(host: ParentNode, source: string, sourceMap: S
     }
   };
 
-  yield* assignGeneratedByOwner('link', 'a[href]');
-  yield* assignGeneratedByOwner('image', 'img[src], img[data-media-src]');
+  // Links and images bind before `details`, the other inline kinds after it.
+  const isLinkOrImage = ([kind]: [string, string]) => kind === 'link' || kind === 'image';
+  for (const [kind, selector] of pending.filter(isLinkOrImage)) {
+    yield* assignGeneratedByOwner(kind, selector);
+  }
 
   // Comrak intentionally does not add sourcepos to raw HTML blocks. Bind the
   // safe details representation by trusted source-map/DOM order instead of
   // trusting attributes from user-authored HTML.
   for (const kind of ['details']) {
     const remaining = spansOfKind(table, kind).filter((span) => !used.has(span.mapId));
+    if (!remaining.length) continue;
     const elements = (yield* collectDescendants(host, 'details'))
       .filter((element) => !element.dataset.mapId);
     for (const [index, element] of elements.entries()) {
@@ -1176,21 +1202,7 @@ function* attachSourceMapIdsSteps(host: ParentNode, source: string, sourceMap: S
     }
   }
 
-  // Inline source positions are not emitted by Comrak's HTML formatter, so
-  // associate the remaining generated semantic elements by trusted AST/DOM
-  // order. The map span kind is authoritative; HTML tag names are only the
-  // safe, generated shape used to find the corresponding element.
-  const inlineSelectors: Record<string, string> = {
-    strong: 'strong, b',
-    emphasis: 'em, i',
-    strikethrough: 'del, s',
-    underline: 'ins, u',
-    subscript: 'sub',
-    superscript: 'sup',
-    highlight: 'mark',
-    inline_code: ':not(pre) > code',
-  };
-  for (const [kind, selector] of Object.entries(inlineSelectors)) {
+  for (const [kind, selector] of pending.filter((entry) => !isLinkOrImage(entry))) {
     yield* assignGeneratedByOwner(kind, selector);
   }
 

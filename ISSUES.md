@@ -6,8 +6,8 @@ Remove an entry when it is fixed.
 
 | # | Issue | Priority | State |
 |---|---|---|---|
-| 1 | CI on `main` fails: two new security advisories (`zbus`, `zvariant`) | High | open |
-| 2 | Every edit rebuilds the whole rendered page | Medium | partly improved in `6ea4fd5` |
+| 1 | CI on `main` fails: two new security advisories (`zbus`, `zvariant`) | High | fixed locally, waiting for a green CI run |
+| 2 | Every edit rebuilds the whole rendered page | Medium | partly improved |
 | 3 | The clock is read for every element while a page is mounted | Low | open |
 | 4 | The app sometimes needs more than 16 s to show a document | Unknown | seen, not investigated |
 
@@ -29,6 +29,9 @@ Remove an entry when it is fixed.
   5.19.2 and 5.15.2, then `cargo audit`. Add a line under "Security" in `CHANGELOG.md`.
 - **Also reported, as allowed warnings:** `zbus_names`, `zvariant` and `zvariant_derive` are marked unmaintained
   (RUSTSEC-2026-0371, -0370, -0372), with no fixed version.
+- **Fixed (2026-12-31):** `zbus` 5.19.2 and `zvariant` 5.15.2 are locked. `cargo audit` shows only the three
+  unmaintained warnings and `cargo deny check` passes. Type check, unit tests, frontend build, Rust library tests and a
+  Linux `.deb` package passed on the build server (job `j-2731`). Remove this entry after CI is green.
 - **Done when:** the whole job is green. The steps after the audit were skipped, so they have not run on `6ea4fd5`.
   All six "Native smoke" jobs passed on it.
 
@@ -39,6 +42,11 @@ grows with the length of the document.
 
 **Already done in `6ea4fd5`:** `compensateChunkMargin` (`src/lib/large-document-mount.ts`) no longer forces layout of
 off-screen chunks.
+
+**Also done:** `attachSourceMapIdsSteps` no longer searches the page for inline kinds the document does not use.
+Attaching 1,500 paragraphs in headless Edge (median of 15 runs, not the packaged app) went from about 32 to 10 ms for
+plain text and 43 to 29 ms with bold and inline code, with the same map ids. `split-typing-latency` has not been
+measured again.
 
 `split-typing-latency`, from the packaged acceptance test:
 
