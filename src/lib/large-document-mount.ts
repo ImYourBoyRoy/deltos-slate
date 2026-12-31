@@ -565,6 +565,22 @@ export async function mountRenderedHtml(
 const cssPixels = (value: string): number => Number.parseFloat(value) || 0;
 const MAX_MARGIN_DEPTH = 4;
 
+type EdgeSpacing = `${'margin' | 'padding'}-block-${'start' | 'end'}`;
+
+/**
+ * A block's margin or padding in pixels. `getComputedStyle` reports the *used*
+ * value of these, so asking for one inside a `content-visibility: auto` chunk
+ * lays out the off-screen content the chunk exists to skip: on a 128 KiB
+ * document that was the largest part of every split-view edit. The typed map
+ * holds the computed value and needs style only. Percentages and `calc()` with
+ * them do depend on layout, and older webviews have no map: both use the old way.
+ */
+function edgeSpacing(element: Element, style: CSSStyleDeclaration, property: EdgeSpacing): number {
+  const value = element.computedStyleMap?.().get(property);
+  if (value && 'unit' in value && value.unit === 'px' && 'value' in value) return Number(value.value);
+  return cssPixels(style.getPropertyValue(property));
+}
+
 /**
  * The positive margin a block presents at its start or end edge once margins
  * that collapse through its first/last child are included: a list's first item
@@ -576,9 +592,9 @@ function collapsedEdgeMargin(element: Element, edge: 'start' | 'end'): number {
   let current: Element | null = element;
   for (let depth = 0; current && depth <= MAX_MARGIN_DEPTH; depth += 1) {
     const style = getComputedStyle(current);
-    margin = Math.max(margin, cssPixels(edge === 'start' ? style.marginBlockStart : style.marginBlockEnd));
+    margin = Math.max(margin, edgeSpacing(current, style, `margin-block-${edge}`));
     const closed = (edge === 'start' ? style.borderBlockStartWidth : style.borderBlockEndWidth) !== '0px'
-      || cssPixels(edge === 'start' ? style.paddingBlockStart : style.paddingBlockEnd) > 0
+      || edgeSpacing(current, style, `padding-block-${edge}`) > 0
       || (style.display !== 'block' && style.display !== 'list-item')
       || style.overflowY !== 'visible'
       || style.contain.includes('layout');

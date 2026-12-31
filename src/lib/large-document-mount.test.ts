@@ -3,6 +3,7 @@ import {
   HUGE_FRAGMENT_CHARS,
   LARGE_RENDER_FRAGMENT_COUNT,
   MOUNT_CHUNK_ATTRIBUTE,
+  compensateChunkMargin,
   mountRenderedHtml,
   mountStateOf,
   shouldChunkRenderedHtml,
@@ -457,5 +458,67 @@ describe('oversized single blocks', () => {
     await mountRenderedHtml(host, options({ html: `<p>a</p>${pre}<p>b</p>`.repeat(30), wrapChunks: true, firstRevealBlocks: 2 }));
     expect(host.querySelectorAll('pre')).toHaveLength(30);
     expect(host.querySelector('pre')?.textContent).toHaveLength(HUGE_FRAGMENT_CHARS + 10);
+  });
+});
+
+describe('spacing between mount chunks', () => {
+  type Spacing = Record<string, string>;
+  type Typed = { value: number; unit: string } | undefined;
+
+  /** Two chunks with one block each; `used` is what getComputedStyle reports, `typed` what the style map holds. */
+  function chunks(used: [Spacing, Spacing], typed?: [Record<string, Typed>, Record<string, Typed>]) {
+    const host = document.createElement('div');
+    host.innerHTML = `<div ${MOUNT_CHUNK_ATTRIBUTE}><p>a</p></div><div ${MOUNT_CHUNK_ATTRIBUTE}><p>b</p></div>`;
+    document.body.append(host);
+    const blocks = [...host.querySelectorAll('p')];
+    const layoutReads: string[] = [];
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => ({
+      borderBlockStartWidth: '0px',
+      borderBlockEndWidth: '0px',
+      display: 'block',
+      overflowY: 'visible',
+      contain: 'none',
+      getPropertyValue: (property: string) => {
+        layoutReads.push(property);
+        return used[blocks.indexOf(element as HTMLParagraphElement)]?.[property] ?? '0px';
+      },
+    }) as unknown as CSSStyleDeclaration);
+    if (typed) {
+      blocks.forEach((block, index) => {
+        Object.defineProperty(block, 'computedStyleMap', {
+          value: () => ({ get: (property: string) => typed[index]?.[property] ?? { value: 0, unit: 'px' } }),
+        });
+      });
+    }
+    return { chunk: host.lastElementChild as HTMLElement, layoutReads, done: () => { vi.restoreAllMocks(); host.remove(); } };
+  }
+
+  it('takes off the smaller margin without asking for a layout', () => {
+    const { chunk, layoutReads, done } = chunks([{}, {}], [
+      { 'margin-block-end': { value: 16, unit: 'px' } },
+      { 'margin-block-start': { value: 24, unit: 'px' } },
+    ]);
+    compensateChunkMargin(chunk);
+    expect(chunk.style.marginBlockStart).toBe('-16px');
+    expect(layoutReads).toEqual([]);
+    done();
+  });
+
+  it('asks the layout for a margin given in percent', () => {
+    const { chunk, layoutReads, done } = chunks([{ 'margin-block-end': '35px' }, {}], [
+      { 'margin-block-end': { value: 5, unit: 'percent' } },
+      { 'margin-block-start': { value: 40, unit: 'px' } },
+    ]);
+    compensateChunkMargin(chunk);
+    expect(chunk.style.marginBlockStart).toBe('-35px');
+    expect(layoutReads).toEqual(['margin-block-end']);
+    done();
+  });
+
+  it('works in a webview without the typed style map', () => {
+    const { chunk, done } = chunks([{ 'margin-block-end': '12px' }, { 'margin-block-start': '20px' }]);
+    compensateChunkMargin(chunk);
+    expect(chunk.style.marginBlockStart).toBe('-12px');
+    done();
   });
 });
