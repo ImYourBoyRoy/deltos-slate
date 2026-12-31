@@ -9,6 +9,9 @@ listed on the [GitHub releases page](https://github.com/ImYourBoyRoy/deltos-slat
 
 - Linux: `zbus` 5.19.1 fixes RUSTSEC-2026-0724. Another program on the same
   computer could cut the app off from desktop services such as the keyring.
+- Linux: `zbus` 5.19.2 and `zvariant` 5.15.2 fix RUSTSEC-2026-0740 and
+  RUSTSEC-2026-0741. Untrusted D-Bus data could use up memory, cut the app off
+  from desktop services or make it crash.
 
 ### Changed
 
