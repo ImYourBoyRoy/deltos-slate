@@ -13,6 +13,8 @@ listed on the [GitHub releases page](https://github.com/ImYourBoyRoy/deltos-slat
 ### Changed
 
 - The repository is now `ImYourBoyRoy/deltos-slate`. Old links keep working.
+- Typing in split view is faster in long documents: an edit no longer lays out
+  the parts of the page that are off screen.
 
 ## 1.2.0 — 2026-12-25
 
