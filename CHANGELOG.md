@@ -16,6 +16,8 @@ listed on the [GitHub releases page](https://github.com/ImYourBoyRoy/deltos-slat
 ### Changed
 
 - The repository is now `ImYourBoyRoy/deltos-slate`. Old links keep working.
+- Rust libraries are updated to their latest compatible versions, including the
+  Markdown parser (`comrak` 1.5.0).
 - Typing in split view is faster in long documents: an edit no longer lays out
   the parts of the page that are off screen.
 

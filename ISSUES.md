@@ -6,34 +6,9 @@ Remove an entry when it is fixed.
 
 | # | Issue | Priority | State |
 |---|---|---|---|
-| 1 | CI on `main` fails: two new security advisories (`zbus`, `zvariant`) | High | fixed locally, waiting for a green CI run |
 | 2 | Every edit rebuilds the whole rendered page | Medium | partly improved |
 | 3 | The clock is read for every element while a page is mounted | Low | open |
 | 4 | The app sometimes needs more than 16 s to show a document | Unknown | seen, not investigated |
-
-## 1. CI on `main` fails on two security advisories
-
-- **Where:** job "Quality and security gates", step "Run complete verification", `cargo audit`.
-  [Run 53043681535](https://github.com/ImYourBoyRoy/deltos-slate/actions/runs/53043681535).
-- **Cause:** both advisories are dated 2026-12-29, after the last green run (2026-12-28). `6ea4fd5` changed no
-  dependency.
-
-| Advisory | Crate, locked version | Fixed in |
-|---|---|---|
-| [RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740): one message can cut a program off from D-Bus or use up its memory (5.5, medium) | `zbus` 5.19.1 | `^5.19.2` or `>=6.10.0` |
-| [RUSTSEC-2026-0741](https://rustsec.org/advisories/RUSTSEC-2026-0741): untrusted data can use up memory or cause a panic (5.5, medium) | `zvariant` 5.15.1 | `>=5.15.2` |
-
-- **Used by (Linux):** `keyring` through `zbus-secret-service-keyring-store` and `secret-service`,
-  `tauri-plugin-opener`, `tauri-plugin-single-instance`.
-- **Suggested fix, not tried:** in `src-tauri`, `cargo update -p zbus -p zvariant`; check that `Cargo.lock` has at least
-  5.19.2 and 5.15.2, then `cargo audit`. Add a line under "Security" in `CHANGELOG.md`.
-- **Also reported, as allowed warnings:** `zbus_names`, `zvariant` and `zvariant_derive` are marked unmaintained
-  (RUSTSEC-2026-0371, -0370, -0372), with no fixed version.
-- **Fixed (2026-12-31):** `zbus` 5.19.2 and `zvariant` 5.15.2 are locked. `cargo audit` shows only the three
-  unmaintained warnings and `cargo deny check` passes. Type check, unit tests, frontend build, Rust library tests and a
-  Linux `.deb` package passed on the build server (job `j-2731`). Remove this entry after CI is green.
-- **Done when:** the whole job is green. The steps after the audit were skipped, so they have not run on `6ea4fd5`.
-  All six "Native smoke" jobs passed on it.
 
 ## 2. Every edit rebuilds the whole rendered page
 
