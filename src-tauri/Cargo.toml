@@ -60,10 +60,10 @@ uuid = { version = "^1.29.3", features = ["v4"] }
 russh = { version = "^0.67.1", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption"] }
 russh-sftp = "^4.0.0"
 # Windows shares and Samba; pure Rust, so it builds for the phones too.
-smb2 = { version = "^0.45.2", default-features = false, features = ["tokio"] }
+smb2 = { version = "^0.46.2", default-features = false, features = ["tokio"] }
 suppaftp = { version = "^13.1.0", features = ["rustls-aws-lc-rs", "deprecated"] }
 rustls = { version = "^0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-quick-xml = "^0.42.0"
+quick-xml = "^0.43.0"
 tokio = { version = "^1.54.2", features = ["io-util", "net", "time"] }
 zeroize = "^1.9.2"
 
