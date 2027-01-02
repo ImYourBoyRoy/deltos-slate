@@ -88,9 +88,17 @@ function step(name: string, pass: boolean, detail: string, durationMs?: number):
 export async function runAcceptanceSuite(ctx: AcceptanceRunnerContext): Promise<AcceptanceReport> {
   const steps: AcceptanceStepResult[] = [];
   const started = performance.now();
+  // Reported, never judged: slow first loads have been seen but not explained.
+  const reportStartup = () => steps.push(step(
+    'startup-document-ready',
+    true,
+    `Document tab ready ${performance.now().toFixed(0)} ms after the page started (not process launch)`,
+    performance.now(),
+  ));
 
   try {
     const tab = await ctx.waitForActiveTab(30_000);
+    reportStartup();
     if (!tab.source.includes(ACCEPTANCE_VISUAL_PROBE)) {
       steps.push(step('fixture-loaded', false, `Active document is missing ${ACCEPTANCE_VISUAL_PROBE}`));
       return finalize(steps);

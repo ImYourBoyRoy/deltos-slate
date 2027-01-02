@@ -90,15 +90,22 @@ export function createSliceScheduler(): SliceScheduler {
   };
 }
 
+/** Most checks that may pass without reading the clock; bounds how far a slice can overrun. */
+export const MAX_UNTIMED_CHECKS = 15;
+
 /** One time slice: `expired()` turns true after `budgetMs` or when input is pending. */
 export class Slice {
   #started: number;
+  #checks = 0;
+  #untimed = 0;
   constructor(readonly scheduler: SliceScheduler, readonly budgetMs: number) {
     this.#started = scheduler.now();
   }
 
   restart(): void {
     this.#started = this.scheduler.now();
+    this.#checks = 0;
+    this.#untimed = 0;
   }
 
   elapsed(): number {
@@ -106,6 +113,19 @@ export class Slice {
   }
 
   expired(): boolean {
-    return this.elapsed() >= this.budgetMs || this.scheduler.inputPending();
+    if (this.scheduler.inputPending()) return true;
+    this.#checks += 1;
+    if (this.#untimed > 0) {
+      this.#untimed -= 1;
+      return false;
+    }
+    const elapsed = this.elapsed();
+    if (elapsed >= this.budgetMs) return true;
+    // Callers check after every element, and on some machines reading the clock
+    // costs more than the element. Skip a share of the checks that the average
+    // step so far says are safe; slow steps are still timed one by one.
+    const safe = elapsed > 0 ? ((this.budgetMs - elapsed) * this.#checks) / elapsed / 8 : MAX_UNTIMED_CHECKS;
+    this.#untimed = Math.min(MAX_UNTIMED_CHECKS, Math.floor(safe));
+    return false;
   }
 }

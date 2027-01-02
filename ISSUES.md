@@ -7,8 +7,7 @@ Remove an entry when it is fixed.
 | # | Issue | Priority | State |
 |---|---|---|---|
 | 2 | Every edit rebuilds the whole rendered page | Medium | partly improved |
-| 3 | The clock is read for every element while a page is mounted | Low | open |
-| 4 | The app sometimes needs more than 16 s to show a document | Unknown | seen, not investigated |
+| 4 | The app sometimes needs more than 16 s to show a document | Unknown | timing now reported by the packaged test |
 
 ## 2. Every edit rebuilds the whole rendered page
 
@@ -54,15 +53,6 @@ The number of blocks and mapped elements matters more than the size of the file.
   `window.__MARKDOWN_DESKTOP_PERF__.snapshot()`.
 - **Not measured:** macOS, Linux and Android; an ordinary Windows computer.
 
-## 3. The clock is read for every element while a page is mounted
-
-`Slice.expired()` (`src/lib/task-scheduler.ts`) calls `performance.now()` each time, and `runStepsSliced` calls it after
-every step. In a CPU profile on the virtual machine above, `now` took about 40 ms per edit. On a computer with a normal clock this
-is close to nothing, so it is only worth doing if slow-clock machines matter.
-
-- **Idea, not tried:** read the clock every few steps. Risk: a slice with expensive steps runs past its 7 ms budget
-  and typing feels less smooth.
-
 ## 4. The app sometimes needs more than 16 s to show a document
 
 On the same virtual machine, right after a fresh install, the page did not contain the document text within about 16 s in two
@@ -70,3 +60,5 @@ runs in a row: once with the `6ea4fd5` build and once with the older one. The sa
 
 - The cause is unknown. It may be the machine, or WebView2 preparing its first profile.
 - **First step:** start the app ten times with a new profile on an ordinary Windows computer and note the time until the text shows.
+- **Added (2027-01-01):** the packaged acceptance test reports `startup-document-ready`, the time from page start to
+  the open document tab. It does not include process or WebView2 start, and it never fails the run.

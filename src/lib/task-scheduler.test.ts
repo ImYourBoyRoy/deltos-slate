@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSliceScheduler, FAIR_YIELD_INTERVAL_MS, Slice, yieldToMain, type SliceScheduler } from './task-scheduler';
+import { createSliceScheduler, FAIR_YIELD_INTERVAL_MS, MAX_UNTIMED_CHECKS, Slice, yieldToMain, type SliceScheduler } from './task-scheduler';
 
 function fakeScheduler(step = 1): SliceScheduler & { time: number; pending: boolean } {
   const scheduler = {
@@ -28,6 +28,14 @@ describe('time slices', () => {
     expect(checks).toBeLessThanOrEqual(5);
     slice.restart();
     expect(slice.expired()).toBe(false);
+  });
+
+  it('reads the clock only now and then while steps are cheap', () => {
+    const scheduler = fakeScheduler(0.001);
+    const read = vi.spyOn(scheduler, 'now');
+    const slice = new Slice(scheduler, 7);
+    for (let check = 0; check < 160; check += 1) expect(slice.expired()).toBe(false);
+    expect(read.mock.calls.length).toBeLessThanOrEqual(1 + Math.ceil(160 / (MAX_UNTIMED_CHECKS + 1)));
   });
 
   it('expires early when the browser reports pending input', () => {
